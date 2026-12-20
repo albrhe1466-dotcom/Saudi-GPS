@@ -436,7 +436,11 @@ fun InlineDrivingHud(
                                     )
                                     if (alert.subtitleAr.isNotBlank() || alert.subtitleEn.isNotBlank()) {
                                         Text(
-                                            text = if (isAr) alert.subtitleAr else alert.subtitleEn,
+                                            text = if (isAr) {
+                                                SaudiLanguagePurifier.toPureArabic(alert.subtitleAr)
+                                            } else {
+                                                SaudiLanguagePurifier.toPureEnglish(alert.subtitleEn)
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary,
                                             maxLines = 1,
@@ -622,10 +626,15 @@ fun InlineDrivingHud(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = if (uiState.is3DViewActive) "3D" else "2D",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = if (isAr) {
+                                    if (uiState.is3DViewActive) "ثلاثي" else "ثنائي"
+                                } else {
+                                    if (uiState.is3DViewActive) "3D" else "2D"
+                                },
+                                style = if (isAr) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                                 color = if (uiState.is3DViewActive) NavWhite else RoyalEmerald,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
                             )
                         }
                     }
@@ -827,7 +836,9 @@ fun InlineDrivingHud(
                             HorizontalDivider(color = CharcoalBorder.copy(alpha = 0.7f))
                             Spacer(Modifier.height(6.dp))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -843,11 +854,12 @@ fun InlineDrivingHud(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
-                                TextButton(onClick = onRerouteNow) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (isAr) "إعادة التوجيه" else "Reroute", color = RoyalEmerald, fontWeight = FontWeight.Bold)
-                                }
+                                Text(
+                                    text = if (isAr) "${session.activeRoute.steps.size} خطوات" else "${session.activeRoute.steps.size} steps",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                             LazyColumn(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),

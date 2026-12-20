@@ -81,10 +81,10 @@ class SaudiGpsMiniWidgetProvider : AppWidgetProvider() {
                     else "Next turn in $distStep — Tap to resume navigation"
                 )
             } else {
-                views.setTextViewText(R.id.widget_title, if (isAr) "Saudi GPS • الملاحة السعودية" else "Saudi GPS")
+                views.setTextViewText(R.id.widget_title, if (isAr) "جي بي إس السعودي • الملاحة" else "Saudi GPS")
                 views.setTextViewText(
                     R.id.widget_badge,
-                    if (isAr) "GPS جاهز" else "GPS Ready"
+                    if (isAr) "الملاحة جاهزة" else "GPS Ready"
                 )
                 views.setTextViewText(
                     R.id.widget_subtitle,

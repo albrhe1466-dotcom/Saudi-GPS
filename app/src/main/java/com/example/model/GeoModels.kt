@@ -95,13 +95,13 @@ data class SaudiPlace(
     val isOfflineBundled: Boolean = true
 ) {
     fun displayName(language: AppLanguage): String =
-        if (language == AppLanguage.ARABIC) nameAr else nameEn
+        SaudiLanguagePurifier.purify(if (language == AppLanguage.ARABIC) nameAr else nameEn, language)
 
     fun displaySubtitle(language: AppLanguage): String =
-        if (language == AppLanguage.ARABIC) subtitleAr else subtitleEn
+        SaudiLanguagePurifier.purify(if (language == AppLanguage.ARABIC) subtitleAr else subtitleEn, language)
 
     fun displayRegion(language: AppLanguage): String =
-        if (language == AppLanguage.ARABIC) regionAr else regionEn
+        SaudiLanguagePurifier.purify(if (language == AppLanguage.ARABIC) regionAr else regionEn, language)
 }
 
 enum class ManeuverType {
@@ -133,10 +133,10 @@ data class RouteStep(
     val isTunnel: Boolean = false
 ) {
     fun instruction(language: AppLanguage): String =
-        if (language == AppLanguage.ARABIC) instructionAr else instructionEn
+        SaudiLanguagePurifier.purify(if (language == AppLanguage.ARABIC) instructionAr else instructionEn, language)
 
     fun roadName(language: AppLanguage): String =
-        if (language == AppLanguage.ARABIC) roadNameAr else roadNameEn
+        SaudiLanguagePurifier.purify(if (language == AppLanguage.ARABIC) roadNameAr else roadNameEn, language)
 }
 
 enum class RouteSource(val labelEn: String, val labelAr: String) {

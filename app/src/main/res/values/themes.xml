@@ -1,12 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar" />
-
-    <!-- Android Auto Auto Day/Night Royal Saudi Emerald & Warm Gold Car Theme -->
-    <style name="SaudiCarAppTheme">
-        <item name="carColorPrimary">@color/car_royal_emerald</item>
-        <item name="carColorPrimaryDark">@color/car_royal_emerald_dark</item>
-        <item name="carColorSecondary">@color/car_warm_gold</item>
-        <item name="carColorSecondaryDark">@color/car_warm_gold_dark</item>
-    </style>
 </resources>
+

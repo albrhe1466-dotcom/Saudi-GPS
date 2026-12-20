@@ -8,10 +8,12 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.MediaBrowserServiceCompat
+import androidx.media.session.MediaButtonReceiver
 import com.example.data.saudi.SaudiAtlasData
 import com.example.engine.VoiceGuidanceEngine
 import com.example.model.AppLanguage
 import com.example.model.GeoMath
+import com.example.model.SaudiLanguagePurifier
 import com.example.model.SaudiPlace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,10 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
         voiceEngine = VoiceGuidanceEngine(applicationContext)
 
         mediaSession = MediaSessionCompat(this, "SaudiGpsCarAudioSession").apply {
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
             setCallback(sessionCallback)
             isActive = true
         }
@@ -51,6 +57,11 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
                 notifyChildrenChanged(ROOT_ID)
             }
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        MediaButtonReceiver.handleIntent(mediaSession, intent)
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onDestroy() {
@@ -141,7 +152,7 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
                     items += playableItem(
                         mediaId = "$PREFIX_DEST${place.id}",
                         title = place.displayName(snap.language),
-                        subtitle = if (isAr) "${place.regionAr} • اضغط لبدء الملاحة" else "${place.regionEn} • Tap to start navigation"
+                        subtitle = if (isAr) "${place.displayRegion(snap.language)} • اضغط لبدء الملاحة" else "${place.displayRegion(snap.language)} • Tap to start navigation"
                     )
                 }
             }
@@ -280,25 +291,31 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
     private fun publishMetadataAndState(snap: CarNavigationSnapshot, isSpeaking: Boolean) {
         val isAr = snap.language == AppLanguage.ARABIC
         val step = snap.activeRoute?.steps?.getOrNull(snap.currentStepIndex)
-        val title = if (snap.isNavigating && step != null) {
-            step.instruction(snap.language)
-        } else {
-            if (isAr) "جي بي إس السعودي • Android Auto" else "Saudi GPS • Android Auto"
-        }
-        val artist = if (snap.isNavigating) {
-            val eta = GeoMath.formatDuration(snap.remainingDurationSeconds, snap.language)
-            val dist = GeoMath.formatDistance(snap.remainingDistanceMeters, snap.distanceUnit, snap.language)
-            "$eta • $dist"
-        } else {
-            if (isAr) "اختر وجهة أو اضغط لسماع حالة الطريق" else "Pick a destination or tap for live guidance"
-        }
+        val title = SaudiLanguagePurifier.purify(
+            if (snap.isNavigating && step != null) {
+                step.instruction(snap.language)
+            } else {
+                if (isAr) "جي بي إس السعودي • شاشة السيارة" else "Saudi GPS • Car Display"
+            },
+            snap.language
+        )
+        val artist = SaudiLanguagePurifier.purify(
+            if (snap.isNavigating) {
+                val eta = GeoMath.formatDuration(snap.remainingDurationSeconds, snap.language)
+                val dist = GeoMath.formatDistance(snap.remainingDistanceMeters, snap.distanceUnit, snap.language)
+                "$eta • $dist"
+            } else {
+                if (isAr) "اختر وجهة أو اضغط لسماع حالة الطريق" else "Pick a destination or tap for live guidance"
+            },
+            snap.language
+        )
 
         mediaSession.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, ID_READ_STATUS)
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Saudi GPS")
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, if (isAr) "جي بي إس السعودي" else "Saudi GPS")
                 .build()
         )
         val playbackState = if (isSpeaking) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED

@@ -407,9 +407,13 @@ fun SavedScreen(
                                         )
                                         val sizeLabel = if (pack.isDownloaded && pack.actualSizeBytes > 0) {
                                             val mb = pack.actualSizeBytes / (1024.0 * 1024.0)
-                                            String.format("%.1f MB • %d tiles", mb, pack.downloadedTiles)
+                                            if (isAr) {
+                                                String.format(java.util.Locale.US, "%.1f ميجابايت • %d بلاطة", mb, pack.downloadedTiles)
+                                            } else {
+                                                String.format(java.util.Locale.US, "%.1f MB • %d tiles", mb, pack.downloadedTiles)
+                                            }
                                         } else {
-                                            "~${pack.estimatedSizeMb} MB"
+                                            if (isAr) "~${pack.estimatedSizeMb} ميجابايت" else "~${pack.estimatedSizeMb} MB"
                                         }
                                         Text(
                                             text = sizeLabel,
@@ -570,8 +574,12 @@ private fun QuickSavedSlotCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = saved?.let { if (isAr) it.nameAr else it.nameEn }
-                            ?: if (isAr) defaultTitleAr else defaultTitleEn,
+                        text = saved?.let {
+                            SaudiLanguagePurifier.purify(
+                                if (isAr) it.nameAr else it.nameEn,
+                                if (isAr) AppLanguage.ARABIC else AppLanguage.ENGLISH
+                            )
+                        } ?: if (isAr) defaultTitleAr else defaultTitleEn,
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,

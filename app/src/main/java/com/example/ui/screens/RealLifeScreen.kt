@@ -142,9 +142,9 @@ fun RealLifeScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val items = listOf(
-                        Triple(RealLifeMode.REALISTIC_3D, Icons.Default.LocationCity, if (isAr) "3D الملاحة" else "3D Nav"),
+                        Triple(RealLifeMode.REALISTIC_3D, Icons.Default.LocationCity, if (isAr) "ثلاثي الأبعاد" else "3D Nav"),
                         Triple(RealLifeMode.SATELLITE_REALITY, Icons.Default.SatelliteAlt, if (isAr) "الأقمار" else "Satellite"),
-                        Triple(RealLifeMode.AR_WALKING, Icons.AutoMirrored.Filled.DirectionsWalk, if (isAr) "AR مشي" else "AR Walk")
+                        Triple(RealLifeMode.AR_WALKING, Icons.AutoMirrored.Filled.DirectionsWalk, if (isAr) "مشي معزز" else "AR Walk")
                     )
                     for ((mode, icon, label) in items) {
                         val selected = uiState.realLifeMode == mode
@@ -247,7 +247,7 @@ fun RealLifeScreen(
                             ) {
                                 Icon(Icons.Default.SatelliteAlt, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = if (isAr) "صور أقمار صناعية حقيقية (Esri / Maxar)" else "Satellite Imagery (Esri / Maxar)",
+                                    text = if (isAr) "صور أقمار صناعية فائقة الدقة" else "HD Satellite Imagery",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary
                                 )

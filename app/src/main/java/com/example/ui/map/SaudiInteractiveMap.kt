@@ -2426,7 +2426,7 @@ private fun DrawScope.drawCustomOriginMarker(
     drawCircle(RoyalEmerald, radius = 9.5f, center = pt)
     drawCircle(SaudiGoldBright, radius = 3.5f, center = pt)
 
-    val label = if (language == AppLanguage.ARABIC) "البداية: ${origin.nameAr}" else "Start: ${origin.nameEn}"
+    val label = if (language == AppLanguage.ARABIC) "البداية: ${origin.displayName(language)}" else "Start: ${origin.displayName(language)}"
     drawIntoCanvas { canvas ->
         canvas.nativeCanvas.drawText(label, pt.x + 18f, pt.y + 8f, labelPaint)
     }

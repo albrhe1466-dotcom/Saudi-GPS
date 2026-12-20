@@ -202,21 +202,21 @@ fun GpsStatusChip(
     val isAr = language == AppLanguage.ARABIC
     val (label, dotColor) = when (telemetry.signalState) {
         GpsSignalState.ACTIVE_FIX -> {
-            val acc = telemetry.accuracyMeters?.roundToInt()?.let { "±${it}m" } ?: ""
-            val txt = if (isAr) "GPS متصل $acc" else "GPS Live $acc"
+            val acc = telemetry.accuracyMeters?.roundToInt()?.let { if (isAr) "±$it م" else "±${it}m" } ?: ""
+            val txt = if (isAr) "الموقع متصل $acc".trim() else "GPS Live $acc".trim()
             txt to SaudiEmerald
         }
         GpsSignalState.SEARCHING -> {
-            (if (isAr) "جاري التقاط GPS..." else "Acquiring GPS…") to TrafficModerate
+            (if (isAr) "جاري تحديد الموقع..." else "Acquiring GPS…") to TrafficModerate
         }
         GpsSignalState.SIGNAL_LOST_RECOVERING -> {
-            (if (isAr) "استعادة إشارة GPS..." else "Recovering GPS…") to TrafficModerate
+            (if (isAr) "استعادة إشارة الموقع..." else "Recovering GPS…") to TrafficModerate
         }
         GpsSignalState.PROVIDER_DISABLED -> {
-            (if (isAr) "GPS مغلق" else "GPS Off") to AlertRed
+            (if (isAr) "الموقع مغلق" else "GPS Off") to AlertRed
         }
         GpsSignalState.PERMISSION_REQUIRED -> {
-            (if (isAr) "تفعيل GPS" else "Enable GPS") to ElectricCyan
+            (if (isAr) "تفعيل الموقع" else "Enable GPS") to ElectricCyan
         }
     }
 
@@ -367,7 +367,7 @@ fun MapLayerSelectorSheet(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             OverlayToggleTile(
-                label = if (isAr) "مبانٍ 3D" else "3D Buildings",
+                label = if (isAr) "مبانٍ ثلاثية" else "3D Buildings",
                 icon = Icons.Default.LocationCity,
                 active = show3DBuildings || activeLayer == MapLayer.BUILDINGS_3D,
                 onClick = onToggle3D,

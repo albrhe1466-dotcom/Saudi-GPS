@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وتشخيص GPS • مجاني بدون مفاتيح API" else "Settings & GPS Diagnostics • 100% Keyless",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 4.0" else "Settings & GPS Diagnostics • Version 4.0",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -107,17 +107,24 @@ fun SettingsScreen(
             }
         }
 
-        // 1. Language & RTL Layout Switcher (Arabic first)
+        // 1. Language Switcher (100% Pure Single-Language Labels)
         item {
-            SettingsCard(title = if (isAr) "اللغة والاتجاه (RTL / LTR)" else "Language & Layout Direction") {
+            SettingsCard(title = if (isAr) "اللغة واتجاه العرض" else "Language & Layout Direction") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val langs = listOf(
-                        AppLanguage.ARABIC to "العربية (RTL)",
-                        AppLanguage.ENGLISH to "English (LTR)"
-                    )
+                    val langs = if (isAr) {
+                        listOf(
+                            AppLanguage.ARABIC to "العربية",
+                            AppLanguage.ENGLISH to "الإنجليزية"
+                        )
+                    } else {
+                        listOf(
+                            AppLanguage.ARABIC to "Arabic",
+                            AppLanguage.ENGLISH to "English"
+                        )
+                    }
                     for ((lang, label) in langs) {
                         val selected = uiState.settings.language == lang
                         Surface(
@@ -158,11 +165,11 @@ fun SettingsScreen(
                 ) {
                     Box(modifier = Modifier.padding(12.dp)) {
                         SettingToggleRow(
-                            title = if (isAr) "الوضع الواقعي (Realistic Mode)" else "Realistic Mode",
+                            title = if (isAr) "الوضع الواقعي" else "Realistic Mode",
                             subtitle = if (isAr) {
-                                "تفعيل صور الأقمار الصناعية الحقيقية، المنظور ثلاثي الأبعاد 3D، ومسارات الزحام الملونة (أزرق / أصفر / أحمر)"
+                                "تفعيل صور الأقمار الصناعية عالية الدقة، المنظور ثلاثي الأبعاد، ومسارات الزحام الملونة"
                             } else {
-                                "Switches map to real satellite imagery, tilted 3D driving view, and Blue/Yellow/Red traffic lanes"
+                                "Switches map to HD satellite imagery, tilted 3D driving view, and Blue/Yellow/Red traffic lanes"
                             },
                             checked = uiState.settings.realisticModeEnabled,
                             onCheckedChange = onSetRealisticMode,
@@ -172,8 +179,8 @@ fun SettingsScreen(
                 }
                 HorizontalDivider(color = CharcoalBorder, modifier = Modifier.padding(vertical = 10.dp))
                 SettingToggleRow(
-                    title = if (isAr) "إعادة التوجيه التلقائي عبر GPS" else "Automatic GPS Rerouting",
-                    subtitle = if (isAr) "إعادة حساب المسار تلقائياً عند الانعطاف أو الانحراف — أونلاين وأوفلاين بدون ذكاء اصطناعي" else "Recalculates automatically when you turn off-route — pure GPS online & offline",
+                    title = if (isAr) "إعادة التوجيه التلقائي عبر الأقمار" else "Automatic GPS Rerouting",
+                    subtitle = if (isAr) "إعادة حساب المسار تلقائياً عند الانعطاف أو الانحراف — يعمل بالإنترنت ودون إنترنت" else "Recalculates automatically when you turn off-route — pure GPS online & offline",
                     checked = uiState.settings.autoRerouteEnabled,
                     onCheckedChange = onSetAutoReroute,
                     testTag = "setting_reroute_toggle"
@@ -310,7 +317,7 @@ fun SettingsScreen(
                             onClick = { onSelectVoiceId(option.id) },
                             label = {
                                 Text(
-                                    text = option.displayName,
+                                    text = SaudiLanguagePurifier.purify(option.displayName, uiState.settings.language),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -375,46 +382,55 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Android Auto & External Voice Launch ("Hey Google / Gemini")
+        // 4. Car Display & External Voice Launch
         item {
-            SettingsCard(title = if (isAr) "أندرويد أوتو والتشغيل الصوتي الخارجي" else "Android Auto & System Voice Launch") {
+            SettingsCard(title = if (isAr) "شاشة السيارة والتشغيل الصوتي الخارجي" else "Android Auto & System Voice Launch") {
                 ProviderStatusRow(
-                    name = if (isAr) "شاشة السيارة Android Auto (تلقائي ليلي/نهاري)" else "Android Auto Car Mode (Auto Day/Night Royal Emerald)",
-                    status = if (isAr) "واجهة قيادة مستقلة مخصصة لشاشة السيارة مع رسم مباشر للمسار وكاميرات السرعة" else "Dedicated car navigation UI with live map surface, traffic lanes, and camera/hazard alerts"
+                    name = if (isAr) "شاشة السيارة (تلقائي ليلي ونهاري)" else "Android Auto Car Companion (Auto Day/Night)",
+                    status = if (isAr) "متوافق مع مشغّل تطبيقات السيارة لقراءة التوجيهات الصوتية، تنبيهات ساهر، والوجهات السريعة" else "Ready for Android Auto Customize Launcher with live voice guidance, radar alerts, and quick destinations"
                 )
                 ProviderStatusRow(
-                    name = if (isAr) "تشغيل خارجي عبر Google Assistant و Gemini" else "External Voice Launch (Hey Google / Gemini)",
-                    status = if (isAr) "قل «Hey Google، افتح Saudi GPS» أو «اتجه إلى الرياض في Saudi GPS» لفتح التطبيق مباشرة من خارج التطبيق" else "Say \"Hey Google, open Saudi GPS\" or \"Navigate to Riyadh in Saudi GPS\" on phone or Android Auto"
+                    name = if (isAr) "التشغيل الصوتي الخارجي عبر المساعد" else "External Voice Launch (Hey Google / Gemini)",
+                    status = if (isAr) "قل «يا جوجل، افتح جي بي إس السعودي» أو «اتجه إلى الرياض في جي بي إس السعودي» لفتح التطبيق مباشرة" else "Say \"Hey Google, open Saudi GPS\" or \"Navigate to Riyadh in Saudi GPS\" on phone or Android Auto"
                 )
             }
         }
 
-        // 5. Live GPS & GNSS Diagnostics
+        // 5. Live Satellite Diagnostics
         item {
-            SettingsCard(title = if (isAr) "حالة الأقمار الصناعية (GNSS)" else "Live GPS & GNSS Telemetry") {
+            val signalLabel = when (gps.signalState) {
+                GpsSignalState.PERMISSION_REQUIRED -> if (isAr) "مطلوب إذن الموقع" else "Permission Required"
+                GpsSignalState.SEARCHING -> if (isAr) "جاري البحث عن الأقمار" else "Searching"
+                GpsSignalState.ACTIVE_FIX -> if (isAr) "إشارة نشطة" else "Active Fix"
+                GpsSignalState.SIGNAL_LOST_RECOVERING -> if (isAr) "استعادة الإشارة" else "Recovering Signal"
+                GpsSignalState.PROVIDER_DISABLED -> if (isAr) "الموقع متوقف" else "Provider Disabled"
+            }
+            SettingsCard(title = if (isAr) "حالة الأقمار الملاحية" else "Live GPS & GNSS Telemetry") {
                 TelemetryRow(
                     label = if (isAr) "الحالة" else "Signal State",
-                    value = gps.signalState.name.replace("_", " "),
+                    value = signalLabel,
                     highlight = gps.signalState == GpsSignalState.ACTIVE_FIX
                 )
                 TelemetryRow(
                     label = if (isAr) "الإحداثيات" else "Coordinates",
                     value = gps.rawLocation?.let {
-                        String.format("%.5f, %.5f", it.latitude, it.longitude)
+                        String.format(java.util.Locale.US, "%.5f, %.5f", it.latitude, it.longitude)
                     } ?: if (isAr) "بانتظار الإشارة" else "Waiting for fix"
                 )
                 TelemetryRow(
                     label = if (isAr) "الدقة / الارتفاع / السرعة" else "Accuracy / Alt / Speed",
                     value = buildString {
-                        append(gps.accuracyMeters?.let { "±${it.roundToInt()}m" } ?: "—")
+                        val meterUnit = if (isAr) " م" else "m"
+                        val speedUnit = if (isAr) " كم/س" else " km/h"
+                        append(gps.accuracyMeters?.let { "±${it.roundToInt()}$meterUnit" } ?: "—")
                         append("  •  ")
-                        append(if (gps.isAltitudeAvailable && gps.altitudeMeters != null) "${gps.altitudeMeters.roundToInt()}m" else "—")
+                        append(if (gps.isAltitudeAvailable && gps.altitudeMeters != null) "${gps.altitudeMeters.roundToInt()}$meterUnit" else "—")
                         append("  •  ")
-                        append(gps.speedKmh?.let { "${it.roundToInt()} km/h" } ?: "—")
+                        append(gps.speedKmh?.let { "${it.roundToInt()}$speedUnit" } ?: "—")
                     }
                 )
                 TelemetryRow(
-                    label = if (isAr) "الأقمار (GPS / Galileo / GLONASS / BeiDou)" else "GNSS (GPS/GAL/GLO/BDS)",
+                    label = if (isAr) "الأقمار الملاحية المتصلة" else "GNSS (GPS/GAL/GLO/BDS)",
                     value = "${gps.gnssStats.gpsCount} / ${gps.gnssStats.galileoCount} / ${gps.gnssStats.glonassCount} / ${gps.gnssStats.beidouCount} (${gps.gnssStats.usedInFixTotal})"
                 )
                 if (gps.signalState == GpsSignalState.PERMISSION_REQUIRED) {
@@ -424,7 +440,7 @@ fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text(if (isAr) "طلب إذن الموقع GPS" else "Grant Live GPS Permission")
+                        Text(if (isAr) "طلب إذن الموقع" else "Grant Live GPS Permission")
                     }
                 }
             }
@@ -436,7 +452,7 @@ fun SettingsScreen(
             SettingsCard(title = if (isAr) "الويدجت والنافذة العائمة وشاشة القفل" else "Mini-Map PiP, Lock Screen & Widget") {
                 Text(
                     text = if (isAr) {
-                        "أثناء الملاحة، عند خروجك من التطبيق تظهر خريطة مصغّرة عائمة تلقائياً (PiP) مع بطاقة التوجيه المباشر على شاشة القفل."
+                        "أثناء الملاحة، عند خروجك من التطبيق تظهر خريطة مصغّرة عائمة تلقائياً مع بطاقة التوجيه المباشر على شاشة القفل."
                     } else {
                         "Leaving active navigation automatically opens a floating Picture-in-Picture mini-map and keeps live turn-by-turn guidance on your Lock Screen."
                     },
@@ -457,7 +473,7 @@ fun SettingsScreen(
                             } else {
                                 android.widget.Toast.makeText(
                                     context,
-                                    if (isAr) "اضغط مطولاً على الشاشة الرئيسية ← الويدجت ← Saudi GPS"
+                                    if (isAr) "اضغط مطولاً على الشاشة الرئيسية ← الويدجت ← جي بي إس السعودي"
                                     else "Long-press Home Screen → Widgets → Saudi GPS",
                                     android.widget.Toast.LENGTH_LONG
                                 ).show()
@@ -470,7 +486,7 @@ fun SettingsScreen(
                     Icon(Icons.Default.Widgets, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isAr) "إضافة ويدجت Saudi GPS للشاشة الرئيسية" else "Pin Saudi GPS Widget to Home Screen",
+                        text = if (isAr) "إضافة ويدجت جي بي إس السعودي للشاشة الرئيسية" else "Pin Saudi GPS Widget to Home Screen",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -487,7 +503,11 @@ fun SettingsScreen(
                 ) {
                     Column {
                         Text(
-                            text = String.format("%.2f MB", cacheMb),
+                            text = if (isAr) {
+                                String.format(java.util.Locale.US, "%.2f ميجابايت", cacheMb)
+                            } else {
+                                String.format(java.util.Locale.US, "%.2f MB", cacheMb)
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             color = RoyalEmerald,
                             fontWeight = FontWeight.Bold

@@ -1027,12 +1027,16 @@ class HybridRoutingEngine : RoutingProvider {
             cleanedName.equals("way", ignoreCase = true)
 
         if (!isGeneric && !isNumericOnlyRef(cleanedName)) {
-            return cleanedName to cleanedName
+            val pureEn = SaudiLanguagePurifier.toPureEnglish(cleanedName)
+            val pureAr = SaudiLanguagePurifier.toPureArabic(cleanedName)
+            return pureEn to pureAr
         }
 
         val cleanedRef = rawRef.trim().ifBlank { if (isNumericOnlyRef(cleanedName)) cleanedName else "" }
         if (cleanedRef.isNotBlank()) {
-            return "Route $cleanedRef" to "طريق $cleanedRef"
+            val pureEn = SaudiLanguagePurifier.toPureEnglish("Route $cleanedRef")
+            val pureAr = SaudiLanguagePurifier.toPureArabic("طريق $cleanedRef")
+            return pureEn to pureAr
         }
 
         // Return empty so buildInstruction produces crisp "Turn right" / "انعطف يميناً" (NEVER "onto Road"!)
@@ -1080,12 +1084,14 @@ class HybridRoutingEngine : RoutingProvider {
         }
 
         if (collapsed.lastOrNull()?.maneuver != ManeuverType.ARRIVE) {
+            val destEn = SaudiLanguagePurifier.toPureEnglish(destination.nameEn)
+            val destAr = SaudiLanguagePurifier.toPureArabic(destination.nameAr)
             collapsed.add(
                 RouteStep(
-                    instructionEn = "Arrive at ${destination.nameEn}",
-                    instructionAr = "وصلت إلى ${destination.nameAr}",
-                    roadNameEn = destination.nameEn,
-                    roadNameAr = destination.nameAr,
+                    instructionEn = "Arrive at $destEn",
+                    instructionAr = "وصلت إلى $destAr",
+                    roadNameEn = destEn,
+                    roadNameAr = destAr,
                     maneuver = ManeuverType.ARRIVE,
                     distanceMeters = 0.0,
                     durationSeconds = 0.0,
@@ -1146,66 +1152,70 @@ class HybridRoutingEngine : RoutingProvider {
         roadAr: String,
         destination: SaudiPlace
     ): Pair<String, String> {
-        val hasRoad = roadEn.isNotBlank() && roadAr.isNotBlank()
+        val pureRoadEn = SaudiLanguagePurifier.toPureEnglish(roadEn)
+        val pureRoadAr = SaudiLanguagePurifier.toPureArabic(roadAr)
+        val destEn = SaudiLanguagePurifier.toPureEnglish(destination.nameEn)
+        val destAr = SaudiLanguagePurifier.toPureArabic(destination.nameAr)
+        val hasRoad = pureRoadEn.isNotBlank() && pureRoadAr.isNotBlank()
         return when (maneuver) {
             ManeuverType.DEPART -> if (hasRoad) {
-                "Head out on $roadEn" to "انطلق عبر $roadAr"
+                "Head out on $pureRoadEn" to "انطلق عبر $pureRoadAr"
             } else {
-                "Head toward ${destination.nameEn}" to "انطلق باتجاه ${destination.nameAr}"
+                "Head toward $destEn" to "انطلق باتجاه $destAr"
             }
-            ManeuverType.ARRIVE -> "Arrive at ${destination.nameEn}" to "وصلت إلى ${destination.nameAr}"
+            ManeuverType.ARRIVE -> "Arrive at $destEn" to "وصلت إلى $destAr"
             ManeuverType.TURN_LEFT -> if (hasRoad) {
-                "Turn left onto $roadEn" to "انعطف يساراً إلى $roadAr"
+                "Turn left onto $pureRoadEn" to "انعطف يساراً إلى $pureRoadAr"
             } else {
                 "Turn left" to "انعطف يساراً"
             }
             ManeuverType.TURN_RIGHT -> if (hasRoad) {
-                "Turn right onto $roadEn" to "انعطف يميناً إلى $roadAr"
+                "Turn right onto $pureRoadEn" to "انعطف يميناً إلى $pureRoadAr"
             } else {
                 "Turn right" to "انعطف يميناً"
             }
             ManeuverType.SLIGHT_LEFT -> if (hasRoad) {
-                "Keep left onto $roadEn" to "الزم اليسار نحو $roadAr"
+                "Keep left onto $pureRoadEn" to "الزم اليسار نحو $pureRoadAr"
             } else {
                 "Keep left" to "الزم اليسار"
             }
             ManeuverType.SLIGHT_RIGHT -> if (hasRoad) {
-                "Keep right onto $roadEn" to "الزم اليمين نحو $roadAr"
+                "Keep right onto $pureRoadEn" to "الزم اليمين نحو $pureRoadAr"
             } else {
                 "Keep right" to "الزم اليمين"
             }
             ManeuverType.SHARP_LEFT -> if (hasRoad) {
-                "Sharp left onto $roadEn" to "انعطاف حاد يساراً إلى $roadAr"
+                "Sharp left onto $pureRoadEn" to "انعطاف حاد يساراً إلى $pureRoadAr"
             } else {
                 "Make a sharp left" to "انعطف بحدة لليسار"
             }
             ManeuverType.SHARP_RIGHT -> if (hasRoad) {
-                "Sharp right onto $roadEn" to "انعطاف حاد يميناً إلى $roadAr"
+                "Sharp right onto $pureRoadEn" to "انعطاف حاد يميناً إلى $pureRoadAr"
             } else {
                 "Make a sharp right" to "انعطف بحدة لليمين"
             }
             ManeuverType.UTURN -> if (hasRoad) {
-                "Make a U-turn onto $roadEn" to "استدر للخلف نحو $roadAr"
+                "Make a U-turn onto $pureRoadEn" to "استدر للخلف نحو $pureRoadAr"
             } else {
                 "Make a U-turn" to "استدر للخلف"
             }
             ManeuverType.ROUNDABOUT -> if (hasRoad) {
-                "At the roundabout, continue toward $roadEn" to "عند الدوار، واصل نحو $roadAr"
+                "At the roundabout, continue toward $pureRoadEn" to "عند الدوار، واصل نحو $pureRoadAr"
             } else {
                 "Enter the roundabout" to "ادخل الدوار"
             }
             ManeuverType.MERGE -> if (hasRoad) {
-                "Merge onto $roadEn" to "اندمج في $roadAr"
+                "Merge onto $pureRoadEn" to "اندمج في $pureRoadAr"
             } else {
                 "Merge ahead" to "اندمج في المسار"
             }
             ManeuverType.EXIT_HIGHWAY -> if (hasRoad) {
-                "Take the exit toward $roadEn" to "اسلك المخرج نحو $roadAr"
+                "Take the exit toward $pureRoadEn" to "اسلك المخرج نحو $pureRoadAr"
             } else {
                 "Take the next exit" to "اسلك المخرج القادم"
             }
             ManeuverType.STRAIGHT -> if (hasRoad) {
-                "Continue on $roadEn" to "استمر على $roadAr"
+                "Continue on $pureRoadEn" to "استمر على $pureRoadAr"
             } else {
                 "Continue straight" to "استمر للأمام"
             }

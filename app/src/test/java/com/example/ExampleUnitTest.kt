@@ -319,7 +319,10 @@ class SaudiGpsCoreUnitTest {
         assertEquals("" to "", engine.sanitizeRoadName("Road", ""))
         assertEquals("" to "", engine.sanitizeRoadName("Unnamed Road", ""))
         assertEquals("Route 492" to "طريق 492", engine.sanitizeRoadName("", "492"))
-        assertEquals("King Fahd Road" to "King Fahd Road", engine.sanitizeRoadName("King Fahd Road", "65"))
+        val (sanitizedEn, sanitizedAr) = engine.sanitizeRoadName("King Fahd Road", "65")
+        assertEquals("King Fahd Road", sanitizedEn)
+        assertFalse("Arabic road name must contain zero Latin letters: $sanitizedAr", SaudiLanguagePurifier.containsLatinLetters(sanitizedAr))
+        assertTrue("Arabic road name should translate King Fahd Road", sanitizedAr.contains("الملك فهد"))
 
         val pt = GeoPoint(24.7136, 46.6753)
         val dest = SaudiPlace("d1", "Airport", "المطار", "", "", "Riyadh", "الرياض", PlaceCategory.AIRPORT, pt)
@@ -444,6 +447,30 @@ class SaudiGpsCoreUnitTest {
         assertNotNull("Dijkstra Bus planner must compute an offline Riyadh Bus journey", busPlan)
         assertTrue("Bus plan should contain 1 or more bus legs", busPlan!!.busSegments.isNotEmpty())
         assertTrue("Bus plan total duration must be realistic (10-120 min)", busPlan.estimatedTotalSeconds in 600.0..7200.0)
+    }
+
+    @Test
+    fun `SaudiLanguagePurifier guarantees zero Latin letters in Arabic and zero Arabic letters in English`() {
+        val mixedSamples = listOf(
+            "King Fahd Road",
+            "Northern Ring Rd Exit 5",
+            "Al Olaya Street",
+            "شارع رقم 492",
+            "طريق الملك فهد",
+            "شارع التحلية",
+            "Prince Mohammed bin Salman Road",
+            "Unnamed District 3D GPS",
+            "حي الملقا - Exit 2"
+        )
+        for (sample in mixedSamples) {
+            val pureAr = SaudiLanguagePurifier.toPureArabic(sample)
+            val pureEn = SaudiLanguagePurifier.toPureEnglish(sample)
+            assertTrue("Pure Arabic output must not be blank for '$sample'", pureAr.isNotBlank())
+            assertTrue("Pure English output must not be blank for '$sample'", pureEn.isNotBlank())
+            assertFalse("Pure Arabic must have ZERO Latin letters for '$sample' -> '$pureAr'", SaudiLanguagePurifier.containsLatinLetters(pureAr))
+            assertFalse("Pure English must have ZERO Arabic letters for '$sample' -> '$pureEn'", SaudiLanguagePurifier.containsArabicLetters(pureEn))
+        }
+        assertEquals("Street No. 492", SaudiLanguagePurifier.toPureEnglish("شارع رقم 492"))
     }
 }
 

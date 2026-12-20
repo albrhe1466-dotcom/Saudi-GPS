@@ -145,11 +145,11 @@ data class SaudiGpsUiState(
     fun effectiveOriginLabel(language: AppLanguage): String {
         val isAr = language == AppLanguage.ARABIC
         customStartPoint?.let {
-            return if (isAr) "البداية: ${it.nameAr}" else "Start: ${it.nameEn}"
+            return if (isAr) "البداية: ${it.displayName(language)}" else "Start: ${it.displayName(language)}"
         }
         val liveGps = gpsTelemetry.displayLocation
         if (liveGps != null && GeoMath.isInsideSaudiArabia(liveGps)) {
-            return if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+            return if (isAr) "موقعي الحالي" else "Current GPS"
         }
         return if (isAr) "مركز الخريطة (الرياض)" else "Map View Center"
     }
@@ -959,7 +959,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
             liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) -> {
                 originPoint = liveGps
-                originLabel = if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+                originLabel = if (isAr) "موقعي الحالي" else "Current GPS"
             }
             else -> {
                 val cam = _cameraState.value.center
@@ -1198,8 +1198,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         val isAr = state.settings.language == AppLanguage.ARABIC
         showSnackbar(
-            if (isAr) "جاري تشغيل الصوت العربي المحلي (GPS دون إنترنت)…"
-            else "Playing pure offline GPS Arabic voice…"
+            if (isAr) "جاري تشغيل الصوت العربي المحلي دون إنترنت…"
+            else "Playing pure offline GPS voice…"
         )
         voiceEngine.speakTestSample(
             language = state.settings.language,
@@ -1794,7 +1794,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val originLabel = when {
                 state.customStartPoint != null -> state.customStartPoint.displayName(state.settings.language)
                 liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) ->
-                    if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+                    if (isAr) "موقعي الحالي" else "Current GPS"
                 else -> if (isAr) "موقع الخريطة" else "Map View Center"
             }
 
@@ -1942,7 +1942,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         }
         showSnackbar(
             if (enabled) {
-                if (isAr) "تم تفعيل الوضع الواقعي (أقمار صناعية + 3D + مسارات المرور)"
+                if (isAr) "تم تفعيل الوضع الواقعي (أقمار صناعية ومنظور ثلاثي الأبعاد ومسارات المرور)"
                 else "Realistic Mode enabled (Satellite + 3D + Traffic lanes)"
             } else {
                 if (isAr) "تم العودة إلى الخريطة القياسية" else "Returned to standard map view"

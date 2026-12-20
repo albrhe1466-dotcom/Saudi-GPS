@@ -20,6 +20,7 @@ import com.example.R
 import com.example.auto.SaudiNavigationBridge
 import com.example.model.AppLanguage
 import com.example.model.GeoMath
+import com.example.model.SaudiLanguagePurifier
 import com.example.viewmodel.SaudiGpsUiState
 
 /**
@@ -141,7 +142,7 @@ class SaudiNavigationForegroundService : Service() {
             )
             val instruction = currentStep?.instruction(lang)
                 ?: session.activeRoute.destination.displayName(lang)
-            val title = "$stepDist • $instruction"
+            val title = SaudiLanguagePurifier.purify("$stepDist • $instruction", lang)
 
             val eta = GeoMath.formatDuration(session.remainingDurationSeconds, lang)
             val remDist = GeoMath.formatDistance(
@@ -150,10 +151,13 @@ class SaudiNavigationForegroundService : Service() {
                 lang
             )
             val arrival = GeoMath.formatArrivalLabel(session.remainingDurationSeconds, lang)
-            val body = "$eta  •  $remDist  •  $arrival"
+            val body = SaudiLanguagePurifier.purify("$eta  •  $remDist  •  $arrival", lang)
             val subText = session.activeRoute.destination.displayName(lang)
             val nextLine = if (nextStep != null) {
-                if (isAr) "ثم: ${nextStep.roadName(lang)}" else "Then: ${nextStep.roadName(lang)}"
+                SaudiLanguagePurifier.purify(
+                    if (isAr) "ثم: ${nextStep.roadName(lang)}" else "Then: ${nextStep.roadName(lang)}",
+                    lang
+                )
             } else {
                 ""
             }

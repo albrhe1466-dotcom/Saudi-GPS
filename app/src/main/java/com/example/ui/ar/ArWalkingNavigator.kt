@@ -192,7 +192,7 @@ fun ArWalkingNavigator(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = when {
-                        cameraError != null && isAr -> "الكاميرا أو AR غير متوفر على هذا الجهاز"
+                        cameraError != null && isAr -> "الكاميرا أو الواقع المعزز غير متوفر على هذا الجهاز"
                         cameraError != null -> "Camera / AR Hardware Unavailable"
                         isAr -> "مطلوب إذن الكاميرا للملاحة بالواقع المعزز"
                         else -> "Camera Permission Required for AR Walking"
@@ -381,9 +381,9 @@ fun ArWalkingNavigator(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
-                                    currentGps == null -> if (isAr) "بانتظار إشارة GPS الفعلية..." else "Waiting for live GPS fix..."
+                                    currentGps == null -> if (isAr) "بانتظار إشارة الموقع الفعلية..." else "Waiting for live GPS fix..."
                                     nextStep != null -> nextStep.instruction(language)
-                                    targetPlace != null -> if (isAr) "اتجه نحو ${targetPlace.nameAr}" else "Walk toward ${targetPlace.nameEn}"
+                                    targetPlace != null -> if (isAr) "اتجه نحو ${targetPlace.displayName(language)}" else "Walk toward ${targetPlace.displayName(language)}"
                                     else -> if (isAr) "اختر وجهة لعرض أسهم الواقع المعزز" else "Select a destination for AR arrows"
                                 },
                                 style = MaterialTheme.typography.titleMedium,

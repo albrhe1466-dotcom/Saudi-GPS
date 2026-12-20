@@ -541,10 +541,15 @@ fun HomeScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (uiState.is3DViewActive) "3D" else "2D",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (isAr) {
+                                if (uiState.is3DViewActive) "ثلاثي" else "ثنائي"
+                            } else {
+                                if (uiState.is3DViewActive) "3D" else "2D"
+                            },
+                            style = if (isAr) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                             color = if (uiState.is3DViewActive) SaudiGoldBright else RoyalEmerald,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
                         )
                     }
                 }
@@ -591,10 +596,15 @@ fun HomeScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (uiState.is3DViewActive) "3D" else "2D",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (isAr) {
+                                if (uiState.is3DViewActive) "ثلاثي" else "ثنائي"
+                            } else {
+                                if (uiState.is3DViewActive) "3D" else "2D"
+                            },
+                            style = if (isAr) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                             color = if (uiState.is3DViewActive) SaudiGoldBright else RoyalEmerald,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
                         )
                     }
                 }
@@ -1302,7 +1312,7 @@ private fun SaudiOriginPickerSheet(
         if (isGpsOutsideSaudi) {
             Text(
                 text = if (isAr) {
-                    "إشارة GPS الحالية خارج المملكة. اختر نقطة انطلاق داخل السعودية لحساب المسافة ووقت الوصول بدقة."
+                    "إشارة الموقع الحالية خارج المملكة. اختر نقطة انطلاق داخل السعودية لحساب المسافة ووقت الوصول بدقة."
                 } else {
                     "Your current GPS signal is outside Saudi Arabia. Pick a start point inside KSA for accurate Saudi routes and arrival times."
                 },
@@ -1331,7 +1341,7 @@ private fun SaudiOriginPickerSheet(
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = null, tint = RoyalEmerald)
                 Spacer(Modifier.width(8.dp))
-                Text(if (isAr) "العودة إلى موقع GPS الفعلي" else "Use Live Device GPS", color = TextPrimary)
+                Text(if (isAr) "العودة إلى موقعي الفعلي" else "Use Live Device GPS", color = TextPrimary)
             }
         }
 
