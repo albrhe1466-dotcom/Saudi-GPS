@@ -57,12 +57,21 @@ val TextPrimary = Color(0xFF15201B)          // Deep obsidian-pine ink
 val TextSecondary = Color(0xFF4A5952)        // Muted sage-slate copy
 val TextMuted = Color(0xFF6E7D75)            // Subtle timestamps & hints
 
-// Category POI Badge Colors (Tappable Map Icons)
-val PoiMallColor = Color(0xFFB45309)         // Warm Amber-Gold for Malls & Shopping
+// Category POI Pinpoint Colors (Custom Vector Badges — ZERO Emojis!)
+val PoiMallColor = Color(0xFF1A73E8)         // Vivid Shopping Bag Blue for Malls & Shopping Centers
+val PoiGroceryColor = Color(0xFF00897B)      // Grocery Teal for Convenience Stores & Groceries
+val PoiRestaurantColor = Color(0xFFE6681B)   // Warm Coral-Orange for Restaurants
+val PoiCafeColor = Color(0xFFA65E2E)         // Rich Coffee Amber for Coffee Shops & Tea
+val PoiBookstoreColor = Color(0xFFC9382B)    // Crimson for Bookstores
+val PoiParkColor = Color(0xFF1B9E4B)         // Lush Green for Parks
 val PoiHotelColor = Color(0xFF6D28D9)        // Royal Plum for Hotels
 val PoiMosqueColor = Color(0xFF0B6B4F)       // Royal Saudi Emerald for Mosques
-val PoiHospitalColor = Color(0xFFDC2626)     // Medical Crimson for Hospitals
+val PoiHospitalColor = Color(0xFFDC2626)     // Medical Crimson for Hospitals & Clinics
+val PoiSchoolColor = Color(0xFF4A55B8)       // Academic Indigo for Universities & Schools
 val PoiFuelColor = Color(0xFF0369A1)         // Petrol Azure for Fuel Stations
+val PoiAirportColor = Color(0xFF0284C7)      // Aviation Sky Blue for Airports
+val PoiMetroColor = Color(0xFF1565C0)        // Metro Royal Blue for Metro & Rail Stations
+val PoiBusStopColor = Color(0xFF00895A)      // Riyadh Bus Emerald for Bus Stops
 val PoiTourismColor = Color(0xFF9A6700)      // Desert Gold for Landmarks
 
 // Traffic & Alert Semantic Colors

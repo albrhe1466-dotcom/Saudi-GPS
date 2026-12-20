@@ -36,12 +36,18 @@ fun iconForCategory(category: PlaceCategory): ImageVector = when (category) {
     PlaceCategory.DISTRICT -> Icons.Default.Apartment
     PlaceCategory.AIRPORT -> Icons.Default.Flight
     PlaceCategory.RAILWAY -> Icons.Default.Train
+    PlaceCategory.BUS_STOP -> Icons.Default.DirectionsBus
     PlaceCategory.HOSPITAL -> Icons.Default.LocalHospital
     PlaceCategory.SCHOOL -> Icons.Default.School
-    PlaceCategory.UNIVERSITY -> Icons.Default.AccountBalance
+    PlaceCategory.UNIVERSITY -> Icons.Default.School
     PlaceCategory.MOSQUE -> Icons.Default.Mosque
     PlaceCategory.FUEL -> Icons.Default.LocalGasStation
     PlaceCategory.MALL -> Icons.Default.ShoppingBag
+    PlaceCategory.RESTAURANT -> Icons.Default.Restaurant
+    PlaceCategory.CAFE -> Icons.Default.LocalCafe
+    PlaceCategory.BOOKSTORE -> Icons.Default.MenuBook
+    PlaceCategory.PARK -> Icons.Default.Park
+    PlaceCategory.GROCERY -> Icons.Default.ShoppingCart
     PlaceCategory.TOURISM -> Icons.Default.Landscape
     PlaceCategory.HOTEL -> Icons.Default.Hotel
 }

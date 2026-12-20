@@ -146,15 +146,22 @@ class VoiceGuidanceEngine(context: Context) {
                     val isAr = loc.language.equals("ar", ignoreCase = true)
                     val regionLabel = loc.getDisplayCountry(Locale.ENGLISH).takeIf { it.isNotBlank() }
                         ?: loc.country.ifBlank { if (isAr) "Arabic" else "English" }
+                    val nameLower = voice.name.lowercase(Locale.ROOT)
                     val tagSuffix = voice.name
                         .substringAfterLast('-')
                         .substringAfterLast('_')
                         .uppercase(Locale.ROOT)
                         .take(6)
-                    val label = if (isAr) {
-                        "العربية ($regionLabel) ${idx + 1}"
-                    } else {
-                        "English ($regionLabel) $tagSuffix"
+                    val isFemale = isFemaleVoiceName(nameLower)
+                    val label = when {
+                        isAr && nameLower.contains("x-ard") -> "خرائط جوجل (رجل 1 • $regionLabel)"
+                        isAr && nameLower.contains("x-are") -> "خرائط جوجل (رجل 2 • $regionLabel)"
+                        isAr && isArabicMaleVoiceName(nameLower) -> "العربية (رجل • $regionLabel)"
+                        isAr && isFemale -> "العربية (أنثى • $regionLabel)"
+                        isAr -> "العربية ($regionLabel) ${idx + 1}"
+                        !isAr && isEnglishMaleVoiceName(nameLower) -> "English (Male • $regionLabel) $tagSuffix"
+                        !isAr && isFemale -> "English (Female • $regionLabel) $tagSuffix"
+                        else -> "English ($regionLabel) $tagSuffix"
                     }
                     VoiceOption(
                         id = voice.name,
@@ -221,7 +228,8 @@ class VoiceGuidanceEngine(context: Context) {
             val announcement = buildAlertAnnouncement(type, distanceMeters, language)
             scope.launch {
                 delay(420L)
-                speakWithDeviceTts(announcement, language, isOnline = true, dedupeKey = dedupeKey ?: "alert_${type.id}")
+                // Always prefer instant local Google Maps Male voice so hazard alerts never fall back to a female default!
+                speakWithDeviceTts(announcement, language, isOnline = false, dedupeKey = dedupeKey ?: "alert_${type.id}")
             }
         }
     }
@@ -465,42 +473,20 @@ class VoiceGuidanceEngine(context: Context) {
                     }
                 }
 
-                fun isArabicMaleVoice(nameLower: String): Boolean {
-                    // Google Speech Services authentic Arabic male models (same as Google Maps Arabic male):
-                    // ar-xa-x-arc (Classic Google Maps Male), ar-xa-x-ard (Deep Clear Male), ar-xa-x-arm / -m- / male
-                    return nameLower.contains("x-arc") ||
-                        nameLower.contains("x-ard") ||
-                        nameLower.contains("x-arm") ||
-                        nameLower.contains("x-arb") ||
-                        nameLower.contains("hamed") ||
-                        nameLower.contains("maged") ||
-                        nameLower.contains("tarik") ||
-                        nameLower.contains("male") ||
-                        nameLower.contains("-m-")
-                }
-
                 val chosenVoice = when {
                     targetVoiceId.isNotBlank() -> allVoices.firstOrNull { it.name == targetVoiceId }
-                    style == VoiceStylePreset.GOOGLE_ARABIC_MALE && language == AppLanguage.ARABIC -> {
-                        val arVoices = allVoices.filter { v ->
-                            v.locale?.language.equals("ar", ignoreCase = true)
+                    style == VoiceStylePreset.GOOGLE_ARABIC_MALE || style == VoiceStylePreset.DEEP_MALE -> {
+                        val langCode = if (language == AppLanguage.ARABIC) "ar" else "en"
+                        val langVoices = allVoices.filter { v ->
+                            v.locale?.language.equals(langCode, ignoreCase = true) &&
+                                v.features?.none { it.equals("female", ignoreCase = true) } != false
                         }
-                        // 1. When online, prefer Google's authentic HD neural network Arabic male voice (exact Google Maps narrator!)
-                        val networkMale = if (isOnline) {
-                            arVoices.firstOrNull { v ->
-                                v.isNetworkConnectionRequired && isArabicMaleVoice(v.name.lowercase(Locale.ROOT))
-                            }
-                        } else null
-                        // 2. Clean offline Google Arabic male neural voice (zero network latency & works offline)
-                        val localMale = arVoices.firstOrNull { v ->
-                            !v.isNetworkConnectionRequired && isArabicMaleVoice(v.name.lowercase(Locale.ROOT))
-                        }
-                        // 3. Any high-quality online/local Arabic voice without robotic distortion
-                        networkMale
-                            ?: localMale
-                            ?: arVoices.firstOrNull { v -> isOnline && v.isNetworkConnectionRequired }
-                            ?: arVoices.firstOrNull { v -> !v.isNetworkConnectionRequired && v.locale?.country.equals("SA", ignoreCase = true) }
-                            ?: arVoices.firstOrNull { v -> !v.isNetworkConnectionRequired }
+                        val bestName = selectBestMaleVoiceName(
+                            candidates = langVoices.map { it.name to it.isNetworkConnectionRequired },
+                            language = language,
+                            isOnline = isOnline
+                        )
+                        if (bestName != null) langVoices.firstOrNull { it.name == bestName } else null
                     }
                     else -> null
                 }
@@ -539,6 +525,106 @@ class VoiceGuidanceEngine(context: Context) {
     }
 
     companion object {
+        /**
+         * Google Speech Services (`com.google.android.tts`) female voice identifiers.
+         * NOTE: `ar-xa-x-arc` and `ar-xa-x-arz` are FEMALE in Google TTS!
+         */
+        internal fun isFemaleVoiceName(nameLower: String): Boolean =
+            nameLower.contains("x-arc") ||
+                nameLower.contains("x-arz") ||
+                nameLower.contains("en-us-x-sfg") ||
+                nameLower.contains("en-us-x-iob") ||
+                nameLower.contains("en-us-x-iog") ||
+                nameLower.contains("en-us-x-tpc") ||
+                nameLower.contains("en-us-x-tpf") ||
+                nameLower.contains("female") ||
+                nameLower.contains("-f-") ||
+                nameLower.contains("laila") ||
+                nameLower.contains("mariam") ||
+                nameLower.contains("zeina") ||
+                nameLower.contains("salma") ||
+                nameLower.contains("hoda") ||
+                nameLower.contains("amira") ||
+                nameLower.contains("fatima") ||
+                nameLower.contains("nora") ||
+                nameLower.contains("sara") ||
+                nameLower.contains("zaynab")
+
+        /**
+         * Google Speech Services authentic Arabic MALE voices:
+         * `ar-xa-x-ard` (Classic Google Maps Male #1) and `ar-xa-x-are` (Deep Google Male #2).
+         */
+        internal fun isArabicMaleVoiceName(nameLower: String): Boolean {
+            if (isFemaleVoiceName(nameLower)) return false
+            return nameLower.contains("x-ard") ||
+                nameLower.contains("x-are") ||
+                nameLower.contains("x-arm") ||
+                nameLower.contains("x-arb") ||
+                nameLower.contains("hamed") ||
+                nameLower.contains("maged") ||
+                nameLower.contains("tarik") ||
+                nameLower.contains("naayf") ||
+                nameLower.contains("male") ||
+                nameLower.contains("-m-")
+        }
+
+        internal fun isEnglishMaleVoiceName(nameLower: String): Boolean {
+            if (isFemaleVoiceName(nameLower)) return false
+            return nameLower.contains("en-us-x-iom") ||
+                nameLower.contains("en-us-x-iol") ||
+                nameLower.contains("en-us-x-tpd") ||
+                nameLower.contains("en-gb-x-rjs") ||
+                nameLower.contains("en-gb-x-gbb") ||
+                nameLower.contains("en-gb-x-gbd") ||
+                nameLower.contains("male") ||
+                nameLower.contains("-m-")
+        }
+
+        /**
+         * Pure testable voice selector guaranteeing authentic Google Maps Male voices are ALWAYS
+         * chosen ahead of female voices (`ar-xa-x-arc` / `ar-xa-x-arz`), preferring zero-latency
+         * local variants first so crash alerts and offline turns never fall back to a woman's voice.
+         */
+        internal fun selectBestMaleVoiceName(
+            candidates: List<Pair<String, Boolean>>,
+            language: AppLanguage,
+            isOnline: Boolean
+        ): String? {
+            if (candidates.isEmpty()) return null
+            val ranked: List<Pair<String, Int>> = candidates.mapNotNull { (name, netReq) ->
+                if (netReq && !isOnline) return@mapNotNull null
+                val lower = name.lowercase(Locale.ROOT)
+                if (isFemaleVoiceName(lower)) return@mapNotNull null
+                val score = if (language == AppLanguage.ARABIC) {
+                    when {
+                        lower.contains("x-ard") -> 100
+                        lower.contains("x-are") -> 90
+                        lower.contains("x-arm") -> 75
+                        lower.contains("x-arb") -> 70
+                        lower.contains("hamed") || lower.contains("maged") || lower.contains("tarik") || lower.contains("naayf") -> 65
+                        lower.contains("male") || lower.contains("-m-") -> 60
+                        else -> 0
+                    }
+                } else {
+                    when {
+                        lower.contains("en-us-x-iom") -> 100
+                        lower.contains("en-us-x-iol") -> 95
+                        lower.contains("en-us-x-tpd") -> 90
+                        lower.contains("en-gb-x-rjs") -> 85
+                        lower.contains("en-gb-x-gbb") -> 80
+                        lower.contains("en-gb-x-gbd") -> 75
+                        lower.contains("male") || lower.contains("-m-") -> 60
+                        else -> 0
+                    }
+                }
+                if (score <= 0) return@mapNotNull null
+                // Strongly prefer local/offline voice so it speaks instantaneously with zero timeout fallback
+                val totalScore = score + if (!netReq) 8 else 0
+                name to totalScore
+            }
+            return ranked.maxByOrNull { it.second }?.first
+        }
+
         internal fun parseMono16BitWav(bytes: ByteArray): PcmClip? {
             if (bytes.size < 44) return null
             if (bytes[0] != 'R'.code.toByte() || bytes[1] != 'I'.code.toByte() ||

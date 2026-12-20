@@ -62,11 +62,21 @@ private data class NearbyCategoryOption(
 )
 
 private val nearbyCategories = listOf(
+    NearbyCategoryOption(PlaceCategory.RESTAURANT, "المطاعم", "Food", PoiRestaurantColor),
+    NearbyCategoryOption(PlaceCategory.CAFE, "المقاهي", "Cafés", PoiCafeColor),
+    NearbyCategoryOption(PlaceCategory.GROCERY, "التموينات", "Grocery", PoiGroceryColor),
     NearbyCategoryOption(PlaceCategory.MALL, "المولات", "Malls", PoiMallColor),
-    NearbyCategoryOption(PlaceCategory.HOTEL, "الفنادق", "Hotels", PoiHotelColor),
     NearbyCategoryOption(PlaceCategory.MOSQUE, "المساجد", "Mosques", PoiMosqueColor),
+    NearbyCategoryOption(PlaceCategory.PARK, "الحدائق", "Parks", PoiParkColor),
+    NearbyCategoryOption(PlaceCategory.BOOKSTORE, "المكتبات", "Books", PoiBookstoreColor),
+    NearbyCategoryOption(PlaceCategory.UNIVERSITY, "الجامعات", "Universities", PoiSchoolColor),
+    NearbyCategoryOption(PlaceCategory.SCHOOL, "المدارس", "Schools", PoiSchoolColor),
     NearbyCategoryOption(PlaceCategory.HOSPITAL, "المستشفيات", "Hospitals", PoiHospitalColor),
-    NearbyCategoryOption(PlaceCategory.FUEL, "الوقود", "Fuel", PoiFuelColor)
+    NearbyCategoryOption(PlaceCategory.FUEL, "الوقود", "Fuel", PoiFuelColor),
+    NearbyCategoryOption(PlaceCategory.RAILWAY, "المترو", "Metro", PoiMetroColor),
+    NearbyCategoryOption(PlaceCategory.BUS_STOP, "الحافلات", "Bus Stops", PoiBusStopColor),
+    NearbyCategoryOption(PlaceCategory.AIRPORT, "المطارات", "Airports", PoiAirportColor),
+    NearbyCategoryOption(PlaceCategory.HOTEL, "الفنادق", "Hotels", PoiHotelColor)
 )
 
 /**
@@ -160,6 +170,7 @@ fun HomeScreen(
             navigationArrowHeadingDeg = if (isNavigating) uiState.navigationArrowHeadingDeg else 0f,
             currentRoadName = if (isNavigating) uiState.currentNavigationRoadName() else null,
             activePoiCategoryFilter = if (isNavigating) null else uiState.activePoiCategoryFilter,
+            liveNeighborhoodPois = uiState.liveNeighborhoodPois,
             onRouteAlerts = session?.onRouteAlerts.orEmpty(),
             onCameraGesture = onCameraGesture,
             onMapTapped = { tapped ->

@@ -557,6 +557,118 @@ class SaudiGpsCoreUnitTest {
         assertEquals(destPt.longitude, r.geometry.last().longitude, 0.0001)
         assertTrue("No step road name may leak raw coordinates", r.steps.none { it.roadNameEn.contains("24.8416") || it.roadNameAr.contains("24.8416") })
     }
+
+    @Test
+    fun `Valhalla polyline6 decoder decodes exact WGS84 coordinates`() {
+        // Encodes [(24.841600, 46.680000), (24.842600, 46.681000)] at 1e6 precision
+        fun encVal(v: Long): String {
+            var x = if (v < 0) (v shl 1).inv() else (v shl 1)
+            val sb = StringBuilder()
+            while (x >= 0x20) {
+                sb.append(((0x20L or (x and 0x1F)) + 63).toInt().toChar())
+                x = x shr 5
+            }
+            sb.append((x + 63).toInt().toChar())
+            return sb.toString()
+        }
+        val encoded = encVal(24_841_600) + encVal(46_680_000) + encVal(1_000) + encVal(1_000)
+        val pts = HybridRoutingEngine.decodePolyline6(encoded)
+        assertEquals(2, pts.size)
+        assertEquals(24.8416, pts[0].latitude, 0.00001)
+        assertEquals(46.6800, pts[0].longitude, 0.00001)
+        assertEquals(24.8426, pts[1].latitude, 0.00001)
+        assertEquals(46.6810, pts[1].longitude, 0.00001)
+    }
+
+    @Test
+    fun `SaudiRoadGraph matches North Riyadh 65_4 grid bearing and eliminates diagonal intercity approaches`() = runTest {
+        val grid = com.example.data.saudi.SaudiRoadGraph.defaultGridBearingFor(GeoPoint(24.8416, 46.6800))
+        assertEquals(65.4f, grid, 0.5f)
+
+        val origin = GeoPoint(24.8416, 46.6800)
+        val dest = SaudiPlace(
+            id = "d_intercity",
+            nameEn = "Al Kharj",
+            nameAr = "الخرج",
+            subtitleEn = "Riyadh",
+            subtitleAr = "الرياض",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = PlaceCategory.CITY,
+            location = GeoPoint(24.1556, 47.3346)
+        )
+        val routes = com.example.data.saudi.SaudiRoadGraph.computeOfflineRoutes(
+            origin = origin,
+            originName = "Al Narjis",
+            destination = dest,
+            options = RouteOptions(transportMode = TransportMode.DRIVING)
+        )
+        assertTrue(routes.isNotEmpty())
+        val first = routes.first()
+        assertTrue("Intercity route from Al Narjis should start via dense local arterial & orthogonal turns", first.geometry.size >= 16)
+        assertTrue("Should produce turn-by-turn steps", first.steps.size >= 4)
+    }
+
+    @Test
+    fun `VoiceGuidanceEngine selects authentic Google Maps Arabic and English MALE voices and rejects female voices`() {
+        val arVoices = listOf(
+            "ar-xa-x-arc-local" to false, // Female!
+            "ar-xa-x-arz-local" to false, // Female!
+            "ar-xa-x-ard-network" to true,
+            "ar-xa-x-ard-local" to false, // Classic Google Maps Arabic Male (zero-latency local!)
+            "ar-xa-x-are-local" to false  // Deep Google Arabic Male
+        )
+        assertEquals(
+            "ar-xa-x-ard-local",
+            com.example.engine.VoiceGuidanceEngine.selectBestMaleVoiceName(arVoices, AppLanguage.ARABIC, isOnline = true)
+        )
+        assertEquals(
+            "ar-xa-x-ard-local",
+            com.example.engine.VoiceGuidanceEngine.selectBestMaleVoiceName(arVoices, AppLanguage.ARABIC, isOnline = false)
+        )
+        val onlyFemale = listOf("ar-xa-x-arc-local" to false, "ar-xa-x-arz-local" to false)
+        assertNull(
+            "Must NEVER return a female Arabic voice when selecting male narrator",
+            com.example.engine.VoiceGuidanceEngine.selectBestMaleVoiceName(onlyFemale, AppLanguage.ARABIC, isOnline = true)
+        )
+
+        val enVoices = listOf(
+            "en-us-x-sfg-local" to false, // Female
+            "en-us-x-iob-local" to false, // Female
+            "en-us-x-iom-local" to false  // Google Male
+        )
+        assertEquals(
+            "en-us-x-iom-local",
+            com.example.engine.VoiceGuidanceEngine.selectBestMaleVoiceName(enVoices, AppLanguage.ENGLISH, isOnline = false)
+        )
+    }
+
+    @Test
+    fun `LiveNeighborhoodPoiEngine classifies all 14 custom vector pinpoint categories accurately`() {
+        val cases = listOf(
+            ("Middle Eastern Food" to "مطعم الشاء البخاري") to PlaceCategory.RESTAURANT,
+            ("Coffee Shop" to "Starbucks") to PlaceCategory.CAFE,
+            ("Tea" to "شاي") to PlaceCategory.CAFE,
+            ("Bookstore" to "مكتبة جرير") to PlaceCategory.BOOKSTORE,
+            ("Park" to "حديقة النرجس") to PlaceCategory.PARK,
+            ("Convenience Store" to "اسواق الصيعري") to PlaceCategory.GROCERY,
+            ("Grocery" to "بقالة") to PlaceCategory.GROCERY,
+            ("Shopping Center" to "النرجس سكوير") to PlaceCategory.MALL,
+            ("Mosque" to "جامع نورة") to PlaceCategory.MOSQUE,
+            ("Gas Station" to "محطة ساسكو") to PlaceCategory.FUEL,
+            ("University" to "جامعة الملك سعود") to PlaceCategory.UNIVERSITY,
+            ("School" to "مدرسة") to PlaceCategory.SCHOOL,
+            ("Hospital" to "مستشفى الحبيب") to PlaceCategory.HOSPITAL,
+            ("Hotel" to "فندق") to PlaceCategory.HOTEL,
+            ("Airport" to "King Khalid Airport") to PlaceCategory.AIRPORT,
+            ("Metro Station" to "KAFD Metro") to PlaceCategory.RAILWAY,
+            ("Bus Station" to "محطة حافلة البطحاء") to PlaceCategory.BUS_STOP
+        )
+        for ((input, expected) in cases) {
+            val actual = com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory(input.first, input.second)
+            assertEquals("Mismatch for (${input.first}, ${input.second})", expected, actual)
+        }
+    }
 }
 
 

@@ -62,6 +62,7 @@ data class SaudiGpsUiState(
     val recentSearches: List<String> = emptyList(),
     val communityReports: List<CommunityReport> = emptyList(),
     val offlineRegions: List<OfflineRegionPack> = SaudiAtlasData.offlineRegions,
+    val liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     val cacheSizeBytes: Long = 0L,
     val voiceMode: VoiceEngineMode = VoiceEngineMode.OFFLINE_GPS_ARABIC_TTS,
     val availableVoices: List<VoiceOption> = emptyList(),
@@ -102,10 +103,12 @@ data class SaudiGpsUiState(
         get() {
             val filter = activePoiCategoryFilter ?: return emptyList()
             val ref = effectiveOriginPoint
-            return SaudiAtlasData.mapPoiPlaces
-                .filter { it.category == filter }
+            val combined = LinkedHashMap<String, SaudiPlace>()
+            liveNeighborhoodPois.filter { it.category == filter }.forEach { combined[it.id] = it }
+            SaudiAtlasData.mapPoiPlaces.filter { it.category == filter }.forEach { combined.putIfAbsent(it.id, it) }
+            return combined.values
                 .sortedBy { GeoMath.distanceMeters(ref, it.location) }
-                .take(10)
+                .take(16)
         }
 
     /**
@@ -164,6 +167,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private val routingEngine = HybridRoutingEngine()
     private val searchEngine = SaudiPlaceSearchEngine()
     private val trafficEngine = LiveTrafficEngine()
+    private val livePoiEngine = LiveNeighborhoodPoiEngine(application)
     private val voiceEngine = VoiceGuidanceEngine(application)
     private val connectivityObserver = ConnectivityObserver(application)
 
@@ -212,10 +216,19 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         observeConnectivity()
         observeLocation()
         observeDatabase()
+        observeLiveNeighborhoodPois()
         observeVoiceEngine()
         setupAndroidAutoBridge()
         refreshCacheSize()
         refreshTrafficIfNeeded()
+    }
+
+    private fun observeLiveNeighborhoodPois() {
+        viewModelScope.launch {
+            livePoiEngine.pois.collect { discovered ->
+                _uiState.update { it.copy(liveNeighborhoodPois = discovered) }
+            }
+        }
     }
 
     private fun setupAndroidAutoBridge() {
@@ -400,6 +413,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                     _uiState.update { state -> state.copy(gpsTelemetry = telemetry) }
+                    if (locInsideSaudi && loc != null && curCam.zoom >= 13.4) {
+                        livePoiEngine.requestPoisAround(loc, currentState.settings.language, currentState.isEffectivelyOnline)
+                    }
                     // Re-anchor any previewed route immediately to the first real GPS fix so origin/end never misalign
                     if (wasFirstGpsFix && locInsideSaudi && currentState.destinationPlace != null &&
                         currentState.activeSession == null && currentState.customStartPoint == null
@@ -532,7 +548,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onCameraGesture(panLatDelta: Double, panLonDelta: Double, zoomDelta: Double, rotationDelta: Float) {
-        updateCamera { cam ->
+        val next = updateCamera { cam ->
             val newLat = (cam.center.latitude + panLatDelta).coerceIn(14.5, 34.0)
             val newLon = (cam.center.longitude + panLonDelta).coerceIn(32.5, 57.5)
             val newZoom = (cam.zoom + zoomDelta).coerceIn(5.0, 18.0)
@@ -543,6 +559,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 bearing = newBearing,
                 followGps = false
             )
+        }
+        val state = _uiState.value
+        if (next.zoom >= 13.6 && state.activeSession == null) {
+            livePoiEngine.requestPoisAround(next.center, state.settings.language, state.isEffectivelyOnline)
         }
     }
 
@@ -643,9 +663,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     // === OFFLINE NEARBY SAUDI POIs (Malls, Hotels, Mosques, Hospitals, Fuel) ===
 
     fun togglePoiCategoryFilter(category: PlaceCategory?) {
-        _uiState.update { state ->
-            val nextFilter = if (state.activePoiCategoryFilter == category) null else category
-            state.copy(activePoiCategoryFilter = nextFilter)
+        val state = _uiState.value
+        val nextFilter = if (state.activePoiCategoryFilter == category) null else category
+        _uiState.update { it.copy(activePoiCategoryFilter = nextFilter) }
+        if (nextFilter != null) {
+            livePoiEngine.requestPoisAround(state.effectiveOriginPoint, state.settings.language, state.isEffectivelyOnline)
         }
     }
 
@@ -2045,6 +2067,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         locationEngine.stopTracking()
         connectivityObserver.unregister()
         voiceEngine.shutdown()
+        livePoiEngine.close()
         tileCacheManager.close()
     }
 

@@ -372,9 +372,13 @@ class SaudiPlaceSearchEngine {
 
     private fun inferCategory(clazz: String, type: String, name: String): PlaceCategory {
         val lower = name.lowercase()
+        val combinedType = "$clazz $type".lowercase()
+        val liveMatch = LiveNeighborhoodPoiEngine.classifyArcGisCategory(combinedType, name)
+        if (liveMatch != null) return liveMatch
         return when {
             type.contains("aerodrome") || lower.contains("airport") || name.contains("مطار") -> PlaceCategory.AIRPORT
             type.contains("station") || clazz == "railway" || name.contains("محطة") || name.contains("مترو") -> PlaceCategory.RAILWAY
+            type.contains("bus") || name.contains("حافلة") || name.contains("باص") -> PlaceCategory.BUS_STOP
             type.contains("hospital") || lower.contains("hospital") || name.contains("مستشفى") -> PlaceCategory.HOSPITAL
             type.contains("university") || lower.contains("university") || name.contains("جامعة") -> PlaceCategory.UNIVERSITY
             type.contains("school") || name.contains("مدرسة") -> PlaceCategory.SCHOOL

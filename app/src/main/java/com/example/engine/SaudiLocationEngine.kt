@@ -74,12 +74,21 @@ class SaudiLocationEngine(private val context: Context) {
 
         override fun onLocationAvailability(availability: LocationAvailability) {
             if (!availability.isLocationAvailable) {
-                _telemetry.update { current ->
-                    if (current.rawLocation != null) {
-                        current.copy(signalState = GpsSignalState.SIGNAL_LOST_RECOVERING)
-                    } else {
-                        current.copy(signalState = GpsSignalState.SEARCHING)
+                val now = System.currentTimeMillis()
+                if (shouldMarkRecovering(now, isAvailable = false)) {
+                    _telemetry.update { current ->
+                        if (current.rawLocation != null) {
+                            current.copy(signalState = GpsSignalState.SIGNAL_LOST_RECOVERING)
+                        } else {
+                            current.copy(signalState = GpsSignalState.SEARCHING)
+                        }
                     }
+                }
+            } else {
+                _telemetry.update { current ->
+                    if (current.rawLocation != null && current.signalState == GpsSignalState.SIGNAL_LOST_RECOVERING) {
+                        current.copy(signalState = GpsSignalState.ACTIVE_FIX)
+                    } else current
                 }
             }
         }
@@ -254,6 +263,26 @@ class SaudiLocationEngine(private val context: Context) {
         pitchTrackingEnabled = enabled
     }
 
+    /**
+     * Pure satellite-lock guard: ignores spurious Android/Samsung `isLocationAvailable=false`
+     * flickers while hardware GNSS satellites are locked (>= 3) or a real fix arrived within 45s.
+     */
+    internal fun shouldMarkRecovering(nowMs: Long, isAvailable: Boolean): Boolean {
+        if (isAvailable) return false
+        val current = _telemetry.value
+        val raw = current.rawLocation ?: return true
+        @Suppress("UNUSED_VARIABLE")
+        val hasFix = raw
+        val fixAgeMs = if (current.lastFixTimestampMillis > 0L) nowMs - current.lastFixTimestampMillis else Long.MAX_VALUE
+        if (fixAgeMs < 45_000L) return false
+        if (current.gnssStats.usedInFixTotal >= 3) return false
+        return true
+    }
+
+    internal fun seedTelemetryForTests(telemetry: GpsTelemetry) {
+        _telemetry.value = telemetry
+    }
+
     @SuppressLint("MissingPermission")
     fun startTracking() {
         startCompassSensors()
@@ -282,9 +311,11 @@ class SaudiLocationEngine(private val context: Context) {
             }
         }
 
-        // 2. Request continuous high-accuracy location updates (works offline via GPS/GNSS hardware)
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
-            .setMinUpdateIntervalMillis(800L)
+        // 2. Request continuous high-accuracy location updates (minDistance=0f so stationary GPS stays locked!)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+            .setMinUpdateIntervalMillis(600L)
+            .setMinUpdateDistanceMeters(0f)
+            .setGranularity(Granularity.GRANULARITY_FINE)
             .setWaitForAccurateLocation(false)
             .build()
 
@@ -292,13 +323,13 @@ class SaudiLocationEngine(private val context: Context) {
             fusedClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
         }
 
-        // 3. Register raw GPS_PROVIDER listener & GNSS constellation monitor for offline satellite tracking
+        // 3. Register raw GPS_PROVIDER listener (0f minDistance) & GNSS constellation monitor for always-on satellite lock
         runCatching {
             if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
                 locationManager.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    2000L,
-                    1f,
+                    1000L,
+                    0f,
                     fallbackGpsListener,
                     Looper.getMainLooper()
                 )
@@ -311,14 +342,22 @@ class SaudiLocationEngine(private val context: Context) {
             }
         }
 
-        // 4. Signal-loss recovery watchdog
+        // 4. Proactive keep-alive satellite lock watchdog (never drops to Recovering while satellites are locked!)
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
             while (isActive) {
-                delay(5000L)
+                delay(8_000L)
                 val current = _telemetry.value
-                val ageMs = System.currentTimeMillis() - current.lastFixTimestampMillis
-                if (current.signalState == GpsSignalState.ACTIVE_FIX && current.lastFixTimestampMillis > 0L && ageMs > 18_000L) {
+                val now = System.currentTimeMillis()
+                val ageMs = if (current.lastFixTimestampMillis > 0L) now - current.lastFixTimestampMillis else Long.MAX_VALUE
+                if (ageMs > 20_000L && hasLocationPermission()) {
+                    // Gently poke GNSS hardware for a fresh fix without flickering UI
+                    runCatching {
+                        fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                            .addOnSuccessListener { loc -> if (loc != null) scope.launch { handleRealLocation(loc) } }
+                    }
+                }
+                if (current.signalState == GpsSignalState.ACTIVE_FIX && shouldMarkRecovering(now, isAvailable = false)) {
                     _telemetry.update { it.copy(signalState = GpsSignalState.SIGNAL_LOST_RECOVERING) }
                 }
             }

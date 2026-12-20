@@ -1,17 +1,21 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light only" />
   <meta name="supported-color-schemes" content="light" />
   <meta name="theme-color" content="#F7F2E8" />
-  <title>Saudi GPS v4.5 — جي بي إس السعودي | تحميل للأندرويد</title>
-  <meta name="description" content="حمّل تطبيق جي بي إس السعودي للأندرويد مجاناً — ملاحة عربية ثلاثية الأبعاد، مترو الرياض وحافلات الرياض، خرائط بدون مفتاح API، وتوجيه صوتي عربي." />
+  <title>Saudi GPS v5.0.0 — جي بي إس السعودي | تحميل للأندرويد</title>
+  <meta name="description"
+    content="حمّل تطبيق جي بي إس السعودي للأندرويد مجاناً — ملاحة عربية ثلاثية الأبعاد، مترو الرياض وحافلات الرياض، خرائط بدون مفتاح API، وتوجيه صوتي عربي." />
   <link rel="icon" type="image/png" href="app/src/main/res/drawable/ic_saudi_gps_emblem.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet" />
 
   <style>
     :root {
@@ -64,14 +68,23 @@
     }
 
     @media (prefers-color-scheme: dark) {
-      :root, html, body {
+
+      :root,
+      html,
+      body {
         color-scheme: light only !important;
         forced-color-adjust: none !important;
         background-color: #F7F2E8 !important;
         background-image: linear-gradient(180deg, #FBF7EF 0%, #F4ECDD 52%, #EFE5D1 100%) !important;
         color: #13251E !important;
       }
-      .navbar, .download-box, .feature-card, .step-card, .showcase-card, .auto-step {
+
+      .navbar,
+      .download-box,
+      .feature-card,
+      .step-card,
+      .showcase-card,
+      .auto-step {
         color: #13251E !important;
       }
     }
@@ -113,13 +126,23 @@
     }
 
     @keyframes dashFlow {
-      from { stroke-dashoffset: 440; }
-      to { stroke-dashoffset: 0; }
+      from {
+        stroke-dashoffset: 440;
+      }
+
+      to {
+        stroke-dashoffset: 0;
+      }
     }
 
     @keyframes dashFlowReverse {
-      from { stroke-dashoffset: 0; }
-      to { stroke-dashoffset: 440; }
+      from {
+        stroke-dashoffset: 0;
+      }
+
+      to {
+        stroke-dashoffset: 440;
+      }
     }
 
     /* Container */
@@ -272,8 +295,15 @@
     }
 
     @keyframes sonarPulse {
-      0% { transform: scale(0.7); opacity: 0.9; }
-      100% { transform: scale(2.1); opacity: 0; }
+      0% {
+        transform: scale(0.7);
+        opacity: 0.9;
+      }
+
+      100% {
+        transform: scale(2.1);
+        opacity: 0;
+      }
     }
 
     .hero h1 {
@@ -355,8 +385,15 @@
     }
 
     @keyframes shimmerSweep {
-      0%, 55% { left: -120%; }
-      100% { left: 160%; }
+
+      0%,
+      55% {
+        left: -120%;
+      }
+
+      100% {
+        left: 160%;
+      }
     }
 
     .btn-download:hover {
@@ -479,13 +516,27 @@
     }
 
     @keyframes ringBreathe {
-      0%, 100% { transform: scale(0.96); opacity: 0.65; }
-      50% { transform: scale(1.05); opacity: 1; }
+
+      0%,
+      100% {
+        transform: scale(0.96);
+        opacity: 0.65;
+      }
+
+      50% {
+        transform: scale(1.05);
+        opacity: 1;
+      }
     }
 
     @keyframes spinSlow {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
+      from {
+        transform: rotate(0deg);
+      }
+
+      to {
+        transform: rotate(360deg);
+      }
     }
 
     .showcase-card {
@@ -501,8 +552,15 @@
     }
 
     @keyframes floatLogo {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-12px); }
+
+      0%,
+      100% {
+        transform: translateY(0px);
+      }
+
+      50% {
+        transform: translateY(-12px);
+      }
     }
 
     .logo-frame {
@@ -584,8 +642,15 @@
     }
 
     @keyframes floatAlt {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-7px); }
+
+      0%,
+      100% {
+        transform: translateY(0px);
+      }
+
+      50% {
+        transform: translateY(-7px);
+      }
     }
 
     /* Section Styling */
@@ -698,13 +763,32 @@
       transition: width 1.1s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    .seg-apk { background: #F6DFA5; width: 0%; }
-    .seg-maps { background: #3AD29F; width: 0%; }
-    .seg-cache { background: #8CE8C9; width: 0%; }
+    .seg-apk {
+      background: #F6DFA5;
+      width: 0%;
+    }
 
-    .storage-card.revealed .seg-apk { width: 18%; }
-    .storage-card.revealed .seg-maps { width: 52%; }
-    .storage-card.revealed .seg-cache { width: 30%; }
+    .seg-maps {
+      background: #3AD29F;
+      width: 0%;
+    }
+
+    .seg-cache {
+      background: #8CE8C9;
+      width: 0%;
+    }
+
+    .storage-card.revealed .seg-apk {
+      width: 18%;
+    }
+
+    .storage-card.revealed .seg-maps {
+      width: 52%;
+    }
+
+    .storage-card.revealed .seg-cache {
+      width: 30%;
+    }
 
     .storage-legend {
       display: grid;
@@ -904,46 +988,66 @@
     }
 
     @keyframes fadeSlideUp {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
     }
 
     /* Responsive — Phone-Perfected Mobile Layout */
     @media (max-width: 920px) {
+
       .hero,
       .storage-card {
         grid-template-columns: 1fr;
       }
+
       .hero {
         padding: 26px 0 24px;
         gap: 26px;
         text-align: center;
       }
+
       .hero-badge {
         font-size: 0.8rem;
         padding: 6px 13px;
         max-width: 100%;
       }
+
       .hero-desc,
       .download-box {
         margin-inline: auto;
       }
+
       .features-grid,
       .steps-grid,
       .auto-steps {
         grid-template-columns: 1fr;
       }
+
       .hero-visual {
         min-height: 310px;
       }
-      .floating-chip.top-tag { top: 6px; }
-      .floating-chip.bottom-tag { bottom: 6px; }
+
+      .floating-chip.top-tag {
+        top: 6px;
+      }
+
+      .floating-chip.bottom-tag {
+        bottom: 6px;
+      }
     }
 
     @media (max-width: 640px) {
       .container {
         width: min(100%, calc(100vw - 24px));
       }
+
       .navbar {
         top: 8px;
         margin: 8px auto 0;
@@ -952,61 +1056,75 @@
         border-radius: 22px;
         gap: 8px;
       }
+
       .nav-brand {
         gap: 9px;
         min-width: 0;
       }
+
       .nav-brand img {
         width: 36px;
         height: 36px;
         border-radius: 10px;
         flex-shrink: 0;
       }
+
       .nav-brand-title {
         font-size: 0.96rem;
         white-space: nowrap;
       }
+
       .nav-brand-sub {
         font-size: 0.66rem;
       }
+
       .nav-actions {
         gap: 6px;
         flex-shrink: 0;
       }
+
       .lang-btn {
         font-size: 0.78rem;
         padding: 7px 12px;
       }
+
       .nav-dl-mini {
         padding: 8px 12px;
         font-size: 0.82rem;
       }
+
       .nav-dl-mini span {
         display: none;
       }
+
       .hero {
         padding: 18px 0 20px;
         gap: 20px;
       }
+
       .hero h1 {
         font-size: clamp(1.72rem, 7.6vw, 2.25rem);
         line-height: 1.24;
         margin-bottom: 12px;
       }
+
       .hero-desc {
         font-size: 0.95rem;
         margin-bottom: 18px;
       }
+
       .download-box {
         padding: 16px;
         border-radius: 22px;
       }
+
       .download-cta-row {
         flex-direction: column;
         align-items: stretch;
         gap: 10px;
         margin-bottom: 14px;
       }
+
       .btn-download {
         flex: none;
         width: 100%;
@@ -1014,105 +1132,142 @@
         font-size: 1.02rem;
         border-radius: 16px;
       }
+
       .btn-secondary {
         width: 100%;
         padding: 12px 16px;
         font-size: 0.92rem;
         border-radius: 15px;
       }
+
       .spec-strip {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
       }
+
       .spec-pill.highlight {
         grid-column: 1 / -1;
       }
+
       .spec-pill {
         padding: 9px 10px;
         border-radius: 12px;
       }
+
       .spec-value {
         font-size: 0.9rem;
       }
+
       .download-status {
         font-size: 0.8rem;
         align-items: flex-start;
         text-align: start;
         line-height: 1.5;
       }
+
       .download-status svg {
         flex-shrink: 0;
         margin-top: 3px;
       }
+
       .hero-visual {
         min-height: 270px;
         padding: 10px 0;
       }
+
       .floating-chip {
         display: none;
       }
-      .sonar-ring.r1 { width: 200px; height: 200px; }
-      .sonar-ring.r2 { width: 256px; height: 256px; }
-      .sonar-ring.r3 { width: 310px; height: 310px; }
+
+      .sonar-ring.r1 {
+        width: 200px;
+        height: 200px;
+      }
+
+      .sonar-ring.r2 {
+        width: 256px;
+        height: 256px;
+      }
+
+      .sonar-ring.r3 {
+        width: 310px;
+        height: 310px;
+      }
+
       .showcase-card {
         width: min(296px, 100%);
         padding: 18px 16px 16px;
         border-radius: 26px;
       }
+
       .logo-frame {
         width: 144px;
         height: 144px;
         border-radius: 24px;
         margin-bottom: 12px;
       }
+
       section {
         padding: 26px 0;
       }
+
       .section-head {
         margin-bottom: 20px;
       }
+
       .section-head h2 {
         font-size: clamp(1.38rem, 6.2vw, 1.75rem);
       }
+
       .section-head p {
         font-size: 0.92rem;
       }
+
       .storage-card {
         padding: 20px 16px;
         border-radius: 22px;
         gap: 18px;
       }
+
       .storage-card h3 {
         font-size: 1.32rem;
       }
+
       .storage-card p {
         font-size: 0.9rem;
       }
+
       .storage-meter-wrap {
         padding: 16px;
         border-radius: 18px;
       }
+
       .storage-big {
         font-size: 1.7rem;
       }
+
       .storage-legend {
         display: flex;
         flex-wrap: wrap;
         gap: 10px 14px;
       }
+
       .feature-card,
       .step-card,
       .auto-guide-card {
         padding: 18px 16px;
         border-radius: 18px;
       }
+
       .auto-guide-card h3 {
         font-size: 1.02rem;
       }
+
       .auto-step {
         padding: 12px 14px;
         font-size: 0.86rem;
       }
+
       footer {
         margin-top: 16px;
         padding: 20px 0 30px;
@@ -1124,6 +1279,7 @@
       .nav-brand-sub {
         display: none;
       }
+
       .hero h1 {
         font-size: 1.62rem;
       }
@@ -1136,9 +1292,12 @@
 
   <!-- Animated Topographic Saudi Route Background -->
   <svg class="topo-canvas" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <path d="M-80 680 C 210 610, 320 430, 560 460 C 810 490, 960 260, 1520 200" stroke="#0B6B4F" stroke-width="2.5" stroke-opacity="0.24" class="route-dash" />
-    <path d="M-120 280 C 180 350, 420 210, 740 310 C 1030 400, 1180 560, 1520 520" stroke="#C8A252" stroke-width="2.2" stroke-opacity="0.34" class="route-dash-slow" />
-    <path d="M120 960 C 310 720, 620 690, 880 560 C 1100 450, 1260 220, 1400 -40" stroke="#0B6B4F" stroke-width="1.6" stroke-opacity="0.16" class="route-dash" />
+    <path d="M-80 680 C 210 610, 320 430, 560 460 C 810 490, 960 260, 1520 200" stroke="#0B6B4F" stroke-width="2.5"
+      stroke-opacity="0.24" class="route-dash" />
+    <path d="M-120 280 C 180 350, 420 210, 740 310 C 1030 400, 1180 560, 1520 520" stroke="#C8A252" stroke-width="2.2"
+      stroke-opacity="0.34" class="route-dash-slow" />
+    <path d="M120 960 C 310 720, 620 690, 880 560 C 1100 450, 1260 220, 1400 -40" stroke="#0B6B4F" stroke-width="1.6"
+      stroke-opacity="0.16" class="route-dash" />
     <circle cx="560" cy="460" r="6" fill="#0B6B4F" fill-opacity="0.32" />
     <circle cx="740" cy="310" r="5" fill="#C8A252" fill-opacity="0.48" />
     <circle cx="880" cy="560" r="6" fill="#0B6B4F" fill-opacity="0.28" />
@@ -1147,11 +1306,9 @@
   <!-- Sticky Navigation Bar -->
   <header class="navbar">
     <a href="#" class="nav-brand">
-      <img
-        src="app/src/main/res/drawable/ic_saudi_gps_emblem.png"
+      <img src="app/src/main/res/drawable/ic_saudi_gps_emblem.png"
         onerror="this.onerror=null;this.src='public/assets/aistudio/Gemini_Generated_Image_3564a8bc2e312df0_4ff53f86.jpeg';"
-        alt="Saudi GPS Logo"
-      />
+        alt="Saudi GPS Logo" />
       <div class="nav-brand-text">
         <span class="nav-brand-title" data-ar="جي بي إس السعودي" data-en="Saudi GPS">جي بي إس السعودي</span>
         <span class="nav-brand-sub">SAUDI GPS • ANDROID</span>
@@ -1160,9 +1317,14 @@
 
     <div class="nav-actions">
       <button type="button" class="lang-btn" id="langToggle" aria-label="Switch Language">English</button>
-      <a href="./saudi-gps.apk?v=4.5" download="SaudiGPS-v4.5.apk" class="nav-dl-mini" id="navDownloadBtn">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span data-ar="تحميل v4.5" data-en="Download v4.5">تحميل v4.5</span>
+      <a href="./saudi-gps.apk?v=5.0.0" download="SaudiGPS-v5.0.0.apk" class="nav-dl-mini" id="navDownloadBtn">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span data-ar="تحميل v5.0.0" data-en="Download v5.0.0">تحميل v5.0.0</span>
       </a>
     </div>
   </header>
@@ -1173,7 +1335,8 @@
       <div class="hero-copy">
         <div class="hero-badge">
           <span class="live-dot"></span>
-          <span data-ar="تحميل مباشر للأندرويد • مجاني 100% بدون جوجل بلاي" data-en="Direct Android APK • 100% Free, No Play Store Needed">
+          <span data-ar="تحميل مباشر للأندرويد • مجاني 100% بدون جوجل بلاي"
+            data-en="Direct Android APK • 100% Free, No Play Store Needed">
             تحميل مباشر للأندرويد • مجاني 100% بدون جوجل بلاي
           </span>
         </div>
@@ -1184,28 +1347,38 @@
         </h1>
 
         <p class="hero-desc"
-           data-ar="تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بخرائط واقعية فائقة الوضوح HD مع أسماء الشوارع، دعم Android Auto، نافذة عائمة PiP وبطاقة شاشة القفل، مترو وحافلات الرياض، وتوجيه صوتي عربي مجاناً 100%."
-           data-en="Ultra-sharp HD 3D Saudi GPS navigation with street-labeled satellite maps, Android Auto support, floating PiP mini-map & Lock Screen live turns, Riyadh Metro & Bus routing, and natural Arabic voice — 100% free.">
-          تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بخرائط واقعية فائقة الوضوح HD مع أسماء الشوارع، دعم Android Auto، نافذة عائمة PiP وبطاقة شاشة القفل، مترو وحافلات الرياض، وتوجيه صوتي عربي مجاناً 100%.
+          data-ar="تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بدون أي تقطيع مع Wi-Fi، توجيه دقيق على الشوارع الحقيقية (Valhalla + OSRM)، اتصال GPS ثابت، صوت خرائط جوجل الرجالي الأصلي، ودبابيس شعارات مخصصة للمطاعم والمقاهي والتموينات والحدائق والمساجد والمكتبات والمترو والحافلات — مجاناً 100%."
+          data-en="Zero-lag Saudi GPS v5.0.0 with smooth Wi-Fi streaming, real-street Valhalla + OSRM routing, always-locked GPS, authentic Google Maps male voice, and 14 custom vector POI pinpoints (restaurants, cafés, groceries, parks, mosques, bookstores, schools, metro, bus stops & airports) — 100% free.">
+          تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بدون أي تقطيع مع Wi-Fi، توجيه دقيق على الشوارع الحقيقية (Valhalla + OSRM)، اتصال GPS ثابت، صوت خرائط جوجل الرجالي الأصلي، ودبابيس شعارات مخصصة للمطاعم والمقاهي والتموينات والحدائق والمساجد والمكتبات والمترو والحافلات — مجاناً 100%.
         </p>
 
         <div class="download-box">
           <div class="download-cta-row">
-            <a href="./saudi-gps.apk?v=4.5" download="SaudiGPS-v4.5.apk" class="btn-download" id="primaryDownloadBtn">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span data-ar="تحميل الإصدار v4.5 للأندرويد" data-en="Download v4.5 for Android (APK)">تحميل الإصدار v4.5 للأندرويد</span>
+            <a href="./saudi-gps.apk?v=5.0.0" download="SaudiGPS-v5.0.0.apk" class="btn-download" id="primaryDownloadBtn">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span data-ar="تحميل الإصدار v5.0.0 للأندرويد" data-en="Download v5.0.0 for Android (APK)">تحميل الإصدار v5.0.0
+                للأندرويد</span>
             </a>
 
-            <a href="#install-steps" class="btn-secondary" data-ar="طريقة التثبيت" data-en="How to Install">طريقة التثبيت</a>
+            <a href="#install-steps" class="btn-secondary" data-ar="طريقة التثبيت" data-en="How to Install">طريقة
+              التثبيت</a>
           </div>
 
           <div class="spec-strip">
             <div class="spec-pill highlight">
-              <span class="spec-label" data-ar="مساحة الأندرويد المطلوبة" data-en="Required Android Space">مساحة الأندرويد المطلوبة</span>
-              <span class="spec-value" data-ar="512 ميجابايت أو أكثر" data-en="512 MB or more">512 ميجابايت أو أكثر</span>
+              <span class="spec-label" data-ar="مساحة الأندرويد المطلوبة" data-en="Required Android Space">مساحة
+                الأندرويد المطلوبة</span>
+              <span class="spec-value" data-ar="512 ميجابايت أو أكثر" data-en="512 MB or more">512 ميجابايت أو
+                أكثر</span>
             </div>
             <div class="spec-pill">
-              <span class="spec-label" data-ar="حجم ملف التحميل (خرائط مدمجة)" data-en="APK Size (Offline Map Pack)">حجم ملف التحميل (خرائط مدمجة)</span>
+              <span class="spec-label" data-ar="حجم ملف التحميل (خرائط مدمجة)" data-en="APK Size (Offline Map Pack)">حجم
+                ملف التحميل (خرائط مدمجة)</span>
               <span class="spec-value">~89 MB APK</span>
             </div>
             <div class="spec-pill">
@@ -1215,10 +1388,14 @@
           </div>
 
           <div class="download-status" id="downloadStatus">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
             <span id="downloadStatusText"
-                  data-ar="تحميل مباشر فوري (~89 MB مع حزمة خرائط السعودية) • يدعم Android Auto • يتطلب 512 ميجابايت أو أكثر."
-                  data-en="Instant direct APK (~89 MB with bundled Saudi offline map pack) • Android Auto ready • 512 MB+ storage.">
+              data-ar="تحميل مباشر فوري (~89 MB مع حزمة خرائط السعودية) • يدعم Android Auto • يتطلب 512 ميجابايت أو أكثر."
+              data-en="Instant direct APK (~89 MB with bundled Saudi offline map pack) • Android Auto ready • 512 MB+ storage.">
               تحميل مباشر فوري (~89 MB مع حزمة خرائط السعودية) • يدعم Android Auto • يتطلب 512 ميجابايت أو أكثر.
             </span>
           </div>
@@ -1232,17 +1409,18 @@
         <div class="sonar-ring r3"></div>
 
         <div class="floating-chip top-tag">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B6B4F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B6B4F" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
           <span data-ar="ملاحة 3D سلسة 60fps" data-en="Smooth 60fps 3D Nav">ملاحة 3D سلسة 60fps</span>
         </div>
 
         <div class="showcase-card">
           <div class="logo-frame">
-            <img
-              src="app/src/main/res/drawable/img_saudi_gps_brand_full.png"
+            <img src="app/src/main/res/drawable/img_saudi_gps_brand_full.png"
               onerror="this.onerror=null;this.src='public/assets/aistudio/Gemini_Generated_Image_3564a8bc2e312df0_4ff53f86.jpeg';"
-              alt="Saudi GPS Official Emblem"
-            />
+              alt="Saudi GPS Official Emblem" />
           </div>
           <div class="showcase-pill">
             <span>●</span>
@@ -1255,7 +1433,14 @@
         </div>
 
         <div class="floating-chip bottom-tag">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C8A252" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 11h16"/><path d="M12 3v8"/><circle cx="8" cy="15" r="1"/><circle cx="16" cy="15" r="1"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C8A252" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="3" width="16" height="16" rx="3" />
+            <path d="M4 11h16" />
+            <path d="M12 3v8" />
+            <circle cx="8" cy="15" r="1" />
+            <circle cx="16" cy="15" r="1" />
+          </svg>
           <span data-ar="85 محطة مترو الرياض" data-en="85 Riyadh Metro Stations">85 محطة مترو الرياض</span>
         </div>
       </div>
@@ -1266,19 +1451,29 @@
       <div class="storage-card reveal">
         <div>
           <div class="storage-badge">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="8" x2="7.01" y2="8"/><line x1="7" y1="12" x2="7.01" y2="12"/><line x1="7" y1="16" x2="7.01" y2="16"/></svg>
-            <span data-ar="متطلبات مساحة جهاز الأندرويد" data-en="Android Storage Requirement">متطلبات مساحة جهاز الأندرويد</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <line x1="7" y1="8" x2="7.01" y2="8" />
+              <line x1="7" y1="12" x2="7.01" y2="12" />
+              <line x1="7" y1="16" x2="7.01" y2="16" />
+            </svg>
+            <span data-ar="متطلبات مساحة جهاز الأندرويد" data-en="Android Storage Requirement">متطلبات مساحة جهاز
+              الأندرويد</span>
           </div>
-          <h3 data-ar="مساحة التخزين المطلوبة: 512 ميجابايت أو أكثر" data-en="Required Android Storage: 512 MB or More">مساحة التخزين المطلوبة: 512 ميجابايت أو أكثر</h3>
+          <h3 data-ar="مساحة التخزين المطلوبة: 512 ميجابايت أو أكثر" data-en="Required Android Storage: 512 MB or More">
+            مساحة التخزين المطلوبة: 512 ميجابايت أو أكثر</h3>
           <p data-ar="تأكد من توفر 512 ميجابايت أو أكثر من المساحة الفارغة في جهازك الأندرويد قبل التحميل لضمان تثبيت التطبيق بسلاسة وتخزين خرائط المدن السعودية والملفات الصوتية وبيانات المترو والحافلات بدون أي تقطيع."
-             data-en="Make sure your Android device has 512 MB or more of free storage space before downloading for smooth APK installation, cached Saudi street & satellite map tiles, offline transit data, and instant Arabic voice guidance.">
-            تأكد من توفر 512 ميجابايت أو أكثر من المساحة الفارغة في جهازك الأندرويد قبل التحميل لضمان تثبيت التطبيق بسلاسة وتخزين خرائط المدن السعودية والملفات الصوتية وبيانات المترو والحافلات بدون أي تقطيع.
+            data-en="Make sure your Android device has 512 MB or more of free storage space before downloading for smooth APK installation, cached Saudi street & satellite map tiles, offline transit data, and instant Arabic voice guidance.">
+            تأكد من توفر 512 ميجابايت أو أكثر من المساحة الفارغة في جهازك الأندرويد قبل التحميل لضمان تثبيت التطبيق
+            بسلاسة وتخزين خرائط المدن السعودية والملفات الصوتية وبيانات المترو والحافلات بدون أي تقطيع.
           </p>
         </div>
 
         <div class="storage-meter-wrap">
           <div class="storage-meter-top">
-            <span data-ar="الحد الأدنى لمساحة الأندرويد" data-en="Minimum Android Space">الحد الأدنى لمساحة الأندرويد</span>
+            <span data-ar="الحد الأدنى لمساحة الأندرويد" data-en="Minimum Android Space">الحد الأدنى لمساحة
+              الأندرويد</span>
             <span class="storage-big">512 MB+</span>
           </div>
           <div class="storage-track" aria-label="512 MB storage breakdown">
@@ -1308,8 +1503,10 @@
     <section>
       <div class="section-head reveal">
         <span class="section-tag" data-ar="مميزات التطبيق" data-en="APP HIGHLIGHTS">مميزات التطبيق</span>
-        <h2 data-ar="كل ما تحتاجه للقيادة والتنقل في السعودية" data-en="Everything You Need to Navigate Saudi Arabia">كل ما تحتاجه للقيادة والتنقل في السعودية</h2>
-        <p data-ar="مصمم بعناية ليمنحك سرعة استجابة فورية وخرائط واضحة في كل مناطق المملكة الـ 13." data-en="Engineered for zero-lag turn-by-turn guidance across all 13 regions of the Kingdom.">
+        <h2 data-ar="كل ما تحتاجه للقيادة والتنقل في السعودية" data-en="Everything You Need to Navigate Saudi Arabia">كل
+          ما تحتاجه للقيادة والتنقل في السعودية</h2>
+        <p data-ar="مصمم بعناية ليمنحك سرعة استجابة فورية وخرائط واضحة في كل مناطق المملكة الـ 13."
+          data-en="Engineered for zero-lag turn-by-turn guidance across all 13 regions of the Kingdom.">
           مصمم بعناية ليمنحك سرعة استجابة فورية وخرائط واضحة في كل مناطق المملكة الـ 13.
         </p>
       </div>
@@ -1317,30 +1514,49 @@
       <div class="features-grid">
         <article class="feature-card reveal">
           <div class="feature-icon">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
           </div>
           <h3 data-ar="قيادة 3D بدون تقطيع" data-en="Zero-Lag 3D Driving">قيادة 3D بدون تقطيع</h3>
-          <p data-ar="محرك خرائط سريع بزاوية ثلاثية الأبعاد متوازنة واستجابة فورية للمس والتكبير بدون أي تجميد." data-en="Balanced 3D driving perspective with instant finger zoom/pan and zero screen freezes.">
+          <p data-ar="محرك خرائط سريع بزاوية ثلاثية الأبعاد متوازنة واستجابة فورية للمس والتكبير بدون أي تجميد."
+            data-en="Balanced 3D driving perspective with instant finger zoom/pan and zero screen freezes.">
             محرك خرائط سريع بزاوية ثلاثية الأبعاد متوازنة واستجابة فورية للمس والتكبير بدون أي تقطيع.
           </p>
         </article>
 
         <article class="feature-card reveal">
           <div class="feature-icon">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m16 19 2 3"/></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="16" rx="3" />
+              <path d="M4 11h16" />
+              <path d="M12 3v8" />
+              <path d="m8 19-2 3" />
+              <path d="m16 19 2 3" />
+            </svg>
           </div>
           <h3 data-ar="مترو وحافلات الرياض الذكية" data-en="Smart Riyadh Metro & Bus">مترو وحافلات الرياض الذكية</h3>
-          <p data-ar="يحدد أقرب محطة حقيقية من موقعك مع جميع الـ 85 محطة مترو وخطوط التحويل والحافلات المغذية." data-en="Finds your real nearest station across all 85 Riyadh Metro stations with full line transfers and buses.">
+          <p data-ar="يحدد أقرب محطة حقيقية من موقعك مع جميع الـ 85 محطة مترو وخطوط التحويل والحافلات المغذية."
+            data-en="Finds your real nearest station across all 85 Riyadh Metro stations with full line transfers and buses.">
             يحدد أقرب محطة حقيقية من موقعك مع جميع الـ 85 محطة مترو وخطوط التحويل والحافلات المغذية.
           </p>
         </article>
 
         <article class="feature-card reveal">
           <div class="feature-icon">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
           </div>
-          <h3 data-ar="توجيه صوتي عربي وتنبيهات ساهر" data-en="Arabic Voice & Speed Alerts">توجيه صوتي عربي وتنبيهات ساهر</h3>
-          <p data-ar="إرشاد صوتي عربي واضح للمنعطفات مع تنبيهات كاميرات السرعة والحوادث على مسارك." data-en="Clear Arabic turn-by-turn voice instructions with on-route speed camera and hazard alerts.">
+          <h3 data-ar="توجيه صوتي عربي وتنبيهات ساهر" data-en="Arabic Voice & Speed Alerts">توجيه صوتي عربي وتنبيهات
+            ساهر</h3>
+          <p data-ar="إرشاد صوتي عربي واضح للمنعطفات مع تنبيهات كاميرات السرعة والحوادث على مسارك."
+            data-en="Clear Arabic turn-by-turn voice instructions with on-route speed camera and hazard alerts.">
             إرشاد صوتي عربي واضح للمنعطفات مع تنبيهات كاميرات السرعة والحوادث على مسارك.
           </p>
         </article>
@@ -1351,8 +1567,10 @@
     <section id="install-steps">
       <div class="section-head reveal">
         <span class="section-tag" data-ar="تثبيت سهل وسريع" data-en="EASY DIRECT INSTALL">تثبيت سهل وسريع</span>
-        <h2 data-ar="كيف تثبّت التطبيق على الأندرويد؟" data-en="How to Install on Android">كيف تثبّت التطبيق على الأندرويد؟</h2>
-        <p data-ar="لأن التحميل مباشر من GitHub بدون جوجل بلاي، اتبع 3 خطوات بسيطة فقط:" data-en="Direct APK installation from GitHub takes just 3 quick steps:">
+        <h2 data-ar="كيف تثبّت التطبيق على الأندرويد؟" data-en="How to Install on Android">كيف تثبّت التطبيق على
+          الأندرويد؟</h2>
+        <p data-ar="لأن التحميل مباشر من GitHub بدون جوجل بلاي، اتبع 3 خطوات بسيطة فقط:"
+          data-en="Direct APK installation from GitHub takes just 3 quick steps:">
           لأن التحميل مباشر من GitHub بدون جوجل بلاي، اتبع 3 خطوات بسيطة فقط:
         </p>
       </div>
@@ -1360,24 +1578,31 @@
       <div class="steps-grid">
         <div class="step-card reveal">
           <div class="step-num">1</div>
-          <h3 data-ar="تأكد من مساحة 512 ميجابايت وحمّل APK" data-en="Check 512 MB Free & Download APK">تأكد من مساحة 512 ميجابايت وحمّل APK</h3>
-          <p data-ar="اضغط على زر «تحميل للأندرويد (APK)» بالأعلى وانتظر اكتمال تنزيل الملف على هاتفك." data-en="Tap the Download for Android (APK) button above with at least 512 MB free space on your device.">
+          <h3 data-ar="تأكد من مساحة 512 ميجابايت وحمّل APK" data-en="Check 512 MB Free & Download APK">تأكد من مساحة
+            512 ميجابايت وحمّل APK</h3>
+          <p data-ar="اضغط على زر «تحميل للأندرويد (APK)» بالأعلى وانتظر اكتمال تنزيل الملف على هاتفك."
+            data-en="Tap the Download for Android (APK) button above with at least 512 MB free space on your device.">
             اضغط على زر «تحميل للأندرويد (APK)» بالأعلى وانتظر اكتمال تنزيل الملف على هاتفك.
           </p>
         </div>
 
         <div class="step-card reveal">
           <div class="step-num">2</div>
-          <h3 data-ar="اسمح بالتثبيت من المتصفح (ترقية نظيفة)" data-en="Allow Browser Install (Clean Upgrade)">اسمح بالتثبيت من المتصفح (ترقية نظيفة)</h3>
-          <p data-ar="افتح ملف التحميل وفعّل «السماح من هذا المصدر». إذا كان لديك إصدار قديم v4.0 وظهرت رسالة تعارض التوقيع، احذف القديم أولاً ثم ثبّت v4.5." data-en="Open the downloaded APK and tap Allow from this source. If upgrading from an older v4.0 build and Android warns about signature mismatch, uninstall v4.0 first then install v4.5.">
-            افتح ملف التحميل وفعّل «السماح من هذا المصدر». إذا كان لديك إصدار قديم v4.0 وظهرت رسالة تعارض التوقيع، احذف القديم أولاً ثم ثبّت v4.5.
+          <h3 data-ar="اسمح بالتثبيت من المتصفح (ترقية نظيفة)" data-en="Allow Browser Install (Clean Upgrade)">اسمح
+            بالتثبيت من المتصفح (ترقية نظيفة)</h3>
+          <p data-ar="افتح ملف التحميل وفعّل «السماح من هذا المصدر». إذا كان لديك إصدار قديم v4.5 وظهرت رسالة تعارض التوقيع، احذف القديم أولاً ثم ثبّت v5.0.0."
+            data-en="Open the downloaded APK and tap Allow from this source. If upgrading from an older v4.5 build and Android warns about signature mismatch, uninstall the old build first then install v5.0.0.">
+            افتح ملف التحميل وفعّل «السماح من هذا المصدر». إذا كان لديك إصدار قديم v4.5 وظهرت رسالة تعارض التوقيع، احذف
+            القديم أولاً ثم ثبّت v5.0.0.
           </p>
         </div>
 
         <div class="step-card reveal">
           <div class="step-num">3</div>
-          <h3 data-ar="افتح جي بي إس السعودي وانطلق!" data-en="Open Saudi GPS & Drive!">افتح جي بي إس السعودي وانطلق!</h3>
-          <p data-ar="امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة." data-en="Grant GPS location permission and start navigating immediately across Saudi Arabia for free.">
+          <h3 data-ar="افتح جي بي إس السعودي وانطلق!" data-en="Open Saudi GPS & Drive!">افتح جي بي إس السعودي وانطلق!
+          </h3>
+          <p data-ar="امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة."
+            data-en="Grant GPS location permission and start navigating immediately across Saudi Arabia for free.">
             امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة.
           </p>
         </div>
@@ -1385,26 +1610,40 @@
 
       <div class="auto-guide-card reveal" id="android-auto-guide">
         <div class="auto-guide-head">
-          <span class="auto-guide-badge" data-ar="شاشة السيارة • Android Auto" data-en="Car Screen • Android Auto">شاشة السيارة • Android Auto</span>
-          <h3 data-ar="طريقة إظهار Saudi GPS في تخصيص المشغّل (Customize Launcher)" data-en="How to Show Saudi GPS in Android Auto Customize Launcher">طريقة إظهار Saudi GPS في تخصيص المشغّل (Customize Launcher)</h3>
+          <span class="auto-guide-badge" data-ar="شاشة السيارة • Android Auto" data-en="Car Screen • Android Auto">شاشة
+            السيارة • Android Auto</span>
+          <h3 data-ar="طريقة إظهار Saudi GPS في تخصيص المشغّل (Customize Launcher)"
+            data-en="How to Show Saudi GPS in Android Auto Customize Launcher">طريقة إظهار Saudi GPS في تخصيص المشغّل
+            (Customize Launcher)</h3>
         </div>
         <div class="auto-steps">
           <div class="auto-step">
-            <strong data-ar="1. افتح وضع المطور في Android Auto" data-en="1. Unlock Developer Mode">1. افتح وضع المطور في Android Auto</strong>
-            <span data-ar="افتح إعدادات Android Auto في جوالك، انزل لآخر الصفحة واضغط على «الإصدار / Version» 10 مرات متتالية." data-en="Open Android Auto Settings on your phone, scroll to the bottom, and tap Version 10 times.">
+            <strong data-ar="1. افتح وضع المطور في Android Auto" data-en="1. Unlock Developer Mode">1. افتح وضع المطور
+              في Android Auto</strong>
+            <span
+              data-ar="افتح إعدادات Android Auto في جوالك، انزل لآخر الصفحة واضغط على «الإصدار / Version» 10 مرات متتالية."
+              data-en="Open Android Auto Settings on your phone, scroll to the bottom, and tap Version 10 times.">
               افتح إعدادات Android Auto في جوالك، انزل لآخر الصفحة واضغط على «الإصدار / Version» 10 مرات متتالية.
             </span>
           </div>
           <div class="auto-step">
-            <strong data-ar="2. فعّل المصادر غير المعروفة ووضع المطور" data-en="2. Enable Unknown Sources & Developer Mode">2. فعّل المصادر غير المعروفة ووضع المطور</strong>
-            <span data-ar="اضغط النقاط الثلاث بالأعلى ← إعدادات المطور ← فعّل «مصادر غير معروفة / Unknown sources»، واضبط «وضع التطبيق / Application Mode» على «مطوّر / Developer»." data-en="Tap the top-right 3-dot menu → Developer settings → check Unknown sources AND set Application Mode to Developer.">
-              اضغط النقاط الثلاث بالأعلى ← إعدادات المطور ← فعّل «مصادر غير معروفة / Unknown sources»، واضبط «وضع التطبيق / Application Mode» على «مطوّر / Developer».
+            <strong data-ar="2. فعّل المصادر غير المعروفة ووضع المطور"
+              data-en="2. Enable Unknown Sources & Developer Mode">2. فعّل المصادر غير المعروفة ووضع المطور</strong>
+            <span
+              data-ar="اضغط النقاط الثلاث بالأعلى ← إعدادات المطور ← فعّل «مصادر غير معروفة / Unknown sources»، واضبط «وضع التطبيق / Application Mode» على «مطوّر / Developer»."
+              data-en="Tap the top-right 3-dot menu → Developer settings → check Unknown sources AND set Application Mode to Developer.">
+              اضغط النقاط الثلاث بالأعلى ← إعدادات المطور ← فعّل «مصادر غير معروفة / Unknown sources»، واضبط «وضع
+              التطبيق / Application Mode» على «مطوّر / Developer».
             </span>
           </div>
           <div class="auto-step">
-            <strong data-ar="3. افتح التطبيق ثم اختر Saudi GPS" data-en="3. Open App Once & Check Saudi GPS">3. افتح التطبيق ثم اختر Saudi GPS</strong>
-            <span data-ar="افتح Saudi GPS v4.5 مرة واحدة على جوالك أولاً، ثم ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize launcher) ← ضع علامة صح على Saudi GPS!" data-en="Open Saudi GPS v4.5 once on your phone first, then go to Android Auto Settings → Customize launcher → check Saudi GPS!">
-              افتح Saudi GPS v4.5 مرة واحدة على جوالك أولاً، ثم ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize launcher) ← ضع علامة صح على Saudi GPS!
+            <strong data-ar="3. افتح التطبيق ثم اختر Saudi GPS" data-en="3. Open App Once & Check Saudi GPS">3. افتح
+              التطبيق ثم اختر Saudi GPS</strong>
+            <span
+              data-ar="افتح Saudi GPS v5.0.0 مرة واحدة على جوالك أولاً، ثم ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize launcher) ← ضع علامة صح على Saudi GPS!"
+              data-en="Open Saudi GPS v5.0.0 once on your phone first, then go to Android Auto Settings → Customize launcher → check Saudi GPS!">
+              افتح Saudi GPS v5.0.0 مرة واحدة على جوالك أولاً، ثم ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize
+              launcher) ← ضع علامة صح على Saudi GPS!
             </span>
           </div>
         </div>
@@ -1415,10 +1654,11 @@
   <footer>
     <div class="container">
       <p>
-        <strong data-ar="جي بي إس السعودي — Saudi GPS" data-en="Saudi GPS — جي بي إس السعودي">جي بي إس السعودي — Saudi GPS</strong>
+        <strong data-ar="جي بي إس السعودي — Saudi GPS" data-en="Saudi GPS — جي بي إس السعودي">جي بي إس السعودي — Saudi
+          GPS</strong>
         •
         <span data-ar="متاح للأندرويد (512 MB مساحة مطلوبة) • استضافة مجانية عبر GitHub Pages"
-              data-en="Available for Android (512 MB space required) • Hosted free on GitHub Pages">
+          data-en="Available for Android (512 MB space required) • Hosted free on GitHub Pages">
           متاح للأندرويد (512 MB مساحة مطلوبة) • استضافة مجانية عبر GitHub Pages
         </span>
       </p>
@@ -1441,8 +1681,8 @@
         htmlEl.dir = lang === 'ar' ? 'rtl' : 'ltr';
         langToggle.textContent = lang === 'ar' ? 'English' : 'العربية';
         document.title = lang === 'ar'
-          ? 'Saudi GPS v4.5 — جي بي إس السعودي | تحميل للأندرويد'
-          : 'Saudi GPS v4.5 — Download for Android (512 MB Space)';
+          ? 'Saudi GPS v5.0.0 — جي بي إس السعودي | تحميل للأندرويد'
+          : 'Saudi GPS v5.0.0 — Download for Android (512 MB Space)';
 
         document.querySelectorAll('[data-ar][data-en]').forEach((el) => {
           el.textContent = el.getAttribute(lang === 'ar' ? 'data-ar' : 'data-en');
@@ -1470,8 +1710,8 @@
       // Direct APK download handler — always downloads ./saudi-gps.apk immediately (never redirects to empty Releases!)
       function handleDownloadClick() {
         statusText.textContent = currentLang === 'ar'
-          ? 'جاري تحميل SaudiGPS-v4.5.apk الآن... (تأكد من توفر 512 ميجابايت أو أكثر على جهازك الأندرويد)'
-          : 'Downloading SaudiGPS-v4.5.apk now... (512 MB or more Android storage required)';
+          ? 'جاري تحميل SaudiGPS-v5.0.0.apk الآن... (تأكد من توفر 512 ميجابايت أو أكثر على جهازك الأندرويد)'
+          : 'Downloading SaudiGPS-v5.0.0.apk now... (512 MB or more Android storage required)';
       }
 
       primaryBtn.addEventListener('click', handleDownloadClick);
@@ -1488,9 +1728,10 @@
                 : 'Note: Ensure at least 512 MB or more of free storage is available on your Android device.';
             }
           }
-        }).catch(() => {});
+        }).catch(() => { });
       }
     })();
   </script>
 </body>
+
 </html>

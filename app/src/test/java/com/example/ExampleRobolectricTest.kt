@@ -521,4 +521,44 @@ class ExampleRobolectricTest {
             firstWalkLeg == null || firstWalkLeg.points.size >= 3
         )
     }
+
+    @Test
+    fun `gps engine stays locked during spurious availability drops when fix is recent or satellites are locked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SaudiLocationEngine(context)
+        val now = System.currentTimeMillis()
+
+        // Recent fix (5s old) -> MUST NOT flicker to SIGNAL_LOST_RECOVERING!
+        engine.seedTelemetryForTests(
+            com.example.model.GpsTelemetry(
+                signalState = GpsSignalState.ACTIVE_FIX,
+                rawLocation = com.example.model.GeoPoint(24.8416, 46.6800),
+                lastFixTimestampMillis = now - 5_000L,
+                gnssStats = com.example.model.GnssConstellationStats(usedInFixTotal = 0)
+            )
+        )
+        assertFalse("Recent fix must ignore spurious availability=false", engine.shouldMarkRecovering(now, isAvailable = false))
+
+        // Older fix (60s) BUT >= 3 satellites locked -> MUST stay locked!
+        engine.seedTelemetryForTests(
+            com.example.model.GpsTelemetry(
+                signalState = GpsSignalState.ACTIVE_FIX,
+                rawLocation = com.example.model.GeoPoint(24.8416, 46.6800),
+                lastFixTimestampMillis = now - 60_000L,
+                gnssStats = com.example.model.GnssConstellationStats(usedInFixTotal = 7)
+            )
+        )
+        assertFalse("Locked GNSS satellites must keep GPS connected", engine.shouldMarkRecovering(now, isAvailable = false))
+
+        // Old fix (60s) AND < 3 satellites -> allowed to recover
+        engine.seedTelemetryForTests(
+            com.example.model.GpsTelemetry(
+                signalState = GpsSignalState.ACTIVE_FIX,
+                rawLocation = com.example.model.GeoPoint(24.8416, 46.6800),
+                lastFixTimestampMillis = now - 60_000L,
+                gnssStats = com.example.model.GnssConstellationStats(usedInFixTotal = 1)
+            )
+        )
+        assertTrue("Stale fix without satellites may mark recovering", engine.shouldMarkRecovering(now, isAvailable = false))
+    }
 }

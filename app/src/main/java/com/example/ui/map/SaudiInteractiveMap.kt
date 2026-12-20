@@ -168,6 +168,7 @@ fun SaudiInteractiveMap(
     navigationArrowHeadingDeg: Float = 0f,
     currentRoadName: String? = null,
     activePoiCategoryFilter: PlaceCategory? = null,
+    liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     onPoiMarkerTapped: ((SaudiPlace) -> Unit)? = null,
     onAlternativeRouteTapped: ((Int) -> Unit)? = null,
     onRouteAlerts: List<RouteBoundAlert> = emptyList()
@@ -178,17 +179,48 @@ fun SaudiInteractiveMap(
         (156f * density.density).toDouble().coerceIn(320.0, 520.0)
     }
 
-    // Event-driven coalesced tile revision state (ZERO busy polling when idle; leaner 140ms batching while driving)
+    // Event-driven coalesced tile revision state (smooth 160ms/240ms batching -> zero Wi-Fi jitter!)
     val tileRevisionState = remember(tileCacheManager) {
         mutableIntStateOf(tileCacheManager.tileVersion.value)
     }
     LaunchedEffect(tileCacheManager, isNavigating) {
-        val batchDelayMs = if (isNavigating) 140L else 90L
+        val batchDelayMs = if (isNavigating) 240L else 160L
         tileCacheManager.tileVersion.collect { latest ->
             if (tileRevisionState.intValue != latest) {
                 tileRevisionState.intValue = latest
                 kotlinx.coroutines.delay(batchDelayMs)
             }
+        }
+    }
+
+    // Smooth route reveal animation whenever a new route is calculated or selected
+    val routeRevealProgress = remember { Animatable(1f) }
+    LaunchedEffect(activeRoute?.id) {
+        if (activeRoute != null && !isNavigating) {
+            routeRevealProgress.snapTo(0.05f)
+            routeRevealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+            )
+        } else {
+            routeRevealProgress.snapTo(1f)
+        }
+    }
+
+    // Smooth spring pop-in animation when real neighborhood POIs stream in
+    val poiPopScale = remember { Animatable(1f) }
+    LaunchedEffect(liveNeighborhoodPois.size, activePoiCategoryFilter) {
+        if (!isNavigating) {
+            poiPopScale.snapTo(0.78f)
+            poiPopScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        } else {
+            poiPopScale.snapTo(1f)
         }
     }
 
@@ -669,7 +701,8 @@ fun SaudiInteractiveMap(
                     animateFlowDashes = !isNavigating,
                     fullPath = drawBuffers.fullRoutePath,
                     segPath = drawBuffers.segRoutePath,
-                    trimFromSnap = startTrimSnap
+                    trimFromSnap = startTrimSnap,
+                    revealFraction = routeRevealProgress.value
                 )
                 if (cachedHighwayShield != null) {
                     drawRouteHighwayShields(
@@ -692,7 +725,7 @@ fun SaudiInteractiveMap(
                 )
             }
 
-            // 8. Interactive Tappable Saudi POIs directly on the map (browse mode only for clutter-free 120fps driving)
+            // 8. Interactive Tappable Saudi Vector Pinpoints (14 custom logos — zero emojis — including real live neighborhood places!)
             if (!isNavigating) {
                 drawSaudiMapPois(
                     projector = projector,
@@ -700,7 +733,9 @@ fun SaudiInteractiveMap(
                     activeCategoryFilter = activePoiCategoryFilter,
                     selectedPlaceId = selectedPlace?.id,
                     labelPaint = poiLabelPaint,
-                    hitTargets = poiHitTargets
+                    hitTargets = poiHitTargets,
+                    liveNeighborhoodPois = liveNeighborhoodPois,
+                    popScale = poiPopScale.value
                 )
             }
 
@@ -840,17 +875,19 @@ private fun MapBaseTileCanvas(
         }
         if (detailZ >= 7) {
             val coarseZ = (detailZ - 2).coerceAtLeast(5)
+            // Strictly RAM-cache-only backdrop pass -> ZERO duplicate network requests over Wi-Fi!
             drawSlippyTilePassGpu(
                 provider = baseProvider,
                 targetZoom = coarseZ,
                 projector = projector,
                 tileCacheManager = tileCacheManager,
-                allowNetwork = isOnline && isNavigating,
+                allowNetwork = false,
                 alpha = 1f,
                 bitmapPaint = bitmapPaint,
                 buffers = buffers,
-                maxRadius = if (tiltDeg > 15f) 6 else 4,
-                useParentFallback = true
+                maxRadius = if (tiltDeg > 15f) 4 else 3,
+                useParentFallback = true,
+                maxNewFetches = 0
             )
         }
         drawSlippyTilePassGpu(
@@ -862,8 +899,9 @@ private fun MapBaseTileCanvas(
             alpha = 1f,
             bitmapPaint = bitmapPaint,
             buffers = buffers,
-            maxRadius = if (tiltDeg > 15f) 7 else 5,
-            useParentFallback = true
+            maxRadius = if (tiltDeg > 15f) 4 else 3,
+            useParentFallback = true,
+            maxNewFetches = 6
         )
 
         // 4. Ultra-Sharp Satellite Road, Highway & Place Name Overlays (enabled in BOTH Browse & Active Driving!)
@@ -1200,61 +1238,117 @@ private fun DrawScope.drawSaudiMapPois(
     activeCategoryFilter: PlaceCategory?,
     selectedPlaceId: String?,
     labelPaint: Paint,
-    hitTargets: MutableList<PoiHitTarget>
+    hitTargets: MutableList<PoiHitTarget>,
+    liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
+    popScale: Float = 1f
 ) {
     if (projector.zoom < 9.8 && activeCategoryFilter == null) return
 
-    val candidates = if (activeCategoryFilter != null) {
-        SaudiAtlasData.mapPoiPlaces.filter { it.category == activeCategoryFilter }
-    } else {
-        SaudiAtlasData.mapPoiPlaces
+    // Merge real live/cached neighborhood places FIRST (so local convenience stores, cafés, restaurants,
+    // mosques, parks, bookstores, schools & bus stops appear right on their real buildings!), then curated atlas.
+    val mergedPool = LinkedHashMap<String, SaudiPlace>(liveNeighborhoodPois.size + SaudiAtlasData.mapPoiPlaces.size)
+    for (p in liveNeighborhoodPois) {
+        if (activeCategoryFilter == null || p.category == activeCategoryFilter) {
+            mergedPool[p.id] = p
+        }
     }
+    for (p in SaudiAtlasData.mapPoiPlaces) {
+        if (activeCategoryFilter == null || p.category == activeCategoryFilter) {
+            mergedPool.putIfAbsent(p.id, p)
+        }
+    }
+    val candidates = mergedPool.values
 
     val drawnPositions = mutableListOf<Offset>()
-    val minSpacingPx = if (projector.zoom >= 14.5) 58f else if (projector.zoom >= 12.5) 74f else 92f
+    val minSpacingPx = when {
+        activeCategoryFilter != null -> 46f
+        projector.zoom >= 16.0 -> 48f
+        projector.zoom >= 14.5 -> 60f
+        projector.zoom >= 12.5 -> 76f
+        else -> 94f
+    }
 
     for (poi in candidates) {
         if (poi.id == selectedPlaceId) continue
-        val pt = projector.project(poi.location)
-        if (!projector.isVisible(pt, 48f)) continue
+        // Hide ultra-dense bus stops / tiny groceries until zoomed to neighborhood scale unless filtered
+        if (activeCategoryFilter == null) {
+            if ((poi.category == PlaceCategory.BUS_STOP || poi.category == PlaceCategory.GROCERY) && projector.zoom < 14.2) continue
+            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.CAFE || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL) && projector.zoom < 13.0) continue
+        }
 
-        // Avoid cluttering overlapping POI icons at lower zoom levels
+        val ground = projector.project(poi.location)
+        if (!projector.isVisible(ground, 56f)) continue
+
+        // Avoid overlapping pinpoints at lower zoom levels
         val tooClose = drawnPositions.any { other ->
-            hypot((other.x - pt.x).toDouble(), (other.y - pt.y).toDouble()) < minSpacingPx
+            hypot((other.x - ground.x).toDouble(), (other.y - ground.y).toDouble()) < minSpacingPx
         }
         if (tooClose) continue
 
-        drawnPositions.add(pt)
-        hitTargets.add(PoiHitTarget(poi, pt))
+        drawnPositions.add(ground)
 
         val badgeColor = when (poi.category) {
             PlaceCategory.MALL -> PoiMallColor
+            PlaceCategory.GROCERY -> PoiGroceryColor
+            PlaceCategory.RESTAURANT -> PoiRestaurantColor
+            PlaceCategory.CAFE -> PoiCafeColor
+            PlaceCategory.BOOKSTORE -> PoiBookstoreColor
+            PlaceCategory.PARK -> PoiParkColor
             PlaceCategory.HOTEL -> PoiHotelColor
             PlaceCategory.MOSQUE -> PoiMosqueColor
             PlaceCategory.HOSPITAL -> PoiHospitalColor
+            PlaceCategory.SCHOOL, PlaceCategory.UNIVERSITY -> PoiSchoolColor
             PlaceCategory.FUEL -> PoiFuelColor
+            PlaceCategory.AIRPORT -> PoiAirportColor
+            PlaceCategory.RAILWAY -> PoiMetroColor
+            PlaceCategory.BUS_STOP -> PoiBusStopColor
             else -> PoiTourismColor
         }
 
-        val radius = if (activeCategoryFilter != null) 18f else 15f
-        // Drop shadow + white halo + category color circle
-        drawCircle(Color.Black.copy(alpha = 0.16f), radius = radius + 2.5f, center = Offset(pt.x, pt.y + 2f))
-        drawCircle(Color.White, radius = radius + 2.5f, center = pt)
-        drawCircle(badgeColor, radius = radius, center = pt)
+        val scale = popScale.coerceIn(0.6f, 1.15f)
+        val radius = (if (activeCategoryFilter != null) 18.5f else 15.5f) * scale
+        val pinLift = radius * 1.48f
+        val headCenter = Offset(ground.x, ground.y - pinLift)
+        hitTargets.add(PoiHitTarget(poi, headCenter))
 
-        // Crisp category vector glyph drawn directly on Canvas
-        drawPoiGlyph(poi.category, pt, radius * 0.56f)
+        // Ground shadow ellipse directly under sharp pinpoint tip
+        drawOval(
+            color = Color.Black.copy(alpha = 0.20f),
+            topLeft = Offset(ground.x - radius * 0.42f, ground.y - radius * 0.14f),
+            size = Size(radius * 0.84f, radius * 0.28f)
+        )
 
-        // Show clean place label when zoomed into city/street view or when category filter is active
-        if (projector.zoom >= 12.4 || activeCategoryFilter != null) {
+        // Signature Teardrop Pinpoint with crisp white border + sharp bottom tip
+        val tailOuter = Path().apply {
+            moveTo(ground.x, ground.y)
+            lineTo(headCenter.x - (radius + 2.6f) * 0.72f, headCenter.y + (radius + 2.6f) * 0.62f)
+            lineTo(headCenter.x + (radius + 2.6f) * 0.72f, headCenter.y + (radius + 2.6f) * 0.62f)
+            close()
+        }
+        val tailInner = Path().apply {
+            moveTo(ground.x, ground.y - 3.0f)
+            lineTo(headCenter.x - radius * 0.68f, headCenter.y + radius * 0.56f)
+            lineTo(headCenter.x + radius * 0.68f, headCenter.y + radius * 0.56f)
+            close()
+        }
+        drawPath(tailOuter, Color.White)
+        drawCircle(Color.White, radius = radius + 2.6f, center = headCenter)
+        drawPath(tailInner, badgeColor)
+        drawCircle(badgeColor, radius = radius, center = headCenter)
+
+        // Custom Saudi GPS Vector Glyph (ZERO emojis!)
+        drawPoiGlyph(poi.category, headCenter, radius * 0.58f)
+
+        // Crisp place name neatly beside the pinpoint
+        if (projector.zoom >= 13.0 || activeCategoryFilter != null) {
             val shortName = poi.displayName(language).let {
-                if (it.length > 20) it.take(19) + "…" else it
+                if (it.length > 22) it.take(21) + "…" else it
             }
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawText(
                     shortName,
-                    pt.x + radius + 8f,
-                    pt.y + 7f,
+                    headCenter.x + radius + 7f,
+                    headCenter.y + 7f,
                     labelPaint
                 )
             }
@@ -1262,70 +1356,199 @@ private fun DrawScope.drawSaudiMapPois(
     }
 }
 
+/**
+ * Hand-crafted custom vector logos for all 14 Saudi GPS POI pinpoint types (ZERO emojis!):
+ * Restaurant (fork & spoon), University/School (graduation cap), Bookstore (3 stacked books),
+ * Café (cup with stylized T & saucer), Park (layered green tree), Fuel (pump + nozzle),
+ * Mosque (dome + crescent + twin minarets), Airport (airplane), Metro (train front),
+ * Bus Stop (bus front), Mall (shopping bag), Grocery/Convenience (shopping cart),
+ * Hospital (medical cross), Hotel (bed).
+ */
 private fun DrawScope.drawPoiGlyph(category: PlaceCategory, center: Offset, s: Float) {
+    val white = Color.White
     when (category) {
+        PlaceCategory.RESTAURANT -> {
+            // Fork (left) & Spoon (right)
+            val fx = center.x - s * 0.42f
+            drawLine(white, Offset(fx, center.y - s * 0.88f), Offset(fx, center.y + s * 0.88f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(white, Offset(fx - s * 0.24f, center.y - s * 0.88f), Offset(fx - s * 0.24f, center.y - s * 0.16f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+            drawLine(white, Offset(fx + s * 0.24f, center.y - s * 0.88f), Offset(fx + s * 0.24f, center.y - s * 0.16f), strokeWidth = 1.6f, cap = StrokeCap.Round)
+            drawLine(white, Offset(fx - s * 0.24f, center.y - s * 0.16f), Offset(fx + s * 0.24f, center.y - s * 0.16f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+
+            val sx = center.x + s * 0.42f
+            drawOval(white, topLeft = Offset(sx - s * 0.28f, center.y - s * 0.88f), size = Size(s * 0.56f, s * 0.82f))
+            drawLine(white, Offset(sx, center.y - s * 0.10f), Offset(sx, center.y + s * 0.88f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+        }
+        PlaceCategory.UNIVERSITY, PlaceCategory.SCHOOL -> {
+            // Graduation Cap (mortarboard diamond + base + tassel)
+            val cap = Path().apply {
+                moveTo(center.x, center.y - s * 0.72f)
+                lineTo(center.x + s * 0.96f, center.y - s * 0.18f)
+                lineTo(center.x, center.y + s * 0.30f)
+                lineTo(center.x - s * 0.96f, center.y - s * 0.18f)
+                close()
+            }
+            drawPath(cap, white)
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.48f, center.y + s * 0.24f), size = Size(s * 0.96f, s * 0.42f), cornerRadius = CornerRadius(2f, 2f))
+            drawLine(white, Offset(center.x + s * 0.82f, center.y - s * 0.14f), Offset(center.x + s * 0.82f, center.y + s * 0.68f), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            drawCircle(white, radius = s * 0.14f, center = Offset(center.x + s * 0.82f, center.y + s * 0.72f))
+        }
+        PlaceCategory.BOOKSTORE -> {
+            // 3 Stacked Books
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.78f, center.y - s * 0.72f), size = Size(s * 1.44f, s * 0.40f), cornerRadius = CornerRadius(2f, 2f))
+            drawRoundRect(white.copy(alpha = 0.88f), topLeft = Offset(center.x - s * 0.62f, center.y - s * 0.20f), size = Size(s * 1.48f, s * 0.40f), cornerRadius = CornerRadius(2f, 2f))
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.82f, center.y + s * 0.32f), size = Size(s * 1.56f, s * 0.42f), cornerRadius = CornerRadius(2f, 2f))
+        }
+        PlaceCategory.CAFE -> {
+            // Coffee / Tea Cup with stylized T-bar & saucer
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.62f, center.y - s * 0.42f), size = Size(s * 1.12f, s * 0.94f), cornerRadius = CornerRadius(3f, 3f))
+            drawArc(
+                color = white,
+                startAngle = -90f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(center.x + s * 0.30f, center.y - s * 0.28f),
+                size = Size(s * 0.48f, s * 0.56f),
+                style = Stroke(width = 2.0f)
+            )
+            // Stylized subtle "T" mark inside the cup for Tea/Coffee
+            drawLine(PoiCafeColor, Offset(center.x - s * 0.32f, center.y - s * 0.16f), Offset(center.x + s * 0.20f, center.y - s * 0.16f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(PoiCafeColor, Offset(center.x - s * 0.06f, center.y - s * 0.16f), Offset(center.x - s * 0.06f, center.y + s * 0.32f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            // Saucer line
+            drawLine(white, Offset(center.x - s * 0.72f, center.y + s * 0.72f), Offset(center.x + s * 0.62f, center.y + s * 0.72f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+        }
+        PlaceCategory.PARK -> {
+            // Lush Layered Pine / Park Tree
+            val topTier = Path().apply {
+                moveTo(center.x, center.y - s * 0.92f)
+                lineTo(center.x + s * 0.56f, center.y - s * 0.16f)
+                lineTo(center.x - s * 0.56f, center.y - s * 0.16f)
+                close()
+            }
+            val botTier = Path().apply {
+                moveTo(center.x, center.y - s * 0.42f)
+                lineTo(center.x + s * 0.78f, center.y + s * 0.42f)
+                lineTo(center.x - s * 0.78f, center.y + s * 0.42f)
+                close()
+            }
+            drawPath(topTier, white)
+            drawPath(botTier, white)
+            drawRect(white, topLeft = Offset(center.x - s * 0.16f, center.y + s * 0.40f), size = Size(s * 0.32f, s * 0.48f))
+        }
         PlaceCategory.MALL -> {
-            // Shopping bag glyph
+            // Shopping Bag glyph
             drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(center.x - s * 0.85f, center.y - s * 0.45f),
-                size = Size(s * 1.7f, s * 1.45f),
+                color = white,
+                topLeft = Offset(center.x - s * 0.78f, center.y - s * 0.38f),
+                size = Size(s * 1.56f, s * 1.24f),
                 cornerRadius = CornerRadius(3f, 3f)
             )
             drawArc(
-                color = Color.White,
+                color = white,
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = false,
-                topLeft = Offset(center.x - s * 0.48f, center.y - s * 1.05f),
-                size = Size(s * 0.96f, s * 0.96f),
+                topLeft = Offset(center.x - s * 0.44f, center.y - s * 0.96f),
+                size = Size(s * 0.88f, s * 0.88f),
                 style = Stroke(width = 2.2f)
             )
         }
+        PlaceCategory.GROCERY -> {
+            // Shopping Cart (Convenience Store / Grocery)
+            drawLine(white, Offset(center.x - s * 0.88f, center.y - s * 0.62f), Offset(center.x - s * 0.56f, center.y - s * 0.62f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x - s * 0.56f, center.y - s * 0.62f), Offset(center.x - s * 0.34f, center.y + s * 0.28f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            val basket = Path().apply {
+                moveTo(center.x - s * 0.48f, center.y - s * 0.34f)
+                lineTo(center.x + s * 0.84f, center.y - s * 0.34f)
+                lineTo(center.x + s * 0.62f, center.y + s * 0.28f)
+                lineTo(center.x - s * 0.34f, center.y + s * 0.28f)
+                close()
+            }
+            drawPath(basket, white)
+            drawCircle(white, radius = s * 0.18f, center = Offset(center.x - s * 0.18f, center.y + s * 0.68f))
+            drawCircle(white, radius = s * 0.18f, center = Offset(center.x + s * 0.48f, center.y + s * 0.68f))
+        }
         PlaceCategory.HOTEL -> {
             // Bed glyph
-            drawLine(Color.White, Offset(center.x - s, center.y + s * 0.55f), Offset(center.x + s, center.y + s * 0.55f), strokeWidth = 2.8f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(center.x - s * 0.85f, center.y - s * 0.55f), Offset(center.x - s * 0.85f, center.y + s * 0.8f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x - s * 0.92f, center.y + s * 0.52f), Offset(center.x + s * 0.92f, center.y + s * 0.52f), strokeWidth = 2.6f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x - s * 0.78f, center.y - s * 0.52f), Offset(center.x - s * 0.78f, center.y + s * 0.78f), strokeWidth = 2.3f, cap = StrokeCap.Round)
+            drawCircle(white, radius = s * 0.22f, center = Offset(center.x - s * 0.38f, center.y - s * 0.12f))
             drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(center.x - s * 0.55f, center.y - s * 0.25f),
-                size = Size(s * 1.45f, s * 0.65f),
+                color = white,
+                topLeft = Offset(center.x - s * 0.10f, center.y - s * 0.20f),
+                size = Size(s * 0.95f, s * 0.56f),
                 cornerRadius = CornerRadius(2.5f, 2.5f)
             )
         }
         PlaceCategory.MOSQUE -> {
-            // Dome + base glyph
+            // Mosque Dome + twin minarets
+            drawRect(white, topLeft = Offset(center.x - s * 0.90f, center.y - s * 0.42f), size = Size(s * 0.22f, s * 1.18f))
+            drawRect(white, topLeft = Offset(center.x + s * 0.68f, center.y - s * 0.42f), size = Size(s * 0.22f, s * 1.18f))
             drawArc(
-                color = Color.White,
+                color = white,
                 startAngle = 180f,
                 sweepAngle = 180f,
                 useCenter = true,
-                topLeft = Offset(center.x - s * 0.85f, center.y - s * 0.8f),
-                size = Size(s * 1.7f, s * 1.55f)
+                topLeft = Offset(center.x - s * 0.60f, center.y - s * 0.56f),
+                size = Size(s * 1.20f, s * 1.16f)
             )
-            drawRect(
-                color = Color.White,
-                topLeft = Offset(center.x - s * 0.95f, center.y + s * 0.1f),
-                size = Size(s * 1.9f, s * 0.72f)
-            )
+            drawRect(white, topLeft = Offset(center.x - s * 0.62f, center.y + s * 0.04f), size = Size(s * 1.24f, s * 0.72f))
+            drawCircle(white, radius = s * 0.13f, center = Offset(center.x, center.y - s * 0.74f))
+        }
+        PlaceCategory.AIRPORT -> {
+            // Airplane silhouette (pointing NE)
+            rotate(degrees = 42f, pivot = center) {
+                drawRoundRect(white, topLeft = Offset(center.x - s * 0.14f, center.y - s * 0.88f), size = Size(s * 0.28f, s * 1.72f), cornerRadius = CornerRadius(3f, 3f))
+                val wings = Path().apply {
+                    moveTo(center.x, center.y - s * 0.28f)
+                    lineTo(center.x + s * 0.92f, center.y + s * 0.20f)
+                    lineTo(center.x + s * 0.92f, center.y + s * 0.36f)
+                    lineTo(center.x, center.y + s * 0.12f)
+                    lineTo(center.x - s * 0.92f, center.y + s * 0.36f)
+                    lineTo(center.x - s * 0.92f, center.y + s * 0.20f)
+                    close()
+                }
+                drawPath(wings, white)
+                drawLine(white, Offset(center.x - s * 0.38f, center.y + s * 0.72f), Offset(center.x + s * 0.38f, center.y + s * 0.72f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            }
+        }
+        PlaceCategory.RAILWAY -> {
+            // Metro / Train front + headlights + tracks
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.60f, center.y - s * 0.80f), size = Size(s * 1.20f, s * 1.28f), cornerRadius = CornerRadius(4f, 4f))
+            drawRoundRect(PoiMetroColor, topLeft = Offset(center.x - s * 0.42f, center.y - s * 0.56f), size = Size(s * 0.84f, s * 0.44f), cornerRadius = CornerRadius(2f, 2f))
+            drawCircle(PoiMetroColor, radius = s * 0.12f, center = Offset(center.x - s * 0.28f, center.y + s * 0.20f))
+            drawCircle(PoiMetroColor, radius = s * 0.12f, center = Offset(center.x + s * 0.28f, center.y + s * 0.20f))
+            drawLine(white, Offset(center.x - s * 0.34f, center.y + s * 0.48f), Offset(center.x - s * 0.62f, center.y + s * 0.88f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x + s * 0.34f, center.y + s * 0.48f), Offset(center.x + s * 0.62f, center.y + s * 0.88f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+        }
+        PlaceCategory.BUS_STOP -> {
+            // Bus front + windshield + twin headlights + wheels
+            drawRoundRect(white, topLeft = Offset(center.x - s * 0.68f, center.y - s * 0.74f), size = Size(s * 1.36f, s * 1.24f), cornerRadius = CornerRadius(3.5f, 3.5f))
+            drawRoundRect(PoiBusStopColor, topLeft = Offset(center.x - s * 0.50f, center.y - s * 0.50f), size = Size(s * 1.00f, s * 0.46f), cornerRadius = CornerRadius(2f, 2f))
+            drawCircle(PoiBusStopColor, radius = s * 0.12f, center = Offset(center.x - s * 0.34f, center.y + s * 0.22f))
+            drawCircle(PoiBusStopColor, radius = s * 0.12f, center = Offset(center.x + s * 0.34f, center.y + s * 0.22f))
+            drawRect(white, topLeft = Offset(center.x - s * 0.54f, center.y + s * 0.48f), size = Size(s * 0.26f, s * 0.30f))
+            drawRect(white, topLeft = Offset(center.x + s * 0.28f, center.y + s * 0.48f), size = Size(s * 0.26f, s * 0.30f))
         }
         PlaceCategory.HOSPITAL -> {
             // Medical cross glyph
-            drawLine(Color.White, Offset(center.x - s * 0.85f, center.y), Offset(center.x + s * 0.85f, center.y), strokeWidth = 3.6f, cap = StrokeCap.Round)
-            drawLine(Color.White, Offset(center.x, center.y - s * 0.85f), Offset(center.x, center.y + s * 0.85f), strokeWidth = 3.6f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x - s * 0.76f, center.y), Offset(center.x + s * 0.76f, center.y), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x, center.y - s * 0.76f), Offset(center.x, center.y + s * 0.76f), strokeWidth = 4.0f, cap = StrokeCap.Round)
         }
         PlaceCategory.FUEL -> {
-            // Fuel dispenser glyph
+            // Fuel dispenser + hose/nozzle
             drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(center.x - s * 0.75f, center.y - s * 0.85f),
-                size = Size(s * 1.15f, s * 1.7f),
+                color = white,
+                topLeft = Offset(center.x - s * 0.70f, center.y - s * 0.80f),
+                size = Size(s * 1.06f, s * 1.60f),
                 cornerRadius = CornerRadius(2.5f, 2.5f)
             )
-            drawLine(Color.White, Offset(center.x + s * 0.45f, center.y - s * 0.35f), Offset(center.x + s * 0.9f, center.y + s * 0.35f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawRect(PoiFuelColor, topLeft = Offset(center.x - s * 0.50f, center.y - s * 0.58f), size = Size(s * 0.66f, s * 0.46f))
+            drawLine(white, Offset(center.x + s * 0.38f, center.y - s * 0.32f), Offset(center.x + s * 0.78f, center.y + s * 0.26f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x + s * 0.78f, center.y + s * 0.26f), Offset(center.x + s * 0.58f, center.y + s * 0.64f), strokeWidth = 2.2f, cap = StrokeCap.Round)
         }
         else -> {
-            drawCircle(Color.White, radius = s * 0.5f, center = center)
+            drawCircle(white, radius = s * 0.48f, center = center)
         }
     }
 }
@@ -1522,7 +1745,8 @@ private fun DrawScope.drawSlippyTilePassGpu(
     bitmapPaint: Paint,
     buffers: MapDrawBuffers,
     maxRadius: Int,
-    useParentFallback: Boolean
+    useParentFallback: Boolean,
+    maxNewFetches: Int = 6
 ) {
     val z = targetZoom.coerceIn(5, provider.maxZoom)
     val maxTile = (1 shl z) - 1
@@ -1585,53 +1809,71 @@ private fun DrawScope.drawSlippyTilePassGpu(
     bitmapPaint.alpha = (alpha * 255).toInt().coerceIn(0, 255)
     val dstRect = buffers.tileDstRect
 
+    // Sort tiles closest to the center/arrow FIRST with a strict per-frame network budget (<= 6)
+    // so Wi-Fi stays silky-smooth with ZERO rate-limit stalls or UI frame drops!
+    val orderedCoords = ArrayList<Pair<Int, Int>>((maxTx - minTx + 1).coerceAtLeast(1) * (maxTy - minTy + 1).coerceAtLeast(1))
+    for (tx in minTx..maxTx) {
+        for (ty in minTy..maxTy) {
+            orderedCoords.add(tx to ty)
+        }
+    }
+    orderedCoords.sortBy { (tx, ty) ->
+        val dx = tx - anchorX
+        val dy = ty - anchorY
+        dx * dx + dy * dy
+    }
+    var remainingNetBudget = if (allowNetwork) maxNewFetches else 0
+
     drawIntoCanvas { canvas ->
         val nativeCanvas = canvas.nativeCanvas
         nativeCanvas.save()
         nativeCanvas.concat(buffers.tileWorldMatrix)
 
-        for (tx in minTx..maxTx) {
+        for ((tx, ty) in orderedCoords) {
             val leftPx = tx * tileSpanPx - centerOffsetX
             val rightPx = leftPx + tileSpanPx
             val tileCx = leftPx + tileSpanPx * 0.5
-            for (ty in minTy..maxTy) {
-                val topPx = ty * tileSpanPx - centerOffsetY
-                val bottomPx = topPx + tileSpanPx
-                val tileCy = topPx + tileSpanPx * 0.5
+            val topPx = ty * tileSpanPx - centerOffsetY
+            val bottomPx = topPx + tileSpanPx
+            val tileCy = topPx + tileSpanPx * 0.5
 
-                // Fast near-plane safety guard (keeps perspective W strictly > 0.28)
-                if (!projector.isFlatTileInFrontOfCamera(tileCx, tileCy, halfTileDiag)) continue
+            // Fast near-plane safety guard (keeps perspective W strictly > 0.28)
+            if (!projector.isFlatTileInFrontOfCamera(tileCx, tileCy, halfTileDiag)) continue
 
-                // Tight screen-space viewport cull using tile corners
-                val tl = projector.projectWorld(tx * scaleDiff, ty * scaleDiff)
-                val tr = projector.projectWorld((tx + 1) * scaleDiff, ty * scaleDiff)
-                val br = projector.projectWorld((tx + 1) * scaleDiff, (ty + 1) * scaleDiff)
-                val bl = projector.projectWorld(tx * scaleDiff, (ty + 1) * scaleDiff)
-                val tileMaxX = maxOf(tl.x, tr.x, br.x, bl.x)
-                val tileMinX = minOf(tl.x, tr.x, br.x, bl.x)
-                val tileMaxY = maxOf(tl.y, tr.y, br.y, bl.y)
-                val tileMinY = minOf(tl.y, tr.y, br.y, bl.y)
-                if (tileMaxX < -32f || tileMinX > size.width + 32f || tileMaxY < -32f || tileMinY > size.height + 32f) {
-                    continue
-                }
-
-                val resolved = if (useParentFallback) {
-                    tileCacheManager.getBestTileOrFallback(provider, z, tx, ty, allowNetwork)
-                } else {
-                    tileCacheManager.getTileOrFetch(provider, z, tx, ty, allowNetwork)?.let {
-                        ResolvedMapTile(bitmap = it, srcRect = null, isFallback = false)
-                    }
-                } ?: continue
-
-                // Single 2D GPU-batched bitmap draw inside the unified 3D perspective canvas!
-                dstRect.set(
-                    (leftPx - 0.65).toFloat(),
-                    (topPx - 0.65).toFloat(),
-                    (rightPx + 0.65).toFloat(),
-                    (bottomPx + 0.65).toFloat()
-                )
-                nativeCanvas.drawBitmap(resolved.bitmap, resolved.srcRect, dstRect, bitmapPaint)
+            // Tight screen-space viewport cull using tile corners
+            val tl = projector.projectWorld(tx * scaleDiff, ty * scaleDiff)
+            val tr = projector.projectWorld((tx + 1) * scaleDiff, ty * scaleDiff)
+            val br = projector.projectWorld((tx + 1) * scaleDiff, (ty + 1) * scaleDiff)
+            val bl = projector.projectWorld(tx * scaleDiff, (ty + 1) * scaleDiff)
+            val tileMaxX = maxOf(tl.x, tr.x, br.x, bl.x)
+            val tileMinX = minOf(tl.x, tr.x, br.x, bl.x)
+            val tileMaxY = maxOf(tl.y, tr.y, br.y, bl.y)
+            val tileMinY = minOf(tl.y, tr.y, br.y, bl.y)
+            if (tileMaxX < -32f || tileMinX > size.width + 32f || tileMaxY < -32f || tileMinY > size.height + 32f) {
+                continue
             }
+
+            val allowTileFetch = remainingNetBudget > 0
+            val resolved = if (useParentFallback) {
+                tileCacheManager.getBestTileOrFallback(provider, z, tx, ty, allowTileFetch)
+            } else {
+                tileCacheManager.getTileOrFetch(provider, z, tx, ty, allowTileFetch)?.let {
+                    ResolvedMapTile(bitmap = it, srcRect = null, isFallback = false)
+                }
+            }
+            if ((resolved == null || resolved.isFallback) && allowTileFetch) {
+                remainingNetBudget--
+            }
+            if (resolved == null) continue
+
+            // Single 2D GPU-batched bitmap draw inside the unified 3D perspective canvas!
+            dstRect.set(
+                (leftPx - 0.65).toFloat(),
+                (topPx - 0.65).toFloat(),
+                (rightPx + 0.65).toFloat(),
+                (bottomPx + 0.65).toFloat()
+            )
+            nativeCanvas.drawBitmap(resolved.bitmap, resolved.srcRect, dstRect, bitmapPaint)
         }
         nativeCanvas.restore()
     }
@@ -1926,13 +2168,14 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
     animateFlowDashes: Boolean,
     fullPath: Path,
     segPath: Path,
-    trimFromSnap: GeoMath.SnapResult? = null
+    trimFromSnap: GeoMath.SnapResult? = null,
+    revealFraction: Float = 1f
 ) {
     val rawPoints = route.geometry
     if (rawPoints.size < 2) return
 
     // Trim passed route segments behind the active 3D navigation arrow while keeping indices cleanly aligned
-    val points: List<GeoPoint>
+    val basePoints: List<GeoPoint>
     val trimOffsetIdx: Int
     if (trimFromSnap != null && trimFromSnap.segmentIndex < rawPoints.lastIndex) {
         val trimmed = ArrayList<GeoPoint>(rawPoints.size - trimFromSnap.segmentIndex)
@@ -1940,11 +2183,20 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
         for (i in (trimFromSnap.segmentIndex + 1) until rawPoints.size) {
             trimmed.add(rawPoints[i])
         }
-        points = trimmed
+        basePoints = trimmed
         trimOffsetIdx = trimFromSnap.segmentIndex
     } else {
-        points = rawPoints
+        basePoints = rawPoints
         trimOffsetIdx = 0
+    }
+    if (basePoints.size < 2) return
+
+    // Apply smooth forward reveal animation when a new route is previewed
+    val points = if (revealFraction < 0.995f) {
+        val count = ((basePoints.size * revealFraction.coerceIn(0.05f, 1f)).toInt()).coerceIn(2, basePoints.size)
+        basePoints.subList(0, count)
+    } else {
+        basePoints
     }
     if (points.size < 2) return
 

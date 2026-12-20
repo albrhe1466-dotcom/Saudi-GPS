@@ -295,35 +295,77 @@ object SaudiAtlasData {
                 aliases = listOf("metro", "مترو", "metro ${line.number}", "قطار الرياض", st.nameEn, st.nameAr)
             )
         } +
-        RiyadhBusData.lines.map { bus ->
-            val anchor = bus.stops.first()
-            SaudiPlace(
-                id = "riyadh_bus_${bus.routeNumber}",
-                nameEn = "Riyadh Bus ${bus.routeNumber} — ${anchor.nameEn}",
-                nameAr = "حافلة الرياض ${bus.routeNumber} — ${anchor.nameAr}",
-                subtitleEn = bus.corridorEn,
-                subtitleAr = bus.corridorAr,
-                regionEn = "Riyadh",
-                regionAr = "الرياض",
-                category = PlaceCategory.RAILWAY,
-                location = anchor.location,
-                aliases = listOf(bus.routeNumber, "bus ${bus.routeNumber}", "حافلة ${bus.routeNumber}", "باص ${bus.routeNumber}", "rcrc") +
-                    bus.stops.flatMap { listOf(it.nameEn, it.nameAr) }
-            )
-        }
+        RiyadhBusData.lines.flatMap { bus ->
+            bus.stops.mapIndexed { idx, stop ->
+                SaudiPlace(
+                    id = "riyadh_bus_${bus.routeNumber}_${stop.id}_$idx",
+                    nameEn = "Bus ${bus.routeNumber} • ${stop.nameEn}",
+                    nameAr = "حافلة ${bus.routeNumber} • ${stop.nameAr}",
+                    subtitleEn = bus.corridorEn,
+                    subtitleAr = bus.corridorAr,
+                    regionEn = "Riyadh",
+                    regionAr = "الرياض",
+                    category = PlaceCategory.BUS_STOP,
+                    location = stop.location,
+                    aliases = listOf(bus.routeNumber, "bus ${bus.routeNumber}", "حافلة ${bus.routeNumber}", "باص ${bus.routeNumber}", "rcrc", stop.nameEn, stop.nameAr)
+                )
+            }
+        }.distinctBy { "${(it.location.latitude * 2500).toInt()}_${(it.location.longitude * 2500).toInt()}" } +
+        listOf(
+            // Curated Offline Bookstores, Parks, Restaurants, Cafés & Convenience/Grocery Stores
+            SaudiPlace("book_jarir_narjis", "Jarir Bookstore — Al Narjis", "مكتبة جرير — النرجس", "Abu Bakr As-Siddiq Rd • Riyadh", "طريق أبو بكر الصديق • الرياض", "Riyadh", "الرياض", PlaceCategory.BOOKSTORE, GeoPoint(24.8325, 46.6788), aliases = listOf("jarir", "جرير", "مكتبة")),
+            SaudiPlace("book_jarir_olaya", "Jarir Bookstore — Olaya", "مكتبة جرير — العليا", "Al Olaya St • Riyadh", "شارع العليا • الرياض", "Riyadh", "الرياض", PlaceCategory.BOOKSTORE, GeoPoint(24.6968, 46.6845), aliases = listOf("jarir", "جرير", "مكتبة")),
+            SaudiPlace("book_jarir_granada", "Jarir Bookstore — Granada", "مكتبة جرير — غرناطة", "Eastern Ring Rd • Riyadh", "الدائري الشرقي • الرياض", "Riyadh", "الرياض", PlaceCategory.BOOKSTORE, GeoPoint(24.7815, 46.7295), aliases = listOf("jarir", "جرير")),
+            SaudiPlace("book_obeikan_riyadh", "Obeikan Bookstore", "مكتبة العبيكان", "King Fahd Rd • Riyadh", "طريق الملك فهد • الرياض", "Riyadh", "الرياض", PlaceCategory.BOOKSTORE, GeoPoint(24.6889, 46.6868), aliases = listOf("obeikan", "العبيكان")),
+            SaudiPlace("book_jarir_jeddah", "Jarir Bookstore — Jeddah", "مكتبة جرير — جدة", "Tahlia St • Jeddah", "شارع التحلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.BOOKSTORE, GeoPoint(21.5568, 39.1670), aliases = listOf("jarir jeddah", "جرير جدة")),
+            SaudiPlace("book_jarir_khobar", "Jarir Bookstore — Khobar", "مكتبة جرير — الخبر", "King Faisal Rd • Al Khobar", "طريق الملك فيصل • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.BOOKSTORE, GeoPoint(26.2830, 50.1930), aliases = listOf("jarir khobar", "جرير الخبر")),
+
+            SaudiPlace("park_narjis", "Al Narjis Park", "حديقة النرجس", "Al Narjis District • Riyadh", "حي النرجس • الرياض", "Riyadh", "الرياض", PlaceCategory.PARK, GeoPoint(24.8355, 46.6745), aliases = listOf("narjis park", "حديقة النرجس")),
+            SaudiPlace("park_king_abdullah", "King Abdullah Park", "حديقة الملك عبدالله", "Al Malaz • Riyadh", "الملز • الرياض", "Riyadh", "الرياض", PlaceCategory.PARK, GeoPoint(24.6668, 46.7368), aliases = listOf("king abdullah park", "حديقة الملك عبدالله")),
+            SaudiPlace("park_salam", "Salam Park", "حديقة السلام", "Al Salam • Riyadh", "حي السلام • الرياض", "Riyadh", "الرياض", PlaceCategory.PARK, GeoPoint(24.6298, 46.7052), aliases = listOf("salam park", "حديقة السلام")),
+            SaudiPlace("park_wadi_hanifah", "Wadi Hanifah Park", "منتزه وادي حنيفة", "Diriyah • Riyadh", "الدرعية • الرياض", "Riyadh", "الرياض", PlaceCategory.PARK, GeoPoint(24.7185, 46.5785), aliases = listOf("wadi hanifah", "وادي حنيفة")),
+            SaudiPlace("park_jeddah_corniche", "Jeddah Waterfront Park", "حديقة واجهة جدة", "Corniche Rd • Jeddah", "طريق الكورنيش • جدة", "Makkah", "مكة المكرمة", PlaceCategory.PARK, GeoPoint(21.6085, 39.1072), aliases = listOf("corniche park", "واجهة جدة")),
+            SaudiPlace("park_king_fahd_dammam", "King Fahd Park Dammam", "منتزه الملك فهد بالدمام", "King Fahd Rd • Dammam", "طريق الملك فهد • الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.PARK, GeoPoint(26.3956, 50.0365), aliases = listOf("king fahd park", "منتزه الملك فهد")),
+
+            SaudiPlace("rest_mama_noura_narjis", "Mama Noura", "ماما نورة", "Al Narjis • Riyadh", "حي النرجس • الرياض", "Riyadh", "الرياض", PlaceCategory.RESTAURANT, GeoPoint(24.8300, 46.6748), aliases = listOf("mama noura", "ماما نورة", "شاورما")),
+            SaudiPlace("rest_albaik_riyadh", "AlBaik — Olaya", "البيك — العليا", "King Fahd Rd • Riyadh", "طريق الملك فهد • الرياض", "Riyadh", "الرياض", PlaceCategory.RESTAURANT, GeoPoint(24.7038, 46.6782), aliases = listOf("albaik", "البيك", "بروست")),
+            SaudiPlace("rest_albaik_jeddah", "AlBaik — Jeddah Corniche", "البيك — كورنيش جدة", "Corniche • Jeddah", "الكورنيش • جدة", "Makkah", "مكة المكرمة", PlaceCategory.RESTAURANT, GeoPoint(21.5512, 39.1180), aliases = listOf("albaik jeddah", "البيك جدة")),
+            SaudiPlace("rest_najd_village", "Najd Village Restaurant", "مطعم القرية النجدية", "Al Olaya • Riyadh", "العليا • الرياض", "Riyadh", "الرياض", PlaceCategory.RESTAURANT, GeoPoint(24.7024, 46.6870), aliases = listOf("najd village", "القرية النجدية")),
+            SaudiPlace("rest_almay_nature", "Almay Nature Restaurant", "مطعم طبيعة المي", "Al Narjis • Riyadh", "حي النرجس • الرياض", "Riyadh", "الرياض", PlaceCategory.RESTAURANT, GeoPoint(24.8342, 46.6778), aliases = listOf("almay", "طبيعة المي")),
+
+            SaudiPlace("cafe_half_million_narjis", "Half Million Coffee", "هاف مليون كافيه", "Al Narjis • Riyadh", "حي النرجس • الرياض", "Riyadh", "الرياض", PlaceCategory.CAFE, GeoPoint(24.8285, 46.6710), aliases = listOf("half million", "هاف مليون", "قهوة", "cafe")),
+            SaudiPlace("cafe_starbucks_olaya", "Starbucks — Olaya", "ستاربكس — العليا", "Tahlia St • Riyadh", "شارع التحلية • الرياض", "Riyadh", "الرياض", PlaceCategory.CAFE, GeoPoint(24.6982, 46.6852), aliases = listOf("starbucks", "ستاربكس", "coffee")),
+            SaudiPlace("cafe_dunkin_riyadh", "Dunkin' — Northern Ring", "دانكن — الدائري الشمالي", "Northern Ring • Riyadh", "الدائري الشمالي • الرياض", "Riyadh", "الرياض", PlaceCategory.CAFE, GeoPoint(24.7690, 46.6512), aliases = listOf("dunkin", "دانكن", "coffee")),
+            SaudiPlace("cafe_barns_jeddah", "Barn's Coffee — Jeddah", "بارنز كافيه — جدة", "King Abdulaziz Rd • Jeddah", "طريق الملك عبدالعزيز • جدة", "Makkah", "مكة المكرمة", PlaceCategory.CAFE, GeoPoint(21.5842, 39.1245), aliases = listOf("barns", "بارنز", "قهوة")),
+
+            SaudiPlace("groc_tamimi_narjis", "Tamimi Markets — Al Narjis", "أسواق التميمي — النرجس", "King Salman Rd • Riyadh", "طريق الملك سلمان • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.8368, 46.6650), aliases = listOf("tamimi", "التميمي", "تموينات", "سوبرماركت")),
+            SaudiPlace("groc_othaim_riyadh", "Al Othaim Markets", "أسواق عبدالله العثيم", "Al Yasmin • Riyadh", "حي الياسمين • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.8190, 46.6540), aliases = listOf("othaim", "العثيم", "بقالة", "تموينات")),
+            SaudiPlace("groc_panda_riyadh", "Hyper Panda — Olaya", "هايبر بنده — العليا", "Al Olaya • Riyadh", "العليا • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.7395, 46.6780), aliases = listOf("panda", "بنده", "grocery")),
+            SaudiPlace("groc_danube_jeddah", "Danube Market — Jeddah", "أسواق الدانوب — جدة", "Tahlia St • Jeddah", "شارع التحلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.GROCERY, GeoPoint(21.5648, 39.1520), aliases = listOf("danube", "الدانوب", "سوبرماركت"))
+        )
 
     val knownSpeedCameras: List<SaudiSpeedCamera>
         get() = SaudiProvincesGazetteer.knownSpeedCameras
 
     /**
-     * Categories rendered directly on the street map as interactive tappable badges.
+     * All 14 interactive custom-vector POI pinpoint categories rendered directly on the map.
      */
     val mapPoiCategories: Set<PlaceCategory> = setOf(
         PlaceCategory.MALL,
+        PlaceCategory.GROCERY,
+        PlaceCategory.RESTAURANT,
+        PlaceCategory.CAFE,
+        PlaceCategory.BOOKSTORE,
+        PlaceCategory.PARK,
         PlaceCategory.HOTEL,
         PlaceCategory.MOSQUE,
         PlaceCategory.HOSPITAL,
-        PlaceCategory.FUEL
+        PlaceCategory.SCHOOL,
+        PlaceCategory.UNIVERSITY,
+        PlaceCategory.FUEL,
+        PlaceCategory.AIRPORT,
+        PlaceCategory.RAILWAY,
+        PlaceCategory.BUS_STOP
     )
 
     val mapPoiPlaces: List<SaudiPlace> by lazy {

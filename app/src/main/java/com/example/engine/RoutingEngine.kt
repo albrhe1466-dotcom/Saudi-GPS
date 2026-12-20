@@ -9,8 +9,10 @@ import com.example.data.saudi.SaudiRoadGraph
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
@@ -44,8 +46,8 @@ interface RoutingProvider {
 class HybridRoutingEngine : RoutingProvider {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
         .build()
 
     override suspend fun calculateRoutes(
@@ -149,7 +151,7 @@ class HybridRoutingEngine : RoutingProvider {
             val routes = runCatching {
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "SaudiGPS-Android/4.5")
+                    .header("User-Agent", "SaudiGPS/5.0.0 (Android)")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList()
@@ -159,7 +161,210 @@ class HybridRoutingEngine : RoutingProvider {
             }.getOrNull()
             if (!routes.isNullOrEmpty()) return routes
         }
+
+        // Fast keyless Valhalla street-accurate fallback (handles auto, pedestrian, bicycle cleanly!)
+        val valhallaRoutes = runCatching {
+            fetchValhallaOnlineRoute(origin, originName, destination, options)
+        }.getOrNull()
+        if (!valhallaRoutes.isNullOrEmpty()) return valhallaRoutes
+
         return emptyList()
+    }
+
+    /**
+     * Keyless Valhalla (`valhalla1.openstreetmap.de/route`) street-accurate router with exact
+     * polyline6 decoding and bilingual turn maneuver extraction.
+     */
+    private fun fetchValhallaOnlineRoute(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        val costing = when (options.transportMode) {
+            TransportMode.WALKING -> "pedestrian"
+            TransportMode.CYCLING -> "bicycle"
+            else -> "auto"
+        }
+        val payload = JSONObject().apply {
+            put("locations", org.json.JSONArray().apply {
+                put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
+                put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
+            })
+            put("costing", costing)
+            put("directions_options", JSONObject().put("units", "kilometers"))
+            if (options.avoidHighways && costing == "auto") {
+                put("costing_options", JSONObject().put("auto", JSONObject().put("use_highways", 0.1)))
+            }
+            if (options.avoidTolls && costing == "auto") {
+                put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
+            }
+        }
+        val req = Request.Builder()
+            .url("https://valhalla1.openstreetmap.de/route")
+            .header("User-Agent", "SaudiGPS/5.0.0 (Android)")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            return parseValhallaJson(body, origin, originName, destination, options)
+        }
+    }
+
+    internal fun parseValhallaJson(
+        jsonString: String,
+        originPoint: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        val root = JSONObject(jsonString)
+        val trip = root.optJSONObject("trip") ?: return emptyList()
+        val legs = trip.optJSONArray("legs") ?: return emptyList()
+        if (legs.length() == 0) return emptyList()
+
+        val geometry = mutableListOf<GeoPoint>()
+        val rawSteps = mutableListOf<RouteStep>()
+        var totalDistM = 0.0
+        var totalDurS = 0.0
+
+        for (l in 0 until legs.length()) {
+            val leg = legs.getJSONObject(l)
+            val summary = leg.optJSONObject("summary")
+            totalDistM += (summary?.optDouble("length", 0.0) ?: 0.0) * 1000.0
+            totalDurS += summary?.optDouble("time", 0.0) ?: 0.0
+
+            val shape = leg.optString("shape")
+            val legPts = decodePolyline6(shape)
+            if (geometry.isEmpty()) geometry.addAll(legPts) else geometry.addAll(legPts.drop(1))
+
+            val maneuvers = leg.optJSONArray("maneuvers") ?: continue
+            for (m in 0 until maneuvers.length()) {
+                val mv = maneuvers.getJSONObject(m)
+                val vType = mv.optInt("type", 0)
+                val streetNames = mv.optJSONArray("street_names")
+                val rawRoad = if (streetNames != null && streetNames.length() > 0) streetNames.optString(0) else ""
+                val (cleanEnRoad, cleanArRoad) = sanitizeRoadName(rawRoad, "")
+                val beginIdx = mv.optInt("begin_shape_index", 0).coerceIn(0, (legPts.size - 1).coerceAtLeast(0))
+                val stepLoc = legPts.getOrNull(beginIdx) ?: destination.location
+                val distM = mv.optDouble("length", 0.0) * 1000.0
+                val durS = mv.optDouble("time", 0.0)
+                val manType = mapValhallaManeuver(vType)
+                val (enText, arText) = buildInstruction(manType, cleanEnRoad, cleanArRoad, destination)
+                rawSteps.add(
+                    RouteStep(
+                        instructionEn = enText,
+                        instructionAr = arText,
+                        roadNameEn = cleanEnRoad.ifBlank { destination.nameEn },
+                        roadNameAr = cleanArRoad.ifBlank { destination.nameAr },
+                        maneuver = manType,
+                        distanceMeters = distM,
+                        durationSeconds = durS,
+                        location = stepLoc
+                    )
+                )
+            }
+        }
+        if (geometry.size < 2) return emptyList()
+
+        // Orthogonal curb alignment (no diagonal chord across houses!)
+        val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
+        if (startGap in 3.0..14.0) {
+            geometry.add(0, originPoint)
+        } else if (startGap in 14.0..45.0) {
+            val conn = SaudiRoadGraph.buildOrthogonalGridPoints(originPoint, geometry.first())
+            geometry.addAll(0, conn.dropLast(1))
+        }
+        val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
+        if (endGap in 3.0..14.0) {
+            geometry.add(destination.location)
+        } else if (endGap in 14.0..45.0) {
+            val conn = SaudiRoadGraph.buildOrthogonalGridPoints(geometry.last(), destination.location)
+            geometry.addAll(conn.drop(1))
+        }
+
+        val cleanSteps = collapseRedundantSteps(rawSteps, destination)
+        val hasRealHighway = cleanSteps.any {
+            it.roadNameEn.contains("Highway", ignoreCase = true) ||
+                it.roadNameEn.contains("Expressway", ignoreCase = true) ||
+                it.roadNameEn.contains("Ring Road", ignoreCase = true)
+        }
+        val baseRoute = NavigationRoute(
+            id = "valhalla_${options.transportMode.id}_${System.currentTimeMillis()}",
+            originName = originName,
+            destination = destination,
+            geometry = geometry,
+            steps = cleanSteps,
+            totalDistanceMeters = if (totalDistM > 0.0) totalDistM else GeoMath.polylineLengthMeters(geometry),
+            totalDurationSeconds = if (totalDurS > 0.0) totalDurS else totalDistM / 13.0,
+            transportMode = options.transportMode,
+            preference = options.preference,
+            source = if (options.transportMode == TransportMode.BUS) RouteSource.SAUDI_BUS_CORRIDOR else RouteSource.ONLINE_OSRM,
+            hasTolls = false,
+            hasHighways = !options.avoidHighways && options.transportMode == TransportMode.DRIVING && hasRealHighway,
+            labelEn = routeVariantLabel(options.transportMode, 0, isAr = false),
+            labelAr = routeVariantLabel(options.transportMode, 0, isAr = true),
+            trafficSpans = SaudiRoadGraph.classifyTrafficSpans(geometry, cleanSteps, emptyList())
+        )
+        return listOf(calibrateRouteDurationAndTraffic(baseRoute))
+    }
+
+    private fun mapValhallaManeuver(vType: Int): ManeuverType = when (vType) {
+        1, 2, 3 -> ManeuverType.DEPART
+        4, 5, 6 -> ManeuverType.ARRIVE
+        7, 8, 9 -> ManeuverType.STRAIGHT
+        10 -> ManeuverType.SLIGHT_RIGHT
+        11 -> ManeuverType.TURN_RIGHT
+        12 -> ManeuverType.SHARP_RIGHT
+        13, 14 -> ManeuverType.UTURN
+        15 -> ManeuverType.TURN_LEFT
+        16 -> ManeuverType.SHARP_LEFT
+        17 -> ManeuverType.SLIGHT_LEFT
+        18, 19, 20, 21 -> ManeuverType.EXIT_HIGHWAY
+        22, 23, 24, 25 -> ManeuverType.MERGE
+        26, 27 -> ManeuverType.ROUNDABOUT
+        else -> ManeuverType.STRAIGHT
+    }
+
+    companion object {
+        /**
+         * Decodes Valhalla encoded polyline6 (`precision = 1e6`) into exact WGS84 [GeoPoint]s.
+         */
+        internal fun decodePolyline6(encoded: String): List<GeoPoint> {
+            val pts = mutableListOf<GeoPoint>()
+            var idx = 0
+            var lat = 0L
+            var lon = 0L
+            val len = encoded.length
+            while (idx < len) {
+                var b: Int
+                var shift = 0
+                var result = 0L
+                do {
+                    if (idx >= len) return pts
+                    b = encoded[idx++].code - 63
+                    result = result or ((b and 0x1F).toLong() shl shift)
+                    shift += 5
+                } while (b >= 0x20)
+                val dLat = if ((result and 1L) != 0L) (result shr 1).inv() else (result shr 1)
+                lat += dLat
+
+                shift = 0
+                result = 0L
+                do {
+                    if (idx >= len) return pts
+                    b = encoded[idx++].code - 63
+                    result = result or ((b and 0x1F).toLong() shl shift)
+                    shift += 5
+                } while (b >= 0x20)
+                val dLon = if ((result and 1L) != 0L) (result shr 1).inv() else (result shr 1)
+                lon += dLon
+
+                pts.add(GeoPoint(lat / 1_000_000.0, lon / 1_000_000.0))
+            }
+            return pts
+        }
     }
 
     internal fun parseOsrmJson(
@@ -241,16 +446,23 @@ class HybridRoutingEngine : RoutingProvider {
             val cleanSteps = collapseRedundantSteps(rawSteps, destination)
 
             if (geometry.size >= 2) {
-                // Anchor route ends seamlessly to exact GPS origin & destination pinpoint (when close to curb)
+                // Anchor route ends seamlessly to exact GPS origin & destination pinpoint:
+                // direct snap only within 14m, otherwise orthogonal 90° street-grid connector (never diagonal over houses!)
                 if (originPoint != null) {
                     val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
-                    if (startGap in 3.0..45.0) {
+                    if (startGap in 3.0..14.0) {
                         geometry.add(0, originPoint)
+                    } else if (startGap in 14.0..45.0) {
+                        val conn = SaudiRoadGraph.buildOrthogonalGridPoints(originPoint, geometry.first())
+                        geometry.addAll(0, conn.dropLast(1))
                     }
                 }
                 val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
-                if (endGap in 3.0..45.0) {
+                if (endGap in 3.0..14.0) {
                     geometry.add(destination.location)
+                } else if (endGap in 14.0..45.0) {
+                    val conn = SaudiRoadGraph.buildOrthogonalGridPoints(geometry.last(), destination.location)
+                    geometry.addAll(conn.drop(1))
                 }
                 val hasRealHighway = cleanSteps.any {
                     it.roadNameEn.contains("Highway", ignoreCase = true) ||

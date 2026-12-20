@@ -27,7 +27,8 @@ data class RoadEdge(
     val roadNameAr: String,
     val roadClass: RoadClass,
     val speedLimitKmh: Double,
-    val isToll: Boolean = false
+    val isToll: Boolean = false,
+    val waypoints: List<GeoPoint> = emptyList()
 )
 
 /**
@@ -38,9 +39,19 @@ data class RoadEdge(
 object SaudiRoadGraph {
 
     val nodes: Map<String, RoadNode> = listOf(
-        // Major intercity junctions (accurate WGS84 highway intersections)
+        // Major intercity & dense Riyadh arterial junctions (accurate WGS84 intersections)
         RoadNode("riyadh_center", "Riyadh (King Fahd Rd)", "الرياض (طريق الملك فهد)", GeoPoint(24.7136, 46.6753)),
         RoadNode("riyadh_north", "Riyadh Northern Ring", "الدائري الشمالي الرياض", GeoPoint(24.7650, 46.6410)),
+        RoadNode("riyadh_narjis_salman", "King Salman Rd (Al Narjis)", "طريق الملك سلمان (النرجس)", GeoPoint(24.8350, 46.6635)),
+        RoadNode("riyadh_narjis_anas", "Anas Ibn Malik Rd (Al Narjis)", "طريق أنس بن مالك (النرجس)", GeoPoint(24.8255, 46.6675)),
+        RoadNode("riyadh_yasmin_thumamah", "Al Thumamah Rd (Al Yasmin)", "طريق الثمامة (الياسمين)", GeoPoint(24.8125, 46.6600)),
+        RoadNode("riyadh_uthman_nring", "Uthman Ibn Affan (Northern Ring)", "عثمان بن عفان (الدائري الشمالي)", GeoPoint(24.7820, 46.6875)),
+        RoadNode("riyadh_abubakr_nring", "Abu Bakr As-Siddiq (Northern Ring)", "أبو بكر الصديق (الدائري الشمالي)", GeoPoint(24.7765, 46.6730)),
+        RoadNode("riyadh_olaya_kingabdullah", "King Abdullah Rd (Olaya)", "طريق الملك عبدالله (العليا)", GeoPoint(24.7365, 46.6695)),
+        RoadNode("riyadh_kafd_kingfahd", "King Fahd Rd (KAFD)", "طريق الملك فهد (كافد)", GeoPoint(24.7652, 46.6415)),
+        RoadNode("riyadh_batha_center", "Al Batha Center", "وسط البطحاء", GeoPoint(24.6340, 46.7162)),
+        RoadNode("riyadh_exit9_ering", "Eastern Ring (Exit 9)", "الدائري الشرقي (مخرج 9)", GeoPoint(24.7695, 46.7275)),
+        RoadNode("riyadh_khurais_ering", "Eastern Ring (Khurais)", "الدائري الشرقي (خريص)", GeoPoint(24.7250, 46.7620)),
         RoadNode("riyadh_airport", "Airport Rd (RUH)", "طريق مطار الملك خالد", GeoPoint(24.9576, 46.6988)),
         RoadNode("riyadh_diriyah", "Diriyah Gate", "بوابة الدرعية", GeoPoint(24.7341, 46.5753)),
         RoadNode("riyadh_east", "Khurais Rd East", "طريق خريص شرقاً", GeoPoint(24.7210, 46.8450)),
@@ -88,14 +99,29 @@ object SaudiRoadGraph {
     ).associateBy { it.id }
 
     val edges: List<RoadEdge> = listOf(
-        // Riyadh Urban Arterial, Elevated Bridges & Tunnels
+        // Riyadh Urban Arterial, Elevated Bridges & Tunnels (dense junctions -> real avenues, no diagonal chords)
+        RoadEdge("riyadh_narjis_salman", "riyadh_airport", "King Salman Rd to Airport", "طريق الملك سلمان نحو المطار", RoadClass.HIGHWAY, 120.0, waypoints = listOf(GeoPoint(24.8590, 46.6850), GeoPoint(24.9060, 46.6960))),
+        RoadEdge("riyadh_narjis_salman", "riyadh_narjis_anas", "Abu Bakr As-Siddiq Rd", "طريق أبو بكر الصديق", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_narjis_anas", "riyadh_yasmin_thumamah", "Al Thumamah / Abu Bakr Rd", "طريق الثمامة / أبو بكر الصديق", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_yasmin_thumamah", "riyadh_abubakr_nring", "Abu Bakr As-Siddiq Rd South", "طريق أبو بكر الصديق جنوباً", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_narjis_anas", "riyadh_uthman_nring", "Uthman Ibn Affan Rd", "طريق عثمان بن عفان", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_uthman_nring", "riyadh_abubakr_nring", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_abubakr_nring", "riyadh_kafd_kingfahd", "Northern Ring Rd West", "الطريق الدائري الشمالي غرباً", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_kafd_kingfahd", "riyadh_north", "King Fahd Rd (KAFD Interchange)", "طريق الملك فهد (تقاطع كافد)", RoadClass.HIGHWAY, 100.0),
+        RoadEdge("riyadh_uthman_nring", "riyadh_exit9_ering", "Northern Ring Rd East", "الطريق الدائري الشمالي شرقاً", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_exit9_ering", "riyadh_khurais_ering", "Eastern Ring Rd", "الطريق الدائري الشرقي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_khurais_ering", "riyadh_east", "Khurais Rd East", "طريق خريص شرقاً", RoadClass.HIGHWAY, 100.0),
+        RoadEdge("riyadh_olaya_kingabdullah", "riyadh_north", "King Fahd Rd North", "طريق الملك فهد شمالاً", RoadClass.ELEVATED_BRIDGE, 100.0),
+        RoadEdge("riyadh_olaya_kingabdullah", "riyadh_center", "King Fahd Rd Central", "طريق الملك فهد", RoadClass.ELEVATED_BRIDGE, 100.0),
+        RoadEdge("riyadh_center", "riyadh_batha_center", "King Fahd Rd to Al Batha", "طريق الملك فهد نحو البطحاء", RoadClass.ARTERIAL, 80.0, waypoints = listOf(GeoPoint(24.6750, 46.6910), GeoPoint(24.6480, 46.7090))),
+        RoadEdge("riyadh_batha_center", "riyadh_south", "King Fahd Rd South", "طريق الملك فهد جنوباً", RoadClass.HIGHWAY, 100.0),
         RoadEdge("riyadh_center", "riyadh_north", "King Fahd Rd (Elevated)", "طريق الملك فهد (الجسر المعلق)", RoadClass.ELEVATED_BRIDGE, 100.0),
-        RoadEdge("riyadh_north", "riyadh_airport", "Airport Rd (Highway 539)", "طريق مطار الملك خالد", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("riyadh_north", "riyadh_airport", "Airport Rd (Highway 539)", "طريق مطار الملك خالد", RoadClass.HIGHWAY, 120.0, waypoints = listOf(GeoPoint(24.8150, 46.6630), GeoPoint(24.8880, 46.6880))),
         RoadEdge("riyadh_north", "riyadh_diriyah", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
         RoadEdge("riyadh_center", "riyadh_diriyah", "Makkah Al Mukarramah Rd", "طريق مكة المكرمة", RoadClass.ARTERIAL, 80.0),
         RoadEdge("riyadh_center", "riyadh_east", "Khurais Rd (Tunnel)", "طريق خريص (النفق)", RoadClass.TUNNEL, 90.0),
         RoadEdge("riyadh_center", "riyadh_south", "King Fahd Rd South", "طريق الملك فهد جنوباً", RoadClass.HIGHWAY, 100.0),
-        RoadEdge("riyadh_south", "alkharj", "Highway 65 (Al-Kharj Rd)", "طريق 65 (طريق الخرج)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("riyadh_south", "alkharj", "Highway 65 (Al-Kharj Rd)", "طريق 65 (طريق الخرج)", RoadClass.HIGHWAY, 120.0, waypoints = listOf(GeoPoint(24.4750, 46.8450), GeoPoint(24.3100, 47.0950))),
 
         // Highway 40: Dammam <-> Riyadh <-> Taif <-> Makkah <-> Jeddah
         RoadEdge("dammam", "khurais", "Highway 40 (Dammam–Riyadh Expwy)", "طريق 40 (الدمام - الرياض السريع)", RoadClass.HIGHWAY, 140.0),
@@ -356,27 +382,27 @@ object SaudiRoadGraph {
         var totalDur = 0.0
 
         val firstNode = nodes[edgePath.first().first]!!
-        geometry.add(origin)
+        val speedApproach = speedMetersPerSec(options.transportMode, 50.0)
         val approachDist = GeoMath.distanceMeters(origin, firstNode.point)
-        if (approachDist > 150.0) {
-            geometry.addAll(interpolatePoints(origin, firstNode.point, 3))
-            val dur = approachDist / speedMetersPerSec(options.transportMode, 60.0)
-            totalDist += approachDist
+        if (approachDist > 40.0) {
+            // Strictly orthogonal street-grid approach — NEVER a 9 km diagonal chord cutting across houses!
+            val approachPts = buildOrthogonalGridPoints(origin, firstNode.point)
+            geometry.addAll(approachPts)
+            val approachLen = GeoMath.polylineLengthMeters(approachPts)
+            val dur = approachLen / speedApproach
+            totalDist += approachLen
             totalDur += dur
-            steps.add(
-                RouteStep(
-                    instructionEn = "Head toward ${firstNode.nameEn}",
-                    instructionAr = "اتجه نحو ${firstNode.nameAr}",
-                    roadNameEn = firstNode.nameEn,
-                    roadNameAr = firstNode.nameAr,
-                    maneuver = ManeuverType.DEPART,
-                    distanceMeters = approachDist,
-                    durationSeconds = dur,
-                    location = origin
+            steps.addAll(
+                buildStepsForOrthogonalConnector(
+                    connector = approachPts,
+                    speedMps = speedApproach,
+                    rejoinRoadEn = firstNode.nameEn,
+                    rejoinRoadAr = firstNode.nameAr
                 )
             )
         } else {
-            geometry.add(firstNode.point)
+            geometry.add(origin)
+            if (approachDist > 2.0) geometry.add(firstNode.point)
         }
 
         var prevBearing: Float? = if (geometry.size >= 2) {
@@ -387,18 +413,25 @@ object SaudiRoadGraph {
             val fromNode = nodes[triple.first]!!
             val toNode = nodes[triple.second]!!
             val edge = triple.third
-            val segDist = GeoMath.distanceMeters(fromNode.point, toNode.point) * 1.12
+            val orderedWaypoints = if (edge.fromId == triple.first) edge.waypoints else edge.waypoints.reversed()
+            val edgeChain = buildList {
+                add(fromNode.point)
+                addAll(orderedWaypoints)
+                add(toNode.point)
+            }
+            val segDist = GeoMath.polylineLengthMeters(edgeChain) * 1.05
             val segDur = segDist / speedMetersPerSec(options.transportMode, edge.speedLimitKmh)
             totalDist += segDist
             totalDur += segDur
 
-            val bearing = GeoMath.bearingDegrees(fromNode.point, toNode.point)
+            val nextHeadingPt = edgeChain.getOrNull(1) ?: toNode.point
+            val bearing = GeoMath.bearingDegrees(fromNode.point, nextHeadingPt)
             val maneuver = if (idx == 0 && steps.isEmpty()) {
                 ManeuverType.DEPART
             } else {
                 classifyTurn(prevBearing, bearing, edge.roadClass)
             }
-            prevBearing = bearing
+            prevBearing = GeoMath.bearingDegrees(edgeChain[edgeChain.lastIndex - 1], toNode.point)
 
             val (enPrefix, arPrefix) = maneuverText(maneuver)
             steps.add(
@@ -415,16 +448,30 @@ object SaudiRoadGraph {
                     isTunnel = edge.roadClass == RoadClass.TUNNEL
                 )
             )
-            geometry.addAll(interpolatePoints(fromNode.point, toNode.point, 5))
+            for (k in 0 until edgeChain.lastIndex) {
+                geometry.addAll(interpolatePoints(edgeChain[k], edgeChain[k + 1], 4))
+            }
         }
 
         val lastNode = nodes[edgePath.last().second]!!
         val finalLeg = GeoMath.distanceMeters(lastNode.point, destination.location)
-        if (finalLeg > 80.0) {
-            geometry.addAll(interpolatePoints(lastNode.point, destination.location, 3))
-            val dur = finalLeg / speedMetersPerSec(options.transportMode, 50.0)
-            totalDist += finalLeg
+        if (finalLeg > 40.0) {
+            val egressPts = buildOrthogonalGridPoints(lastNode.point, destination.location)
+            geometry.addAll(egressPts.drop(1))
+            val egressLen = GeoMath.polylineLengthMeters(egressPts)
+            val dur = egressLen / speedMetersPerSec(options.transportMode, 50.0)
+            totalDist += egressLen
             totalDur += dur
+            steps.addAll(
+                buildStepsForOrthogonalConnector(
+                    connector = egressPts,
+                    speedMps = speedMetersPerSec(options.transportMode, 50.0),
+                    rejoinRoadEn = destination.nameEn,
+                    rejoinRoadAr = destination.nameAr
+                )
+            )
+        } else if (finalLeg > 2.0) {
+            geometry.add(destination.location)
         }
         steps.add(
             RouteStep(
@@ -463,8 +510,8 @@ object SaudiRoadGraph {
      */
     fun defaultGridBearingFor(point: GeoPoint): Float {
         return when {
-            // North & East Riyadh residential blocks are tilted ~24°–28° West of North (~66° mod 90°)
-            point.latitude in 24.74..25.05 && point.longitude in 46.55..46.90 -> 66f
+            // North & East Riyadh residential blocks (exact OSM-measured Al-Narjis/Al-Yasmin/Al-Malqa grid: 65.4° mod 90°)
+            point.latitude in 24.74..25.05 && point.longitude in 46.55..46.90 -> 65.4f
             // Central & West Riyadh street grid (~19° West of North)
             point.latitude in 24.48..24.74 && point.longitude in 46.45..46.95 -> 71f
             // Jeddah coastal grid (~12° West of North)

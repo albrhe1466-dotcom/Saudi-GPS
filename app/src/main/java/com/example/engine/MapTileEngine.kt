@@ -152,18 +152,18 @@ class TileCacheManager(context: Context) {
     private val bundledSaudiPack = OfflineSaudiTilePackReader(appContext)
 
     private val dispatcher = Dispatcher().apply {
-        maxRequests = 48
-        maxRequestsPerHost = 18
+        maxRequests = 10
+        maxRequestsPerHost = 4
     }
 
     private val client = OkHttpClient.Builder()
         .dispatcher(dispatcher)
-        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS-Android/3.7 (com.aistudio.saudigps.krmxqv; contact@saudigps.app)")
+                .header("User-Agent", "SaudiGPS/5.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
                 .header("Accept", "image/png,image/webp,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)
@@ -177,7 +177,7 @@ class TileCacheManager(context: Context) {
 
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val failedRecent = ConcurrentHashMap<String, Long>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(14))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(4))
 
     private val _tileLoadedEvents = MutableSharedFlow<String>(extraBufferCapacity = 256)
     val tileLoadedEvents: SharedFlow<String> = _tileLoadedEvents.asSharedFlow()
@@ -257,26 +257,19 @@ class TileCacheManager(context: Context) {
             }
         }
 
-        // If NO ancestor is cached yet (e.g. just started navigation or switched Regular/Realistic),
-        // fetch z-2 and z-3 coarse parent tiles in parallel so 1 tile immediately covers the entire screen!
+        // If NO ancestor is cached yet, fetch at most 1 single coarse z-2 backdrop tile when network budget allows
         if (foundFallback == null && allowNetwork && z >= 8) {
             val coarseZ = (z - 2).coerceAtLeast(6)
             val shift = z - coarseZ
             enqueueFetch(provider, coarseZ, x shr shift, y shr shift, allowNetwork = true)
-            if (z >= 11) {
-                val wideZ = (z - 3).coerceAtLeast(6)
-                val wideShift = z - wideZ
-                enqueueFetch(provider, wideZ, x shr wideShift, y shr wideShift, allowNetwork = true)
-            }
         }
 
         return foundFallback
     }
 
     /**
-     * Pre-warms slippy map tiles along the start and first ~4 km of an active/previewed route
-     * across overview (z=12), mid (z=15), and close-up driving (z=17) zoom levels so starting
-     * navigation in both Regular and Realistic modes renders immediately with zero blank top edges.
+     * Lightweight corridor warm-up (max 8 immediate tiles: z=15 2x2 + z=17 2x2) so Wi-Fi never
+     * gets choked by 50+ simultaneous requests when tapping Directions or Start Navigation.
      */
     fun prefetchRouteCorridor(
         points: List<com.example.model.GeoPoint>,
@@ -287,30 +280,14 @@ class TileCacheManager(context: Context) {
         if (points.isEmpty()) return
         val provider = providerForLayer(layer, language)
         scope.launch {
-            val sampled = mutableListOf<com.example.model.GeoPoint>()
-            sampled.add(points.first())
-            var accumMeters = 0.0
-            var prev = points.first()
-            for (i in 1 until points.size) {
-                val pt = points[i]
-                accumMeters += GeoMath.distanceMeters(prev, pt)
-                if (accumMeters >= 380.0 || i == points.lastIndex) {
-                    sampled.add(pt)
-                    accumMeters = 0.0
-                }
-                prev = pt
-                if (sampled.size >= 12) break
-            }
-
-            // First warm coarse backdrop (z=12 & z=15) around origin so top-of-screen is never blank
-            val origin = sampled.first()
-            for (warmZ in listOf(12, 15)) {
+            val origin = points.first()
+            for (warmZ in listOf(15, 17)) {
                 val z = warmZ.coerceAtMost(provider.maxZoom)
                 val maxT = (1 shl z) - 1
                 val cx = kotlin.math.floor(GeoMath.lonToWorldX(origin.longitude, z.toDouble())).toInt()
                 val cy = kotlin.math.floor(GeoMath.latToWorldY(origin.latitude, z.toDouble())).toInt()
-                for (dx in -1..1) {
-                    for (dy in -1..1) {
+                for (dx in 0..1) {
+                    for (dy in 0..1) {
                         enqueueFetch(
                             provider = provider,
                             z = z,
@@ -318,31 +295,6 @@ class TileCacheManager(context: Context) {
                             y = (cy + dy).coerceIn(0, maxT),
                             allowNetwork = allowNetwork
                         )
-                    }
-                }
-            }
-
-            // Warm close-up driving tiles (z=17, plus z=18 HD for Satellite!) directly along the first corridor
-            val detailLevels = if (layer == MapLayer.SATELLITE) listOf(17, 18) else listOf(17)
-            for (rawZ in detailLevels) {
-                val detailZ = rawZ.coerceAtMost(provider.maxZoom)
-                val maxDetail = (1 shl detailZ) - 1
-                val seen = HashSet<Long>(48)
-                for (pt in sampled.take(8)) {
-                    val tx = kotlin.math.floor(GeoMath.lonToWorldX(pt.longitude, detailZ.toDouble())).toInt()
-                    val ty = kotlin.math.floor(GeoMath.latToWorldY(pt.latitude, detailZ.toDouble())).toInt()
-                    for (dx in -1..1) {
-                        for (dy in -1..1) {
-                            val x = (tx + dx).coerceIn(0, maxDetail)
-                            val y = (ty + dy).coerceIn(0, maxDetail)
-                            val packed = (x.toLong() shl 24) or y.toLong()
-                            if (seen.add(packed) && seen.size <= 32) {
-                                enqueueFetch(provider, detailZ, x, y, allowNetwork)
-                                if (layer == MapLayer.SATELLITE && detailZ == 17) {
-                                    enqueueFetch(EsriTransportationOverlayProvider, detailZ, x, y, allowNetwork)
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -358,10 +310,11 @@ class TileCacheManager(context: Context) {
     ) {
         val key = tileKey(provider.id, z, x, y)
         if (memoryCache.get(key) != null) return
+        if (allowNetwork && inFlight.size >= 16) return
         if (inFlight.putIfAbsent(key, true) != null) return
 
         val lastFail = failedRecent[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 3_500L && allowNetwork) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 15_000L && allowNetwork) {
             inFlight.remove(key)
             return
         }

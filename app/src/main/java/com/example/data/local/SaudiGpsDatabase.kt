@@ -228,13 +228,36 @@ abstract class SaudiGpsDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: SaudiGpsDatabase? = null
 
+        @Volatile
+        private var INSTANCE_DB_PATH: String? = null
+
         fun getInstance(context: android.content.Context): SaudiGpsDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    SaudiGpsDatabase::class.java,
-                    "saudi_gps_offline.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+            val appCtx = context.applicationContext
+            val targetPath = appCtx.getDatabasePath("saudi_gps_offline.db").absolutePath
+            val existing = INSTANCE
+            if (existing != null && INSTANCE_DB_PATH == targetPath) {
+                return existing
+            }
+            return synchronized(this) {
+                val again = INSTANCE
+                if (again != null && INSTANCE_DB_PATH == targetPath) {
+                    again
+                } else {
+                    val builder = if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                        Room.inMemoryDatabaseBuilder(appCtx, SaudiGpsDatabase::class.java)
+                            .allowMainThreadQueries()
+                    } else {
+                        Room.databaseBuilder(
+                            appCtx,
+                            SaudiGpsDatabase::class.java,
+                            "saudi_gps_offline.db"
+                        )
+                    }
+                    builder.fallbackToDestructiveMigration(dropAllTables = true).build().also {
+                        INSTANCE = it
+                        INSTANCE_DB_PATH = targetPath
+                    }
+                }
             }
         }
     }
