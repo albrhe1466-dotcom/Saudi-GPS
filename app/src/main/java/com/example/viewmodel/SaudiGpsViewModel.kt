@@ -260,11 +260,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
                 val now = System.currentTimeMillis()
-                val widgetKey = "${session != null}|${session?.currentStepIndex}|${((session?.remainingDurationSeconds ?: 0.0) / 30.0).toInt()}|${state.settings.language}|${state.settings.distanceUnit}"
-                if (widgetKey != lastWidgetSyncKey && (now - lastWidgetSyncMs >= 1_500L || lastWidgetSyncKey == null)) {
+                val widgetKey = "${session != null}|${session?.currentStepIndex}|${((session?.distanceToNextStepMeters ?: 0.0) / 50.0).toInt()}|${((session?.remainingDurationSeconds ?: 0.0) / 30.0).toInt()}|${state.settings.language}|${state.settings.distanceUnit}"
+                if (widgetKey != lastWidgetSyncKey && (now - lastWidgetSyncMs >= 1_200L || lastWidgetSyncKey == null)) {
                     lastWidgetSyncKey = widgetKey
                     lastWidgetSyncMs = now
                     com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), state)
+                    if (session != null) {
+                        com.example.service.SaudiNavigationForegroundService.startOrUpdate(getApplication(), state)
+                    } else {
+                        com.example.service.SaudiNavigationForegroundService.stop(getApplication())
+                    }
                 }
                 delay(350L)
             }
@@ -1079,6 +1084,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 show3DBuildings = true
             )
         }
+        val latestNavState = _uiState.value
+        com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), latestNavState)
+        com.example.service.SaudiNavigationForegroundService.startOrUpdate(getApplication(), latestNavState)
 
         // Offload heavy polyline snap + 600m radar/accident scan strictly to Dispatchers.Default!
         val reportsSnapshot = state.communityReports
@@ -1159,6 +1167,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 show3DBuildings = it.settings.realisticModeEnabled
             )
         }
+        com.example.service.SaudiNavigationForegroundService.stop(getApplication())
+        com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), _uiState.value)
     }
 
     fun toggleNavigationVoiceMute() {

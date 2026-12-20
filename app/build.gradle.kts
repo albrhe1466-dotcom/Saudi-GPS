@@ -96,6 +96,7 @@ dependencies {
   implementation(libs.androidx.camera.view)
   implementation(libs.androidx.car.app)
   implementation(libs.androidx.car.app.projected)
+  implementation(libs.androidx.media)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)

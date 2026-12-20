@@ -39,14 +39,16 @@
 
     html {
       scroll-behavior: smooth;
+      overflow-x: clip;
     }
 
     body {
       font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       background-color: var(--beige-bg);
       color: var(--ink);
-      overflow-x: hidden;
+      overflow-x: clip;
       line-height: 1.65;
+      -webkit-tap-highlight-color: transparent;
     }
 
     html[dir="ltr"] body {
@@ -414,6 +416,8 @@
       align-items: center;
       justify-content: center;
       min-height: 410px;
+      padding: 18px 0;
+      overflow: hidden;
       animation: fadeSlideUp 0.9s 0.2s ease both;
     }
 
@@ -871,15 +875,21 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Responsive */
+    /* Responsive — Phone-Perfected Mobile Layout */
     @media (max-width: 920px) {
       .hero,
       .storage-card {
         grid-template-columns: 1fr;
       }
       .hero {
-        padding-top: 30px;
+        padding: 26px 0 24px;
+        gap: 26px;
         text-align: center;
+      }
+      .hero-badge {
+        font-size: 0.8rem;
+        padding: 6px 13px;
+        max-width: 100%;
       }
       .hero-desc,
       .download-box {
@@ -891,24 +901,198 @@
         grid-template-columns: 1fr;
       }
       .hero-visual {
-        min-height: 360px;
+        min-height: 310px;
       }
-      .floating-chip.top-tag { top: 8px; }
-      .floating-chip.bottom-tag { bottom: 8px; }
+      .floating-chip.top-tag { top: 6px; }
+      .floating-chip.bottom-tag { bottom: 6px; }
     }
 
-    @media (max-width: 540px) {
+    @media (max-width: 640px) {
+      .container {
+        width: min(100%, calc(100vw - 24px));
+      }
       .navbar {
-        padding: 10px 14px;
+        top: 8px;
+        margin: 8px auto 0;
+        width: calc(100vw - 20px);
+        padding: 8px 12px;
+        border-radius: 22px;
+        gap: 8px;
+      }
+      .nav-brand {
+        gap: 9px;
+        min-width: 0;
+      }
+      .nav-brand img {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        flex-shrink: 0;
+      }
+      .nav-brand-title {
+        font-size: 0.96rem;
+        white-space: nowrap;
+      }
+      .nav-brand-sub {
+        font-size: 0.66rem;
+      }
+      .nav-actions {
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .lang-btn {
+        font-size: 0.78rem;
+        padding: 7px 12px;
+      }
+      .nav-dl-mini {
+        padding: 8px 12px;
+        font-size: 0.82rem;
       }
       .nav-dl-mini span {
         display: none;
       }
+      .hero {
+        padding: 18px 0 20px;
+        gap: 20px;
+      }
+      .hero h1 {
+        font-size: clamp(1.72rem, 7.6vw, 2.25rem);
+        line-height: 1.24;
+        margin-bottom: 12px;
+      }
+      .hero-desc {
+        font-size: 0.95rem;
+        margin-bottom: 18px;
+      }
+      .download-box {
+        padding: 16px;
+        border-radius: 22px;
+      }
+      .download-cta-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .btn-download {
+        flex: none;
+        width: 100%;
+        padding: 15px 18px;
+        font-size: 1.02rem;
+        border-radius: 16px;
+      }
+      .btn-secondary {
+        width: 100%;
+        padding: 12px 16px;
+        font-size: 0.92rem;
+        border-radius: 15px;
+      }
       .spec-strip {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .spec-pill.highlight {
+        grid-column: 1 / -1;
+      }
+      .spec-pill {
+        padding: 9px 10px;
+        border-radius: 12px;
+      }
+      .spec-value {
+        font-size: 0.9rem;
+      }
+      .download-status {
+        font-size: 0.8rem;
+        align-items: flex-start;
+        text-align: start;
+        line-height: 1.5;
+      }
+      .download-status svg {
+        flex-shrink: 0;
+        margin-top: 3px;
+      }
+      .hero-visual {
+        min-height: 270px;
+        padding: 10px 0;
+      }
+      .floating-chip {
+        display: none;
+      }
+      .sonar-ring.r1 { width: 200px; height: 200px; }
+      .sonar-ring.r2 { width: 256px; height: 256px; }
+      .sonar-ring.r3 { width: 310px; height: 310px; }
+      .showcase-card {
+        width: min(296px, 100%);
+        padding: 18px 16px 16px;
+        border-radius: 26px;
+      }
+      .logo-frame {
+        width: 144px;
+        height: 144px;
+        border-radius: 24px;
+        margin-bottom: 12px;
+      }
+      section {
+        padding: 26px 0;
+      }
+      .section-head {
+        margin-bottom: 20px;
+      }
+      .section-head h2 {
+        font-size: clamp(1.38rem, 6.2vw, 1.75rem);
+      }
+      .section-head p {
+        font-size: 0.92rem;
+      }
+      .storage-card {
+        padding: 20px 16px;
+        border-radius: 22px;
+        gap: 18px;
+      }
+      .storage-card h3 {
+        font-size: 1.32rem;
+      }
+      .storage-card p {
+        font-size: 0.9rem;
+      }
+      .storage-meter-wrap {
+        padding: 16px;
+        border-radius: 18px;
+      }
+      .storage-big {
+        font-size: 1.7rem;
       }
       .storage-legend {
-        grid-template-columns: 1fr;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 14px;
+      }
+      .feature-card,
+      .step-card,
+      .auto-guide-card {
+        padding: 18px 16px;
+        border-radius: 18px;
+      }
+      .auto-guide-card h3 {
+        font-size: 1.02rem;
+      }
+      .auto-step {
+        padding: 12px 14px;
+        font-size: 0.86rem;
+      }
+      footer {
+        margin-top: 16px;
+        padding: 20px 0 30px;
+        font-size: 0.82rem;
+      }
+    }
+
+    @media (max-width: 390px) {
+      .nav-brand-sub {
+        display: none;
+      }
+      .hero h1 {
+        font-size: 1.62rem;
       }
     }
   </style>
@@ -967,9 +1151,9 @@
         </h1>
 
         <p class="hero-desc"
-           data-ar="تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بسرعة فائقة، يدعم خرائط الشوارع والوضع الواقعي، مترو الرياض بـ 85 محطة، حافلات الرياض، تنبيهات ساهر، والتوجيه الصوتي العربي بدون الحاجة لأي مفتاح API."
-           data-en="Fast 3D Saudi GPS navigation with keyless street & realistic satellite maps, all 85 Riyadh Metro stations, Riyadh Bus routing, speed camera alerts, and natural Arabic voice guidance — 100% free.">
-          تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بسرعة فائقة، يدعم خرائط الشوارع والوضع الواقعي، مترو الرياض بـ 85 محطة، حافلات الرياض، تنبيهات ساهر، والتوجيه الصوتي العربي بدون الحاجة لأي مفتاح API.
+           data-ar="تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بخرائط واقعية فائقة الوضوح HD مع أسماء الشوارع، دعم Android Auto، نافذة عائمة PiP وبطاقة شاشة القفل، مترو وحافلات الرياض، وتوجيه صوتي عربي مجاناً 100%."
+           data-en="Ultra-sharp HD 3D Saudi GPS navigation with street-labeled satellite maps, Android Auto support, floating PiP mini-map & Lock Screen live turns, Riyadh Metro & Bus routing, and natural Arabic voice — 100% free.">
+          تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بخرائط واقعية فائقة الوضوح HD مع أسماء الشوارع، دعم Android Auto، نافذة عائمة PiP وبطاقة شاشة القفل، مترو وحافلات الرياض، وتوجيه صوتي عربي مجاناً 100%.
         </p>
 
         <div class="download-box">

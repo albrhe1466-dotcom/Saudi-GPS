@@ -217,7 +217,7 @@ fun SaudiInteractiveMap(
     val initialCam = remember { cameraFlow?.value ?: camera }
     val renderCenterLat = remember { mutableDoubleStateOf(initialCam.center.latitude) }
     val renderCenterLon = remember { mutableDoubleStateOf(initialCam.center.longitude) }
-    val renderZoom = remember { mutableFloatStateOf(initialCam.zoom.toFloat().coerceIn(5.0f, 18.0f)) }
+    val renderZoom = remember { mutableFloatStateOf(initialCam.zoom.toFloat().coerceIn(5.0f, 19.0f)) }
     val renderBearing = remember { mutableFloatStateOf(((initialCam.bearing % 360f) + 360f) % 360f) }
     val renderTilt = remember { mutableFloatStateOf(initialCam.tiltDegrees.coerceIn(0f, 65f)) }
 
@@ -229,7 +229,7 @@ fun SaudiInteractiveMap(
         val sinceGestureMs = SystemClock.uptimeMillis() - lastLocalGestureUptimeMs.longValue
         val targetLat = incoming.center.latitude
         val targetLon = incoming.center.longitude
-        val targetZoom = incoming.zoom.toFloat().coerceIn(5.0f, 18.0f)
+        val targetZoom = incoming.zoom.toFloat().coerceIn(5.0f, 19.0f)
         val targetTilt = incoming.tiltDegrees.coerceIn(0f, 65f)
         val targetBearing = ((incoming.bearing % 360f) + 360f) % 360f
 
@@ -532,7 +532,7 @@ fun SaudiInteractiveMap(
                         } else {
                             0.0
                         }
-                        val nextZoom = (curZoom + zoomDelta).coerceIn(5.0, 18.0)
+                        val nextZoom = (curZoom + zoomDelta).coerceIn(5.0, 19.0)
                         val appliedZoomDelta = nextZoom - curZoom
                         val nextBearing = ((curBearing - rotation) % 360f + 360f) % 360f
 
@@ -801,32 +801,37 @@ private fun MapBaseTileCanvas(
             tileSizePx = tileSizePx
         )
 
-        // 1. Warm Daylight Sand / Clean Map Base Surface (NEVER harsh black!)
-        drawRect(color = if (activeLayer == MapLayer.SATELLITE) Color(0xFFD4CCB8) else MapLandColor)
+        // 1. Neutral Map Base Surface (only seen briefly before coarse backdrop paints)
+        drawRect(color = if (activeLayer == MapLayer.SATELLITE) Color(0xFF9EA69B) else MapLandColor)
 
         // 2. Offline-First Daylight Base (skipped in Satellite mode and at street driving zoom)
         if (activeLayer != MapLayer.SATELLITE && (!isNavigating || zoom < 13.0)) {
             drawOfflineDaylightBase(projector, buffers.offlineOutlinePath)
         }
 
-        // 3. Hardware-GPU Slippy Tile Pass (60fps Driving Engine):
-        //    - Active Navigation: ONE single frustum-culled detail pass with automatic cached ancestor
-        //      fallback (cuts GPU bitmap overdraw by ~70% and eliminates redundant coarse network fetches!).
-        //    - Browse Mode: Cache-only coarse backdrop (zero extra network requests) + crisp detail pass.
+        // 3. Hardware-GPU Slippy Tile Pass (Ultra-Sharp HD Realistic + Zero Dark-Beige Gaps):
+        //    - For Satellite (Realistic Mode), boost detail zoom (+0.65 -> up to z=19) so 256px Esri
+        //      Maxar imagery renders at crisp 1:1 HiDPI clarity instead of blurry 2x upscaling!
+        //    - Always paint a fast cache-only coarse backdrop (z-2) underneath in BOTH browse and
+        //      3D driving so the far-ahead horizon NEVER exposes blank beige squares while HD tiles load.
         val baseProvider = tileCacheManager.providerForLayer(activeLayer)
-        val detailZ = floor(projector.zoom).toInt().coerceIn(5, baseProvider.maxZoom)
-        if (!isNavigating && detailZ >= 7) {
-            val coarseZ = (detailZ - 1).coerceAtLeast(5)
+        val detailZ = if (activeLayer == MapLayer.SATELLITE) {
+            ceil(projector.zoom + 0.65).toInt().coerceIn(5, baseProvider.maxZoom)
+        } else {
+            floor(projector.zoom).toInt().coerceIn(5, baseProvider.maxZoom)
+        }
+        if (detailZ >= 7) {
+            val coarseZ = (detailZ - 2).coerceAtLeast(5)
             drawSlippyTilePassGpu(
                 provider = baseProvider,
                 targetZoom = coarseZ,
                 projector = projector,
                 tileCacheManager = tileCacheManager,
-                allowNetwork = false,
+                allowNetwork = isOnline && isNavigating,
                 alpha = 1f,
                 bitmapPaint = bitmapPaint,
                 buffers = buffers,
-                maxRadius = if (tiltDeg > 15f) 4 else 3,
+                maxRadius = if (tiltDeg > 15f) 6 else 4,
                 useParentFallback = true
             )
         }
@@ -839,37 +844,45 @@ private fun MapBaseTileCanvas(
             alpha = 1f,
             bitmapPaint = bitmapPaint,
             buffers = buffers,
-            maxRadius = if (isNavigating) {
-                if (tiltDeg > 15f) 4 else 3
-            } else {
-                if (tiltDeg > 15f) 4 else 3
-            },
+            maxRadius = if (tiltDeg > 15f) 7 else 5,
             useParentFallback = true
         )
 
-        // Skip secondary Satellite reference label tiles while actively driving for locked 60–120fps
-        // (driving HUD already displays live street name pill & maneuver card!)
-        if (activeLayer == MapLayer.SATELLITE && showSatelliteLabels && !isNavigating && zoom >= 9.0) {
-            val labelZ = floor(projector.zoom).toInt().coerceIn(5, EsriLabelsOverlayProvider.maxZoom)
+        // 4. Ultra-Sharp Satellite Road, Highway & Place Name Overlays (enabled in BOTH Browse & Active Driving!)
+        if (activeLayer == MapLayer.SATELLITE && showSatelliteLabels && zoom >= 8.0) {
+            val roadLabelZ = floor(projector.zoom + 0.35).toInt().coerceIn(5, EsriTransportationOverlayProvider.maxZoom)
             drawSlippyTilePassGpu(
-                provider = EsriLabelsOverlayProvider,
-                targetZoom = labelZ,
+                provider = EsriTransportationOverlayProvider,
+                targetZoom = roadLabelZ,
                 projector = projector,
                 tileCacheManager = tileCacheManager,
                 allowNetwork = isOnline,
-                alpha = 0.90f,
+                alpha = 0.96f,
                 bitmapPaint = bitmapPaint,
                 buffers = buffers,
-                maxRadius = 3,
+                maxRadius = if (tiltDeg > 15f) 5 else 4,
+                useParentFallback = false
+            )
+            val placeLabelZ = floor(projector.zoom).toInt().coerceIn(5, EsriLabelsOverlayProvider.maxZoom)
+            drawSlippyTilePassGpu(
+                provider = EsriLabelsOverlayProvider,
+                targetZoom = placeLabelZ,
+                projector = projector,
+                tileCacheManager = tileCacheManager,
+                allowNetwork = isOnline,
+                alpha = 0.92f,
+                bitmapPaint = bitmapPaint,
+                buffers = buffers,
+                maxRadius = if (tiltDeg > 15f) 4 else 3,
                 useParentFallback = false
             )
         }
 
-        // Soft 3D Atmospheric Sky Horizon Fade
-        if (tiltDeg > 18f) {
-            val horizonH = size.height * (0.15f + (tiltDeg / 65f) * 0.11f)
-            val skyTop = if (activeLayer == MapLayer.SATELLITE) Color(0xFFB5C4CE) else Color(0xFFDDEAE6)
-            val skyMid = if (activeLayer == MapLayer.SATELLITE) Color(0x88C8D2D4) else Color(0xC8F2F5F0)
+        // Subtle 3D Atmospheric Sky Horizon Fade (compact so crisp top-edge imagery stays clearly visible)
+        if (tiltDeg > 22f) {
+            val horizonH = size.height * (0.09f + (tiltDeg / 65f) * 0.06f)
+            val skyTop = if (activeLayer == MapLayer.SATELLITE) Color(0xAA9BB4C7) else Color(0xCCDDEAE6)
+            val skyMid = if (activeLayer == MapLayer.SATELLITE) Color(0x44B4C6D2) else Color(0x88F2F5F0)
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(skyTop, skyMid, Color.Transparent),
@@ -1503,8 +1516,8 @@ private fun DrawScope.drawSlippyTilePassGpu(
     val anchorX = floor(GeoMath.lonToWorldX(midScreenGeo.longitude, z.toDouble())).toInt()
     val anchorY = floor(GeoMath.latToWorldY(midScreenGeo.latitude, z.toDouble())).toInt()
 
-    // Sample just below the sky fade band in 3D so we never waste cycles querying horizon-clamped tiles
-    val topSampleY = if (projector.tiltDeg > 20f) size.height * 0.12f else 0f
+    // Sample all the way to the very top edge (y=0f) so tilted 3D driving never leaves blank horizon tiles
+    val topSampleY = 0f
     val c1 = projector.unproject(Offset(0f, topSampleY))
     val c2 = projector.unproject(Offset(size.width, topSampleY))
     val c3 = projector.unproject(Offset(size.width, size.height))

@@ -430,7 +430,54 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Offline Storage Management
+        // 6. Floating PiP, Lock Screen Card & 1-Tap Home Screen Widget
+        item {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            SettingsCard(title = if (isAr) "الويدجت والنافذة العائمة وشاشة القفل" else "Mini-Map PiP, Lock Screen & Widget") {
+                Text(
+                    text = if (isAr) {
+                        "أثناء الملاحة، عند خروجك من التطبيق تظهر خريطة مصغّرة عائمة تلقائياً (PiP) مع بطاقة التوجيه المباشر على شاشة القفل."
+                    } else {
+                        "Leaving active navigation automatically opens a floating Picture-in-Picture mini-map and keeps live turn-by-turn guidance on your Lock Screen."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            val appWidgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+                            val provider = android.content.ComponentName(
+                                context,
+                                com.example.widget.SaudiGpsMiniWidgetProvider::class.java
+                            )
+                            if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                                appWidgetManager.requestPinAppWidget(provider, null, null)
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (isAr) "اضغط مطولاً على الشاشة الرئيسية ← الويدجت ← Saudi GPS"
+                                    else "Long-press Home Screen → Widgets → Saudi GPS",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pin_home_widget_button")
+                ) {
+                    Icon(Icons.Default.Widgets, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isAr) "إضافة ويدجت Saudi GPS للشاشة الرئيسية" else "Pin Saudi GPS Widget to Home Screen",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 7. Offline Storage Management
         item {
             SettingsCard(title = if (isAr) "تخزين الخرائط دون إنترنت" else "Offline Map Cache") {
                 Row(

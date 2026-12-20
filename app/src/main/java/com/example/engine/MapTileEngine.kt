@@ -63,7 +63,7 @@ object OsmStandardStreetTileProvider : MapTileProvider {
 object EsriSatelliteTileProvider : MapTileProvider {
     override val id = "esri_satellite"
     override val attribution = "Satellite Imagery © Esri, Maxar, Earthstar Geographics"
-    override val maxZoom = 17
+    override val maxZoom = 19
     override val isOpaque = true
     override fun tileUrl(z: Int, x: Int, y: Int): String =
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
@@ -72,10 +72,25 @@ object EsriSatelliteTileProvider : MapTileProvider {
         "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
 }
 
+/**
+ * Crisp transparent road network & street-name overlay for HD Realistic Satellite mode.
+ */
+object EsriTransportationOverlayProvider : MapTileProvider {
+    override val id = "esri_transportation"
+    override val attribution = "© Esri Transportation Reference"
+    override val maxZoom = 19
+    override val isOpaque = false
+    override fun tileUrl(z: Int, x: Int, y: Int): String =
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$z/$y/$x"
+
+    override fun fallbackTileUrl(z: Int, x: Int, y: Int): String =
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$z/$y/$x"
+}
+
 object EsriLabelsOverlayProvider : MapTileProvider {
     override val id = "esri_labels"
     override val attribution = "© Esri Reference"
-    override val maxZoom = 16
+    override val maxZoom = 18
     override val isOpaque = false
     override fun tileUrl(z: Int, x: Int, y: Int): String =
         "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/$z/$y/$x"
@@ -120,32 +135,32 @@ class TileCacheManager(context: Context) {
     private val bundledSaudiPack = OfflineSaudiTilePackReader(appContext)
 
     private val dispatcher = Dispatcher().apply {
-        maxRequests = 32
-        maxRequestsPerHost = 12
+        maxRequests = 48
+        maxRequestsPerHost = 18
     }
 
     private val client = OkHttpClient.Builder()
         .dispatcher(dispatcher)
-        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS-Android/3.6 (com.aistudio.saudigps.krmxqv; contact@saudigps.app)")
+                .header("User-Agent", "SaudiGPS-Android/3.7 (com.aistudio.saudigps.krmxqv; contact@saudigps.app)")
                 .header("Accept", "image/png,image/webp,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)
         }
         .build()
 
-    // 64 MB RAM cache storing RGB_565 opaque tiles (~128 KB each = ~500 instant cached tiles!)
-    private val memoryCache = object : LruCache<String, Bitmap>(64 * 1024) {
+    // 96 MB RAM cache for instant crisp HD satellite (ARGB_8888) and street tiles (RGB_565)
+    private val memoryCache = object : LruCache<String, Bitmap>(96 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val failedRecent = ConcurrentHashMap<String, Long>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(10))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(14))
 
     private val _tileLoadedEvents = MutableSharedFlow<String>(extraBufferCapacity = 256)
     val tileLoadedEvents: SharedFlow<String> = _tileLoadedEvents.asSharedFlow()
@@ -289,20 +304,26 @@ class TileCacheManager(context: Context) {
                 }
             }
 
-            // Warm close-up street tiles (z=17) directly along the first corridor
-            val detailZ = 17.coerceAtMost(provider.maxZoom)
-            val maxDetail = (1 shl detailZ) - 1
-            val seen = HashSet<Long>(36)
-            for (pt in sampled.take(8)) {
-                val tx = kotlin.math.floor(GeoMath.lonToWorldX(pt.longitude, detailZ.toDouble())).toInt()
-                val ty = kotlin.math.floor(GeoMath.latToWorldY(pt.latitude, detailZ.toDouble())).toInt()
-                for (dx in -1..1) {
-                    for (dy in -1..1) {
-                        val x = (tx + dx).coerceIn(0, maxDetail)
-                        val y = (ty + dy).coerceIn(0, maxDetail)
-                        val packed = (x.toLong() shl 24) or y.toLong()
-                        if (seen.add(packed) && seen.size <= 28) {
-                            enqueueFetch(provider, detailZ, x, y, allowNetwork)
+            // Warm close-up driving tiles (z=17, plus z=18 HD for Satellite!) directly along the first corridor
+            val detailLevels = if (layer == MapLayer.SATELLITE) listOf(17, 18) else listOf(17)
+            for (rawZ in detailLevels) {
+                val detailZ = rawZ.coerceAtMost(provider.maxZoom)
+                val maxDetail = (1 shl detailZ) - 1
+                val seen = HashSet<Long>(48)
+                for (pt in sampled.take(8)) {
+                    val tx = kotlin.math.floor(GeoMath.lonToWorldX(pt.longitude, detailZ.toDouble())).toInt()
+                    val ty = kotlin.math.floor(GeoMath.latToWorldY(pt.latitude, detailZ.toDouble())).toInt()
+                    for (dx in -1..1) {
+                        for (dy in -1..1) {
+                            val x = (tx + dx).coerceIn(0, maxDetail)
+                            val y = (ty + dy).coerceIn(0, maxDetail)
+                            val packed = (x.toLong() shl 24) or y.toLong()
+                            if (seen.add(packed) && seen.size <= 32) {
+                                enqueueFetch(provider, detailZ, x, y, allowNetwork)
+                                if (layer == MapLayer.SATELLITE && detailZ == 17) {
+                                    enqueueFetch(EsriTransportationOverlayProvider, detailZ, x, y, allowNetwork)
+                                }
+                            }
                         }
                     }
                 }
@@ -330,7 +351,11 @@ class TileCacheManager(context: Context) {
         scope.launch {
             try {
                 val decodeOpts = BitmapFactory.Options().apply {
-                    inPreferredConfig = if (provider.isOpaque) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                    inPreferredConfig = if (!provider.isOpaque || provider.id == EsriSatelliteTileProvider.id) {
+                        Bitmap.Config.ARGB_8888
+                    } else {
+                        Bitmap.Config.RGB_565
+                    }
                 }
                 val diskFile = tileFile(provider.id, z, x, y)
                 if (diskFile.exists() && diskFile.length() > 100L) {

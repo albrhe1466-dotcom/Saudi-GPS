@@ -114,6 +114,7 @@ fun HomeScreen(
     onSetCustomStartPoint: (SaudiPlace?) -> Unit,
     onStartPickingOrigin: () -> Unit,
     onCancelPickingOrigin: () -> Unit,
+    isInPipMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isAr = uiState.settings.language == AppLanguage.ARABIC
@@ -144,7 +145,7 @@ fun HomeScreen(
             activeLayer = effectiveMapLayer,
             show3DBuildings = if (isNavigating) (uiState.is3DViewActive || uiState.settings.realisticModeEnabled) else uiState.show3DBuildings,
             showTransitLayer = uiState.showTransitOverlay || (session?.activeRoute?.transportMode == TransportMode.TRANSIT),
-            showSatelliteLabels = if (isNavigating) false else uiState.showSatelliteLabels,
+            showSatelliteLabels = uiState.showSatelliteLabels,
             isOnline = uiState.isEffectivelyOnline,
             language = uiState.settings.language,
             gpsTelemetry = uiState.gpsTelemetry,
@@ -194,6 +195,7 @@ fun HomeScreen(
                 onRecenterNavigation = onRecenterNavigation,
                 onSubmitReport = onSubmitReport,
                 onOpenRealLife = onOpenRealLife,
+                isInPipMode = isInPipMode,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

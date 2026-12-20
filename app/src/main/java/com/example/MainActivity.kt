@@ -1,8 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -11,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -49,10 +54,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingVoiceIntent = MutableStateFlow<Intent?>(null)
+    private val isInPipModeFlow = MutableStateFlow(false)
+    @Volatile
+    private var canAutoEnterPip: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingVoiceIntent.value = intent
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            isInPipModeFlow.value = isInPictureInPictureMode
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -66,9 +77,12 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val incomingIntent by pendingVoiceIntent.collectAsStateWithLifecycle()
+            val isInPipMode by isInPipModeFlow.collectAsStateWithLifecycle()
             SaudiGpsRootApp(
                 incomingIntent = incomingIntent,
-                onIntentConsumed = { pendingVoiceIntent.value = null }
+                onIntentConsumed = { pendingVoiceIntent.value = null },
+                isInPipMode = isInPipMode,
+                onActiveNavigationChanged = { active -> updateNavigationPipState(active) }
             )
         }
     }
@@ -77,6 +91,47 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingVoiceIntent.value = intent
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeFlow.value = isInPictureInPictureMode
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (canAutoEnterPip &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        ) {
+            runCatching {
+                enterPictureInPictureMode(buildNavigationPipParams(autoEnter = true))
+            }
+        }
+    }
+
+    private fun updateNavigationPipState(isNavigating: Boolean) {
+        canAutoEnterPip = isNavigating
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            runCatching {
+                setPictureInPictureParams(buildNavigationPipParams(autoEnter = isNavigating))
+            }
+        }
+    }
+
+    private fun buildNavigationPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 10))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
     }
 }
 
@@ -99,10 +154,35 @@ private val mainNavTabs = listOf(
 fun SaudiGpsRootApp(
     viewModel: SaudiGpsViewModel = viewModel(),
     incomingIntent: Intent? = null,
-    onIntentConsumed: () -> Unit = {}
+    onIntentConsumed: () -> Unit = {},
+    isInPipMode: Boolean = false,
+    onActiveNavigationChanged: (Boolean) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && uiState.activeSession != null) {
+            com.example.service.SaudiNavigationForegroundService.startOrUpdate(appContext, uiState)
+        }
+    }
+
+    val isNavigatingNow = uiState.activeSession != null
+    LaunchedEffect(isNavigatingNow) {
+        onActiveNavigationChanged(isNavigatingNow)
+        if (isNavigatingNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(incomingIntent) {
         if (incomingIntent != null) {
@@ -123,12 +203,14 @@ fun SaudiGpsRootApp(
         if (viewModel.locationEngine.hasLocationPermission()) {
             viewModel.ensureLocationTrackingStarted()
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            val reqPerms = buildList {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.toTypedArray()
+            locationPermissionLauncher.launch(reqPerms)
         }
     }
 
@@ -164,14 +246,14 @@ fun SaudiGpsRootApp(
 
     SaudiGpsTheme(language = uiState.settings.language) {
         val isAr = uiState.settings.language == AppLanguage.ARABIC
-        val hideBottomChrome = uiState.currentSection == MainSection.MAP && uiState.activeSession != null
+        val hideBottomChrome = isInPipMode || (uiState.currentSection == MainSection.MAP && uiState.activeSession != null)
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CharcoalVoid)
         ) {
-            val useNavigationRail = maxWidth >= 700.dp || (maxWidth > maxHeight && maxWidth >= 600.dp)
+            val useNavigationRail = !isInPipMode && (maxWidth >= 700.dp || (maxWidth > maxHeight && maxWidth >= 600.dp))
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useNavigationRail && !hideBottomChrome) {
@@ -313,7 +395,8 @@ fun SaudiGpsRootApp(
                                 onOpenRealLife = { viewModel.navigateToSection(MainSection.REAL_LIFE) },
                                 onSetCustomStartPoint = viewModel::setCustomStartPoint,
                                 onStartPickingOrigin = viewModel::startPickingOriginOnMap,
-                                onCancelPickingOrigin = viewModel::cancelPickingOriginOnMap
+                                onCancelPickingOrigin = viewModel::cancelPickingOriginOnMap,
+                                isInPipMode = isInPipMode
                             )
                             MainSection.REAL_LIFE -> RealLifeScreen(
                                 uiState = uiState,
@@ -369,7 +452,7 @@ fun SaudiGpsRootApp(
 
             // Instant Animated Brand Splash Reveal featuring the new Saudi GPS Palm-Pin Logo
             AnimatedVisibility(
-                visible = showBrandSplash && uiState.activeSession == null,
+                visible = showBrandSplash && uiState.activeSession == null && !isInPipMode,
                 enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.85f)),
                 exit = fadeOut(tween(340))
             ) {

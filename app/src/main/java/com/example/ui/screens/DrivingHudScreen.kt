@@ -68,6 +68,7 @@ fun InlineDrivingHud(
     onRecenterNavigation: () -> Unit,
     onSubmitReport: (HazardType, String) -> Unit,
     onOpenRealLife: () -> Unit,
+    isInPipMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isAr = uiState.settings.language == AppLanguage.ARABIC
@@ -112,6 +113,81 @@ fun InlineDrivingHud(
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("active_driving_hud")) {
+        if (isInPipMode) {
+            // Compact Picture-in-Picture Floating Mini-Map HUD (just like Google Maps / HERE WeGo / Sygic!)
+            Surface(
+                color = RoyalEmeraldDeep.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, NavWhite.copy(alpha = 0.22f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .testTag("hud_pip_maneuver_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = iconForManeuver(currentStep?.maneuver ?: ManeuverType.STRAIGHT),
+                        contentDescription = "Next maneuver",
+                        tint = SaudiGoldBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = GeoMath.formatDistance(
+                            session.distanceToNextStepMeters,
+                            uiState.settings.distanceUnit,
+                            uiState.settings.language
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = NavWhite,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = currentStep?.roadName(uiState.settings.language)
+                            ?: session.activeRoute.destination.displayName(uiState.settings.language),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NavWhite.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Surface(
+                color = NavWhite.copy(alpha = 0.95f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.30f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+                    .testTag("hud_pip_eta_pill")
+            ) {
+                val etaShort = GeoMath.formatDuration(session.remainingDurationSeconds, uiState.settings.language)
+                val remShort = GeoMath.formatDistance(
+                    session.remainingDistanceMeters,
+                    uiState.settings.distanceUnit,
+                    uiState.settings.language
+                )
+                Text(
+                    text = "$etaShort • $remShort",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RoyalEmeraldDeep,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            return@BoxWithConstraints
+        }
+
         val isCarLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
         val carButtonSize = if (isCarLandscape) 58.dp else 48.dp
 
@@ -531,7 +607,7 @@ fun InlineDrivingHud(
                     }
                 }
 
-                // End Side: Crisp Glass-White Floating Action Stack (3D/2D, Voice, Reroute, Real Life)
+                // End Side: Crisp Glass-White Floating Action Stack (3D/2D, Voice, Real Life — single route button on bottom bar!)
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -561,25 +637,6 @@ fun InlineDrivingHud(
                         testTag = "hud_voice_toggle",
                         buttonSize = carButtonSize
                     )
-                    Surface(
-                        onClick = onRerouteNow,
-                        color = NavWhite.copy(alpha = 0.97f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, CharcoalBorder),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.size(carButtonSize).testTag("hud_reroute_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = if (isAr) "تغيير المسار" else "Reroute now",
-                                tint = RoyalEmerald,
-                                modifier = Modifier
-                                    .size(if (isCarLandscape) 26.dp else 22.dp)
-                                    .then(if (session.isRerouting) Modifier.rotate(spinDeg) else Modifier)
-                            )
-                        }
-                    }
                     HudCircleButton(
                         icon = Icons.Default.ViewInAr,
                         contentDescription = "Real Life Mode",

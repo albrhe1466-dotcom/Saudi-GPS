@@ -115,9 +115,10 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("hud_bottom_eta_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("hud_speed_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("hud_arrival_time").assertIsDisplayed()
-        // Bell-plus (ring plus) button must be completely removed
+        // Bell-plus (ring plus) and duplicate left circular reroute buttons must be removed
         composeRule.onNodeWithTag("hud_report_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("hud_reroute_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("hud_reroute_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hud_alt_route_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("hud_expand_steps_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
