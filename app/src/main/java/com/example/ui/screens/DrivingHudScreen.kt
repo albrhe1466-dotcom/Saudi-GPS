@@ -1,0 +1,865 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.AltRoute
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.engine.TileCacheManager
+import com.example.model.*
+import com.example.ui.components.CommunityReportSheet
+import com.example.ui.components.colorForHazard
+import com.example.ui.components.iconForHazard
+import com.example.ui.components.iconForManeuver
+import com.example.ui.map.SaudiInteractiveMap
+import com.example.ui.theme.*
+import com.example.viewmodel.SaudiGpsUiState
+import kotlin.math.roundToInt
+
+/**
+ * Active Turn-by-Turn Driving HUD — Flush, Zero-Overlap Royal Saudi Emerald & Warm Gold UI.
+ *
+ * Layout fixes & capabilities:
+ * - Single-layer sleek Royal Emerald top maneuver card (no double nested boxes).
+ * - Animated Proximity Road Alert card for Speed Cameras (orange + unique radar chime)
+ *   and Crash / Slowdown / Construction / Lane Closure (red/orange + unified hazard chime).
+ * - Bottom-anchored column ensures the circular Speedometer, Re-centre capsule, and right
+ *   action stack ALWAYS sit cleanly ABOVE the bottom ETA drawer with zero clipping or overlap.
+ * - Bottom ETA drawer sits 100% flush with the bottom of the screen (internal navigationBarsPadding
+ *   only — zero map gap peeking underneath!).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InlineDrivingHud(
+    uiState: SaudiGpsUiState,
+    session: ActiveNavigationSession,
+    tileCacheManager: TileCacheManager,
+    onCameraGesture: (Double, Double, Double, Float) -> Unit,
+    onToggle2D3D: () -> Unit,
+    onStopNavigation: () -> Unit,
+    onToggleVoiceMute: () -> Unit,
+    onSelectRouteIndex: (Int) -> Unit,
+    onRerouteNow: () -> Unit,
+    onPreviewStep: (Int) -> Unit,
+    onRecenterNavigation: () -> Unit,
+    onSubmitReport: (HazardType, String) -> Unit,
+    onOpenRealLife: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = uiState.settings.language == AppLanguage.ARABIC
+    val currentStep = session.activeRoute.steps.getOrNull(session.currentStepIndex)
+    val nextStep = session.activeRoute.steps.getOrNull(session.currentStepIndex + 1)
+    var stepsExpanded by remember { mutableStateOf(false) }
+
+    val arrivalLabel = remember(session.remainingDurationSeconds, uiState.settings.language) {
+        GeoMath.formatArrivalLabel(session.remainingDurationSeconds, uiState.settings.language)
+    }
+
+    val spinDeg = if (session.isRerouting) {
+        val rerouteSpin = rememberInfiniteTransition(label = "reroute_spin")
+        rerouteSpin.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+            label = "reroute_rotation"
+        ).value
+    } else {
+        0f
+    }
+
+    val speedRaw = uiState.gpsTelemetry.speedKmh
+    val displaySpeedTarget = if (speedRaw != null) {
+        val converted = if (uiState.settings.distanceUnit == DistanceUnit.KILOMETERS) speedRaw else speedRaw * 0.621371f
+        converted.roundToInt().coerceAtLeast(0)
+    } else null
+    val animatedSpeedInt by animateIntAsState(
+        targetValue = displaySpeedTarget ?: 0,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
+        label = "speedometer_anim"
+    )
+    val speedBorderColor by animateColorAsState(
+        targetValue = when {
+            speedRaw == null -> RoyalEmerald
+            speedRaw >= 125f -> AlertRed
+            speedRaw >= 100f -> TrafficModerate
+            else -> RoyalEmerald
+        },
+        label = "speed_ring"
+    )
+
+    Box(modifier = modifier.fillMaxSize().testTag("active_driving_hud")) {
+        // Persistent single SaudiInteractiveMap stays mounted in HomeScreen underneath this HUD overlay
+        // so tapping Start Navigation never destroys/recreates the map Canvas or drops a single frame!
+
+        // 2. Sculpted Floating Royal Emerald Maneuver Card + Detached Compact "Then" Pill + Live Alert / Status Strips
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(
+                        topStart = 24.dp,
+                        topEnd = 24.dp,
+                        bottomStart = if (nextStep != null) 8.dp else 24.dp,
+                        bottomEnd = 24.dp
+                    ),
+                    color = Color.Transparent,
+                    shadowElevation = 12.dp,
+                    border = BorderStroke(1.dp, NavWhite.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hud_maneuver_banner")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(RoyalEmerald, RoyalEmeraldDeep)
+                                )
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = session.currentStepIndex,
+                            transitionSpec = {
+                                (slideInVertically(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.85f)
+                                ) { it / 3 } + fadeIn(tween(200))) togetherWith
+                                    (slideOutVertically(tween(150)) { -it / 3 } + fadeOut(tween(140)))
+                            },
+                            label = "maneuver_step_anim"
+                        ) { _ ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = NavWhite.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, NavWhite.copy(alpha = 0.18f)),
+                                    modifier = Modifier.size(54.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = iconForManeuver(currentStep?.maneuver ?: ManeuverType.STRAIGHT),
+                                            contentDescription = "Next maneuver",
+                                            tint = NavWhite,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = GeoMath.formatDistance(
+                                            session.distanceToNextStepMeters,
+                                            uiState.settings.distanceUnit,
+                                            uiState.settings.language
+                                        ),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = NavWhite,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = currentStep?.instruction(uiState.settings.language)
+                                            ?: session.activeRoute.destination.displayName(uiState.settings.language),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavWhite.copy(alpha = 0.94f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sleek detached compact "Then / ثم" sub-pill tucked cleanly below the top banner
+                AnimatedVisibility(
+                    visible = nextStep != null,
+                    enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+                ) {
+                    nextStep?.let { upcoming ->
+                        Surface(
+                            color = RoyalEmeraldDeep,
+                            shape = RoundedCornerShape(
+                                topStart = 4.dp,
+                                topEnd = 4.dp,
+                                bottomStart = 18.dp,
+                                bottomEnd = 18.dp
+                            ),
+                            border = BorderStroke(1.dp, NavWhite.copy(alpha = 0.14f)),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .widthIn(min = 196.dp, max = 330.dp)
+                                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "ثم" else "Then",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SaudiGoldBright,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Icon(
+                                    imageVector = iconForManeuver(upcoming.maneuver),
+                                    contentDescription = null,
+                                    tint = NavWhite,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = upcoming.roadName(uiState.settings.language),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = NavWhite.copy(alpha = 0.95f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onPreviewStep(-1) },
+                                        modifier = Modifier.testTag("hud_prev_step_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ChevronLeft,
+                                            contentDescription = "Previous step",
+                                            tint = NavWhite.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onPreviewStep(1) },
+                                        modifier = Modifier.testTag("hud_next_step_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ChevronRight,
+                                            contentDescription = "Next step",
+                                            tint = SaudiGoldBright,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact Floating 600 m On-Route HUD Warning Pill with crisp spring entrance
+            AnimatedVisibility(
+                visible = session.activeRoadAlert != null,
+                enter = slideInVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.80f)
+                ) { -it } + scaleIn(
+                    initialScale = 0.88f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.80f)
+                ) + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(180)) { -it } + scaleOut(targetScale = 0.90f, animationSpec = tween(160)) + fadeOut(tween(160))
+            ) {
+                session.activeRoadAlert?.let { alert ->
+                    val badgeColor = when (alert.type) {
+                        HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+                        HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B)
+                        else -> colorForHazard(alert.type)
+                    }
+                    val shortTitle = when (alert.type) {
+                        HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+                        HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
+                        HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
+                        HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
+                        HazardType.LANE_CLOSURE -> if (isAr) "مسار مغلق" else "Lane Closed"
+                    }
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Surface(
+                            color = NavWhite.copy(alpha = 0.98f),
+                            shape = RoundedCornerShape(28.dp),
+                            border = BorderStroke(1.8.dp, badgeColor),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .widthIn(max = 310.dp)
+                                .testTag("hud_proximity_alert_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 7.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = badgeColor,
+                                    shape = CircleShape,
+                                    border = BorderStroke(2.dp, NavWhite),
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = iconForHazard(alert.type),
+                                            contentDescription = alert.type.labelEn,
+                                            tint = NavWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = shortTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (alert.subtitleAr.isNotBlank() || alert.subtitleEn.isNotBlank()) {
+                                        Text(
+                                            text = if (isAr) alert.subtitleAr else alert.subtitleEn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = badgeColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        text = GeoMath.formatDistance(
+                                            alert.distanceMeters,
+                                            uiState.settings.distanceUnit,
+                                            uiState.settings.language
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Rerouting / Offline Reroute / Arrival Banner
+            AnimatedVisibility(
+                visible = session.isRerouting || session.hasArrived || !uiState.isEffectivelyOnline,
+                enter = fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.85f)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(160))
+            ) {
+                val bgColor = when {
+                    session.hasArrived -> RoyalEmeraldDeep
+                    session.isRerouting -> SaudiGold
+                    else -> NavWhite.copy(alpha = 0.96f)
+                }
+                val fgColor = if (session.hasArrived || session.isRerouting) NavWhite else RoyalEmeraldDeep
+                Surface(
+                    color = bgColor,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, if (session.hasArrived || session.isRerouting) NavWhite.copy(alpha = 0.25f) else RoyalEmerald.copy(alpha = 0.22f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                session.hasArrived -> Icons.Default.CheckCircle
+                                session.isRerouting -> Icons.Default.Sync
+                                else -> Icons.Default.OfflinePin
+                            },
+                            contentDescription = null,
+                            tint = fgColor,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .then(if (session.isRerouting) Modifier.rotate(spinDeg) else Modifier)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                session.hasArrived -> if (isAr) "وصلت إلى وجهتك بحمد الله!" else "You Have Arrived!"
+                                session.isRerouting -> if (isAr) "جاري إعادة حساب أفضل مسار…" else "Rerouting to best path…"
+                                else -> if (isAr) "ملاحة أوفلاين نشطة — إعادة التوجيه تعمل دون إنترنت" else "Offline Navigation Active — Offline Rerouting Ready"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = fgColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Bottom-Anchored Container: Floating Speedometer + Action Stack cleanly ABOVE Sleek Floating ETA Island
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            // Row 1: Floating Controls strictly ABOVE the floating ETA island (ZERO overlap / clipping!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                // Start Side: Crisp Modern Speedometer + Floating "Re-centre / إعادة التمركز" Pill
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    Surface(
+                        color = NavWhite.copy(alpha = 0.97f),
+                        shape = CircleShape,
+                        border = BorderStroke(2.2.dp, speedBorderColor),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .testTag("hud_speed_badge")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = if (displaySpeedTarget != null) "$animatedSpeedInt" else "0",
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (speedRaw != null && speedRaw >= 125f) AlertRed else TextPrimary
+                            )
+                            Text(
+                                text = if (uiState.settings.distanceUnit == DistanceUnit.KILOMETERS) {
+                                    if (isAr) "كم/س" else "km/h"
+                                } else {
+                                    if (isAr) "ميل/س" else "mph"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoyalEmerald,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !uiState.isCameraFollowingGps,
+                        enter = slideInHorizontally(spring(dampingRatio = 0.82f)) { -it } + scaleIn(initialScale = 0.92f) + fadeIn(tween(180)),
+                        exit = slideOutHorizontally(tween(160)) { -it } + fadeOut(tween(140))
+                    ) {
+                        Surface(
+                            onClick = onRecenterNavigation,
+                            color = NavWhite.copy(alpha = 0.98f),
+                            shape = RoundedCornerShape(26.dp),
+                            border = BorderStroke(1.2.dp, RoyalEmerald.copy(alpha = 0.25f)),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("hud_recenter_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = "Re-centre",
+                                    tint = RoyalEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "إعادة التمركز" else "Re-centre",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // End Side: Crisp Glass-White Floating Action Stack (3D/2D, Voice, Reroute, Real Life)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        onClick = onToggle2D3D,
+                        color = if (uiState.is3DViewActive) RoyalEmerald else NavWhite.copy(alpha = 0.97f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.2.dp, if (uiState.is3DViewActive) NavWhite.copy(alpha = 0.35f) else CharcoalBorder),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(48.dp).testTag("hud_2d_3d_toggle")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (uiState.is3DViewActive) "3D" else "2D",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (uiState.is3DViewActive) NavWhite else RoyalEmerald,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    HudCircleButton(
+                        icon = if (session.voiceMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Toggle voice guidance",
+                        tint = if (session.voiceMuted) AlertRed else RoyalEmerald,
+                        onClick = onToggleVoiceMute,
+                        testTag = "hud_voice_toggle"
+                    )
+                    Surface(
+                        onClick = onRerouteNow,
+                        color = NavWhite.copy(alpha = 0.97f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, CharcoalBorder),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(48.dp).testTag("hud_reroute_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = if (isAr) "تغيير المسار" else "Reroute now",
+                                tint = RoyalEmerald,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .then(if (session.isRerouting) Modifier.rotate(spinDeg) else Modifier)
+                            )
+                        }
+                    }
+                    HudCircleButton(
+                        icon = Icons.Default.ViewInAr,
+                        contentDescription = "Real Life Mode",
+                        tint = SaudiGold,
+                        onClick = onOpenRealLife,
+                        testTag = "hud_reallife_button"
+                    )
+                }
+            }
+
+            // Row 2: Sleek Modern Floating Bottom ETA Island Card with Crisp Hierarchy & Spring Animations
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (stepsExpanded) 180f else 0f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium),
+                label = "expand_chevron_rot"
+            )
+            Surface(
+                color = NavWhite,
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.14f)),
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.84f))
+                    .testTag("hud_bottom_eta_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Subtle Minimal Grabber Pill
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(RoyalEmerald.copy(alpha = 0.22f))
+                            .clickable { stepsExpanded = !stepsExpanded }
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Tactile Soft-Red Circular Exit Button (48.dp touch target)
+                        Surface(
+                            onClick = onStopNavigation,
+                            color = AlertRed.copy(alpha = 0.10f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(48.dp).testTag("exit_navigation_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Exit navigation",
+                                    tint = AlertRed,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        // Crisp Hierarchical ETA Duration + Tinted Arrival Pill
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val durationLabel = GeoMath.formatDuration(
+                                session.remainingDurationSeconds,
+                                uiState.settings.language
+                            )
+                            AnimatedContent(
+                                targetState = durationLabel,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                label = "eta_duration_anim"
+                            ) { label ->
+                                Text(
+                                    text = label,
+                                    fontSize = 26.sp,
+                                    lineHeight = 30.sp,
+                                    color = RoyalEmerald,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                            }
+                            val distText = GeoMath.formatDistance(
+                                session.remainingDistanceMeters,
+                                uiState.settings.distanceUnit,
+                                uiState.settings.language
+                            )
+                            Surface(
+                                color = RoyalEmeraldGlow,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.8.dp, RoyalEmerald.copy(alpha = 0.16f))
+                            ) {
+                                Text(
+                                    text = "$distText  •  $arrivalLabel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        .testTag("hud_arrival_time")
+                                )
+                            }
+                        }
+
+                        // End Circular Controls: Alt Route / Reroute + Animated Expand Steps Chevron
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (session.alternatives.size > 1) {
+                                        val nextIdx = (uiState.selectedRouteIndex + 1) % session.alternatives.size
+                                        onSelectRouteIndex(nextIdx)
+                                    } else {
+                                        onRerouteNow()
+                                    }
+                                },
+                                color = RoyalEmeraldGlow,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.20f)),
+                                modifier = Modifier.size(48.dp).testTag("hud_alt_route_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                                        contentDescription = if (isAr) "مسار بديل" else "Switch route",
+                                        tint = RoyalEmerald,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { stepsExpanded = !stepsExpanded },
+                                color = CharcoalCard,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CharcoalBorder),
+                                modifier = Modifier.size(48.dp).testTag("hud_expand_steps_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowUp,
+                                        contentDescription = if (isAr) "تفاصيل المسار" else "Turn list",
+                                        tint = TextPrimary,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .rotate(chevronRotation)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Expandable Upcoming Turn-by-Turn Steps & Reroute Strip
+                    AnimatedVisibility(
+                        visible = stepsExpanded,
+                        enter = expandVertically(spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(170)) + fadeOut(tween(130))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .heightIn(max = 188.dp)
+                        ) {
+                            HorizontalDivider(color = CharcoalBorder.copy(alpha = 0.7f))
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = SaudiGold.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = if (isAr) session.activeRoute.source.labelAr else session.activeRoute.source.labelEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SaudiGold,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                TextButton(onClick = onRerouteNow) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isAr) "إعادة التوجيه" else "Reroute", color = RoyalEmerald, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(bottom = 4.dp)
+                            ) {
+                                itemsIndexed(session.activeRoute.steps) { idx, step ->
+                                    val isCurrent = idx == session.currentStepIndex
+                                    Surface(
+                                        color = if (isCurrent) RoyalEmeraldGlow else CharcoalCard,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (isCurrent) RoyalEmerald.copy(alpha = 0.28f) else Color.Transparent
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(if (isCurrent) RoyalEmerald else NavWhite),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = iconForManeuver(step.maneuver),
+                                                    contentDescription = null,
+                                                    tint = if (isCurrent) NavWhite else TextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = step.instruction(uiState.settings.language),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isCurrent) RoyalEmeraldDeep else TextPrimary,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = GeoMath.formatDistance(
+                                                    step.distanceMeters,
+                                                    uiState.settings.distanceUnit,
+                                                    uiState.settings.language
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isCurrent) RoyalEmerald else TextMuted,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        color = NavWhite.copy(alpha = 0.97f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, CharcoalBorder),
+        shadowElevation = 8.dp,
+        modifier = Modifier.size(48.dp).testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+        }
+    }
+}

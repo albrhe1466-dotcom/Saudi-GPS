@@ -1,0 +1,6 @@
+{
+  "name": "Saudi GPS",
+  "description": "Full-country Saudi Arabian GPS navigation platform with Real Life 3D, Satellite Reality, AR Walking, offline maps, bilingual Arabic RTL/English search, and turn-by-turn routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

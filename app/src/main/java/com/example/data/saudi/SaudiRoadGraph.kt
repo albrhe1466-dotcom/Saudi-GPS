@@ -1,0 +1,716 @@
+package com.example.data.saudi
+
+import com.example.model.*
+import java.util.PriorityQueue
+import kotlin.math.abs
+
+enum class RoadClass {
+    HIGHWAY,
+    ARTERIAL,
+    ELEVATED_BRIDGE,
+    TUNNEL,
+    RURAL_DESERT,
+    RAIL_TRANSIT
+}
+
+data class RoadNode(
+    val id: String,
+    val nameEn: String,
+    val nameAr: String,
+    val point: GeoPoint
+)
+
+data class RoadEdge(
+    val fromId: String,
+    val toId: String,
+    val roadNameEn: String,
+    val roadNameAr: String,
+    val roadClass: RoadClass,
+    val speedLimitKmh: Double,
+    val isToll: Boolean = false
+)
+
+/**
+ * Genuine Saudi National Highway, Urban Arterial, Bridge/Tunnel, and Rail Transit Graph.
+ * Used both for crisp offline vector road rendering AND offline Dijkstra/A* routing
+ * when mobile internet is unavailable.
+ */
+object SaudiRoadGraph {
+
+    val nodes: Map<String, RoadNode> = listOf(
+        // Major intercity junctions (accurate WGS84 highway intersections)
+        RoadNode("riyadh_center", "Riyadh (King Fahd Rd)", "الرياض (طريق الملك فهد)", GeoPoint(24.7136, 46.6753)),
+        RoadNode("riyadh_north", "Riyadh Northern Ring", "الدائري الشمالي الرياض", GeoPoint(24.7650, 46.6410)),
+        RoadNode("riyadh_airport", "Airport Rd (RUH)", "طريق مطار الملك خالد", GeoPoint(24.9576, 46.6988)),
+        RoadNode("riyadh_diriyah", "Diriyah Gate", "بوابة الدرعية", GeoPoint(24.7341, 46.5753)),
+        RoadNode("riyadh_east", "Khurais Rd East", "طريق خريص شرقاً", GeoPoint(24.7210, 46.8450)),
+        RoadNode("riyadh_south", "Riyadh Southern Ring", "الدائري الجنوبي الرياض", GeoPoint(24.5900, 46.7100)),
+        RoadNode("alkharj", "Al-Kharj", "الخرج", GeoPoint(24.1556, 47.3346)),
+        RoadNode("majmaah", "Al Majma'ah", "المجمعة", GeoPoint(25.9039, 45.3446)),
+        RoadNode("buraydah", "Buraydah", "بريدة", GeoPoint(26.3260, 43.9750)),
+        RoadNode("unaizah", "Unaizah", "عنيزة", GeoPoint(26.0844, 43.9935)),
+        RoadNode("hail", "Hail", "حائل", GeoPoint(27.5114, 41.7208)),
+        RoadNode("sakaka", "Sakaka (Al-Jouf)", "سكاكا (الجوف)", GeoPoint(29.9697, 40.2064)),
+        RoadNode("arar", "Arar", "عرعر", GeoPoint(30.9753, 41.0381)),
+        RoadNode("rafha", "Rafha", "رفحاء", GeoPoint(29.6264, 43.4906)),
+        RoadNode("hafr", "Hafr Al-Batin", "حفر الباطن", GeoPoint(28.4328, 45.9708)),
+        RoadNode("jubail", "Jubail", "الجبيل", GeoPoint(27.0174, 49.6225)),
+        RoadNode("dammam", "Dammam", "الدمام", GeoPoint(26.4207, 50.0888)),
+        RoadNode("dhahran", "Dhahran", "الظهران", GeoPoint(26.2361, 50.0393)),
+        RoadNode("khobar", "Al Khobar", "الخبر", GeoPoint(26.2172, 50.1971)),
+        RoadNode("qatif", "Qatif", "القطيف", GeoPoint(26.5654, 50.0089)),
+        RoadNode("alahsa", "Al Ahsa (Hofuf)", "الأحساء (الهفوف)", GeoPoint(25.3800, 49.5888)),
+        RoadNode("khurais", "Khurais", "خريص", GeoPoint(25.0760, 48.0340)),
+        RoadNode("dawadmi", "Al Dawadmi", "الدوادمي", GeoPoint(24.5077, 44.3924)),
+        RoadNode("afif", "Afif", "عفيف", GeoPoint(23.9065, 42.9172)),
+        RoadNode("zalm", "Zalm (Highway 40)", "ظلم (طريق 40)", GeoPoint(22.7228, 42.1731)),
+        RoadNode("taif", "Taif", "الطائف", GeoPoint(21.2703, 40.4158)),
+        RoadNode("makkah", "Makkah", "مكة المكرمة", GeoPoint(21.4225, 39.8262)),
+        RoadNode("jeddah", "Jeddah", "جدة", GeoPoint(21.4858, 39.1925)),
+        RoadNode("jeddah_north", "Jeddah North Corniche", "الكورنيش الشمالي جدة", GeoPoint(21.6391, 39.1080)),
+        RoadNode("rabigh", "Rabigh", "رابغ", GeoPoint(22.7986, 39.0349)),
+        RoadNode("yanbu", "Yanbu", "ينبع", GeoPoint(24.0895, 38.0618)),
+        RoadNode("madinah", "Madinah", "المدينة المنورة", GeoPoint(24.4672, 39.6112)),
+        RoadNode("umluj", "Umluj", "أملج", GeoPoint(25.0213, 37.2685)),
+        RoadNode("alwajh", "Al Wajh", "الوجه", GeoPoint(26.2455, 36.4525)),
+        RoadNode("alula", "AlUla", "العلا", GeoPoint(26.6084, 37.9232)),
+        RoadNode("tabuk", "Tabuk", "تبوك", GeoPoint(28.3838, 36.5550)),
+        RoadNode("neom", "NEOM (Sharma)", "نيوم (شرما)", GeoPoint(28.0871, 35.1972)),
+        RoadNode("albaha", "Al-Baha", "الباحة", GeoPoint(20.0129, 41.4677)),
+        RoadNode("bisha", "Bisha", "بيشة", GeoPoint(19.9844, 42.5960)),
+        RoadNode("abha", "Abha", "أبها", GeoPoint(18.2164, 42.5053)),
+        RoadNode("khamis", "Khamis Mushait", "خميس مشيط", GeoPoint(18.3000, 42.7333)),
+        RoadNode("jazan", "Jazan", "جازان", GeoPoint(16.8892, 42.5511)),
+        RoadNode("qunfudhah", "Al Qunfudhah", "القنفذة", GeoPoint(19.1281, 41.0787)),
+        RoadNode("wadi_dawasir", "Wadi Al-Dawasir", "وادي الدواسر", GeoPoint(20.4646, 44.7830)),
+        RoadNode("najran", "Najran", "نجران", GeoPoint(17.5656, 44.2289)),
+        RoadNode("sharurah", "Sharurah", "شرورة", GeoPoint(17.4840, 47.1100))
+    ).associateBy { it.id }
+
+    val edges: List<RoadEdge> = listOf(
+        // Riyadh Urban Arterial, Elevated Bridges & Tunnels
+        RoadEdge("riyadh_center", "riyadh_north", "King Fahd Rd (Elevated)", "طريق الملك فهد (الجسر المعلق)", RoadClass.ELEVATED_BRIDGE, 100.0),
+        RoadEdge("riyadh_north", "riyadh_airport", "Airport Rd (Highway 539)", "طريق مطار الملك خالد", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("riyadh_north", "riyadh_diriyah", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_center", "riyadh_diriyah", "Makkah Al Mukarramah Rd", "طريق مكة المكرمة", RoadClass.ARTERIAL, 80.0),
+        RoadEdge("riyadh_center", "riyadh_east", "Khurais Rd (Tunnel)", "طريق خريص (النفق)", RoadClass.TUNNEL, 90.0),
+        RoadEdge("riyadh_center", "riyadh_south", "King Fahd Rd South", "طريق الملك فهد جنوباً", RoadClass.HIGHWAY, 100.0),
+        RoadEdge("riyadh_south", "alkharj", "Highway 65 (Al-Kharj Rd)", "طريق 65 (طريق الخرج)", RoadClass.HIGHWAY, 120.0),
+
+        // Highway 40: Dammam <-> Riyadh <-> Taif <-> Makkah <-> Jeddah
+        RoadEdge("dammam", "khurais", "Highway 40 (Dammam–Riyadh Expwy)", "طريق 40 (الدمام - الرياض السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("khurais", "riyadh_east", "Highway 40 (Dammam–Riyadh Expwy)", "طريق 40 (الدمام - الرياض السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("riyadh_diriyah", "zalm", "Highway 40 (Riyadh–Taif Expwy)", "طريق 40 (الرياض - الطائف السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("zalm", "taif", "Highway 40 (Al-Sail Corridor)", "طريق 40 (السيل الكبير)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("taif", "makkah", "Highway 15 (Al-Hada Escarpment)", "طريق 15 (عقبة الهدا)", RoadClass.ELEVATED_BRIDGE, 80.0),
+        RoadEdge("makkah", "jeddah", "Highway 40 (Makkah–Jeddah Expwy)", "طريق 40 (طريق الحرمين مكة - جدة)", RoadClass.HIGHWAY, 120.0),
+
+        // Alternative Riyadh–Taif via Dawadmi & Afif (Highway 50 / Non-Highway Desert Route)
+        RoadEdge("riyadh_diriyah", "dawadmi", "Route 50 (Hijaz Old Rd)", "طريق 50 (طريق الحجاز القديم)", RoadClass.RURAL_DESERT, 100.0),
+        RoadEdge("dawadmi", "afif", "Route 50 (Dawadmi–Afif)", "طريق 50 (الدوادمي - عفيف)", RoadClass.RURAL_DESERT, 100.0),
+        RoadEdge("afif", "zalm", "Route 50 (Afif–Zalm)", "طريق 50 (عفيف - ظلم)", RoadClass.RURAL_DESERT, 100.0),
+
+        // Eastern Province Network
+        RoadEdge("dammam", "dhahran", "King Fahd Rd Eastern", "طريق الملك فهد الشرقية", RoadClass.ARTERIAL, 100.0),
+        RoadEdge("dhahran", "khobar", "King Faisal Rd", "طريق الملك فيصل", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("dammam", "qatif", "Gulf Coastal Rd", "طريق الخليج الساحلي", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("qatif", "jubail", "Highway 613 (Jubail–Dammam)", "طريق 613 (الجبيل - الدمام)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("dhahran", "alahsa", "Highway 95 (Abqaiq–Al Ahsa)", "طريق 95 (بقيق - الأحساء)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("alahsa", "khurais", "Route 10 (Al Ahsa–Khurais)", "طريق 10 (الأحساء - خريص)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("alahsa", "alkharj", "Highway 10 (Haradh Corridor)", "طريق 10 (طريق حرض)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("jubail", "hafr", "Highway 85 (Abu Hadriyah–Hafr)", "طريق 85 (أبو حدرية - حفر الباطن)", RoadClass.HIGHWAY, 120.0),
+
+        // Highway 65 North: Riyadh -> Majmaah -> Qassim -> Hail -> Sakaka -> Arar
+        RoadEdge("riyadh_north", "majmaah", "Highway 65 (Riyadh–Qassim Expwy)", "طريق 65 (الرياض - القصيم السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("majmaah", "buraydah", "Highway 65 (Qassim Expwy)", "طريق 65 (سريع القصيم)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("buraydah", "unaizah", "King Abdulaziz Rd Qassim", "طريق الملك عبدالعزيز القصيم", RoadClass.ARTERIAL, 100.0),
+        RoadEdge("majmaah", "hafr", "Highway 50 North", "طريق 50 (المجمعة - حفر الباطن)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("buraydah", "hail", "Highway 65 (Qassim–Hail Expwy)", "طريق 65 (القصيم - حائل السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("hail", "sakaka", "Highway 65 (Hail–Al-Jouf Expwy)", "طريق 65 (حائل - الجوف السريع)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("sakaka", "arar", "Highway 85 (Northern Corridor)", "طريق 85 (طريق الشمال الدولي)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("arar", "rafha", "Highway 85 (Arar–Rafha)", "طريق 85 (عرعر - رفحاء)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("rafha", "hafr", "Highway 85 (Rafha–Hafr Al-Batin)", "طريق 85 (رفحاء - حفر الباطن)", RoadClass.HIGHWAY, 120.0),
+
+        // Highway 15 / Red Sea Highway 5: Jeddah -> Rabigh -> Madinah / Yanbu -> AlUla -> Tabuk -> NEOM
+        RoadEdge("jeddah", "jeddah_north", "King Abdulaziz / Corniche Rd", "طريق الملك عبدالعزيز والكورنيش", RoadClass.ARTERIAL, 80.0),
+        RoadEdge("jeddah_north", "rabigh", "Highway 5 (Red Sea Coastal)", "طريق 5 (طريق الساحل الغربي)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("rabigh", "madinah", "Highway 15 (Hijrah Expwy)", "طريق 15 (طريق الهجرة السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("rabigh", "yanbu", "Highway 5 (Rabigh–Yanbu)", "طريق 5 (رابغ - ينبع)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("yanbu", "madinah", "Highway 60 (Yanbu–Madinah Expwy)", "طريق 60 (ينبع - المدينة السريع)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("madinah", "buraydah", "Highway 60 (Madinah–Qassim Expwy)", "طريق 60 (المدينة - القصيم السريع)", RoadClass.HIGHWAY, 140.0),
+        RoadEdge("madinah", "hail", "Highway 70 (Madinah–Hail)", "طريق 70 (المدينة - حائل)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("madinah", "alula", "Highway 15 / Route 375 (Khaybar–AlUla)", "طريق 15 / 375 (خيبر - العلا)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("yanbu", "umluj", "Highway 5 (Red Sea Coastal)", "طريق 5 (ينبع - أملج الساحلي)", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("umluj", "alwajh", "Highway 5 (Umluj–Al Wajh)", "طريق 5 (أملج - الوجه)", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("alwajh", "alula", "Route 375 (Al Wajh–AlUla)", "طريق 375 (الوجه - العلا)", RoadClass.RURAL_DESERT, 100.0),
+        RoadEdge("alwajh", "neom", "Highway 5 (Duba–NEOM Coastal)", "طريق 5 (ضباء - نيوم الساحلي)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("alula", "tabuk", "Highway 15 (AlUla–Tabuk)", "طريق 15 (العلا - تبوك)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("tabuk", "neom", "Highway 394 (Tabuk–NEOM)", "طريق 394 (تبوك - نيوم)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("tabuk", "hail", "Highway 70 (Tayma–Hail)", "طريق 70 (تيماء - حائل)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("tabuk", "sakaka", "Highway 80 (Tabuk–Al-Jouf)", "طريق 80 (تبوك - الجوف)", RoadClass.HIGHWAY, 120.0),
+
+        // Southern Mountains & Desert Corridors: Taif -> Al-Baha -> Abha -> Jazan & Najran -> Riyadh
+        RoadEdge("taif", "albaha", "Highway 15 (Sarawat Scenic Rd)", "طريق 15 (طريق السراة السياحي)", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("albaha", "abha", "Highway 15 (Al-Baha–Abha)", "طريق 15 (الباحة - أبها)", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("albaha", "bisha", "Route 211 (Al-Baha–Bisha)", "طريق 211 (الباحة - بيشة)", RoadClass.RURAL_DESERT, 100.0),
+        RoadEdge("bisha", "khamis", "Highway 15 East (Bisha–Khamis)", "طريق بيشة - خميس مشيط", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("abha", "khamis", "King Fahd Rd Asir", "طريق الملك فهد عسير", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("abha", "jazan", "Highway 55 (Al-Darb Escarpment)", "طريق 55 (عقبة ضلع - الدرب)", RoadClass.ELEVATED_BRIDGE, 80.0),
+        RoadEdge("jeddah", "qunfudhah", "Highway 5 South (Coastal)", "طريق 5 (الساحل الجنوبي)", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("qunfudhah", "jazan", "Highway 5 (Qunfudhah–Jazan)", "طريق 5 (القنفذة - جازان)", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("khamis", "najran", "Highway 15 (Asir–Najran)", "طريق 15 (عسير - نجران)", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("najran", "sharurah", "Route 177 (Empty Quarter)", "طريق 177 (الربع الخالي)", RoadClass.RURAL_DESERT, 110.0),
+        RoadEdge("najran", "wadi_dawasir", "Highway 177 / 30 (Najran–Wadi)", "طريق 177 / 30 (نجران - وادي الدواسر)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("wadi_dawasir", "alkharj", "Highway 10 / 65 (Wadi–Riyadh)", "طريق 65 (وادي الدواسر - الخرج)", RoadClass.HIGHWAY, 120.0),
+        RoadEdge("bisha", "wadi_dawasir", "Route 30 (Bisha–Wadi Al-Dawasir)", "طريق 30 (بيشة - وادي الدواسر)", RoadClass.RURAL_DESERT, 100.0)
+    )
+
+    // Public Transit Rail Lines (Haramain HSR + SAR East + SAR North) for Public Transit Layer
+    val transitCorridors: List<Pair<String, List<GeoPoint>>> = listOf(
+        "Haramain High-Speed Rail" to listOf(
+            GeoPoint(21.4167, 39.7867), // Makkah
+            GeoPoint(21.4998, 39.2456), // Jeddah
+            GeoPoint(21.6796, 39.1565), // KAIA
+            GeoPoint(22.4326, 39.1235), // KAEC
+            GeoPoint(24.4694, 39.6997)  // Madinah
+        ),
+        "SAR Eastern Line" to listOf(
+            GeoPoint(24.6515, 46.7425), // Riyadh East
+            GeoPoint(25.3820, 49.5910), // Hofuf
+            GeoPoint(25.9320, 49.6710), // Abqaiq
+            GeoPoint(26.4227, 50.0686)  // Dammam
+        ),
+        "SAR Northern Line" to listOf(
+            GeoPoint(24.8355, 46.7277), // Riyadh North
+            GeoPoint(25.8850, 45.3600), // Majmaah
+            GeoPoint(26.3510, 44.0200), // Qassim
+            GeoPoint(27.5420, 41.7600), // Hail
+            GeoPoint(29.9200, 40.2100)  // Al-Jouf
+        )
+    )
+
+    private val adjacency: Map<String, List<Pair<String, RoadEdge>>> by lazy {
+        val map = HashMap<String, MutableList<Pair<String, RoadEdge>>>()
+        for (edge in edges) {
+            map.getOrPut(edge.fromId) { mutableListOf() }.add(edge.toId to edge)
+            map.getOrPut(edge.toId) { mutableListOf() }.add(edge.fromId to edge)
+        }
+        map
+    }
+
+    /**
+     * Computes genuine shortest/fastest routes across the Saudi road graph completely offline
+     * using Dijkstra's algorithm, with alternative route generation by penalizing primary edges.
+     */
+    fun computeOfflineRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        val directDist = GeoMath.distanceMeters(origin, destination.location)
+        val startNode = findNearestNode(origin)
+        val endNode = findNearestNode(destination.location)
+
+        // For any street-level or metro-area trip (< 35 km or same metro hub), route directly along
+        // local arterial/street corridors with realistic urban driving/walking speeds instead of detouring
+        // through distant intercity highway junctions.
+        if (startNode.id == endNode.id || directDist < 35_000.0) {
+            val primary = buildLocalUrbanRoute(origin, originName, destination, options, variant = 0)
+            val alt = buildLocalUrbanRoute(origin, originName, destination, options, variant = 1)
+            return listOf(primary, alt)
+        }
+
+        val primaryEdgePath = runDijkstra(startNode.id, endNode.id, options, penalizedEdges = emptySet())
+            ?: return listOf(buildLocalUrbanRoute(origin, originName, destination, options, variant = 0))
+
+        val routes = mutableListOf<NavigationRoute>()
+        routes.add(
+            assembleRoute(
+                id = "offline_primary_${System.currentTimeMillis()}",
+                origin = origin,
+                originName = originName,
+                destination = destination,
+                edgePath = primaryEdgePath,
+                options = options,
+                labelEn = when (options.preference) {
+                    RoutePreference.FASTEST -> "Fastest Offline Route"
+                    RoutePreference.SHORTEST -> "Shortest Offline Route"
+                    RoutePreference.SIMPLER -> "Simpler Highway Route"
+                },
+                labelAr = when (options.preference) {
+                    RoutePreference.FASTEST -> "أسرع مسار دون إنترنت"
+                    RoutePreference.SHORTEST -> "أقصر مسار دون إنترنت"
+                    RoutePreference.SIMPLER -> "أبسط مسار دون إنترنت"
+                }
+            )
+        )
+
+        // Attempt an alternative path by penalizing middle edges of the primary path
+        val penalized = primaryEdgePath.map { edgeKey(it.first, it.second) }.toSet()
+        val altEdgePath = runDijkstra(startNode.id, endNode.id, options, penalizedEdges = penalized)
+        if (altEdgePath != null && altEdgePath.map { it.second } != primaryEdgePath.map { it.second }) {
+            routes.add(
+                assembleRoute(
+                    id = "offline_alt_${System.currentTimeMillis()}",
+                    origin = origin,
+                    originName = originName,
+                    destination = destination,
+                    edgePath = altEdgePath,
+                    options = options,
+                    labelEn = "Alternative Corridor",
+                    labelAr = "مسار بديل"
+                )
+            )
+        }
+        return routes
+    }
+
+    private fun edgeKey(a: String, b: String): String = if (a < b) "$a|$b" else "$b|$a"
+
+    private fun findNearestNode(point: GeoPoint): RoadNode {
+        return nodes.values.minBy { GeoMath.distanceMeters(point, it.point) }
+    }
+
+    private fun runDijkstra(
+        startId: String,
+        endId: String,
+        options: RouteOptions,
+        penalizedEdges: Set<String>
+    ): List<Triple<String, String, RoadEdge>>? {
+        data class QueueEntry(val nodeId: String, val cost: Double)
+        val dist = HashMap<String, Double>().apply { put(startId, 0.0) }
+        val prev = HashMap<String, Pair<String, RoadEdge>>()
+        val pq = PriorityQueue<QueueEntry>(compareBy { it.cost })
+        pq.add(QueueEntry(startId, 0.0))
+
+        while (pq.isNotEmpty()) {
+            val (u, d) = pq.poll() ?: break
+            if (u == endId) break
+            if (d > (dist[u] ?: Double.MAX_VALUE)) continue
+
+            val neighbors = adjacency[u].orEmpty()
+            for ((v, edge) in neighbors) {
+                val uNode = nodes[u] ?: continue
+                val vNode = nodes[v] ?: continue
+                val segDistMeters = GeoMath.distanceMeters(uNode.point, vNode.point) * 1.12 // road curvature factor
+                val effectiveSpeedKmh = when (options.transportMode) {
+                    TransportMode.DRIVING -> edge.speedLimitKmh
+                    TransportMode.WALKING -> 4.8
+                    TransportMode.CYCLING -> 16.0
+                    TransportMode.TRANSIT -> edge.speedLimitKmh * 0.85
+                    TransportMode.BUS -> (edge.speedLimitKmh * 0.55).coerceAtMost(48.0)
+                }
+
+                var weight = when (options.preference) {
+                    RoutePreference.FASTEST -> segDistMeters / (effectiveSpeedKmh / 3.6)
+                    RoutePreference.SHORTEST -> segDistMeters
+                    RoutePreference.SIMPLER -> {
+                        val base = segDistMeters / (effectiveSpeedKmh / 3.6)
+                        if (edge.roadClass == RoadClass.HIGHWAY) base * 0.85 else base * 1.25
+                    }
+                }
+                if (options.avoidHighways && edge.roadClass == RoadClass.HIGHWAY) {
+                    weight *= 2.4
+                }
+                if (options.avoidTolls && edge.isToll) {
+                    weight *= 3.0
+                }
+                if (penalizedEdges.contains(edgeKey(u, v))) {
+                    weight *= 1.85
+                }
+
+                val nextCost = d + weight
+                if (nextCost < (dist[v] ?: Double.MAX_VALUE)) {
+                    dist[v] = nextCost
+                    prev[v] = u to edge
+                    pq.add(QueueEntry(v, nextCost))
+                }
+            }
+        }
+
+        if (!prev.containsKey(endId)) return null
+        val path = mutableListOf<Triple<String, String, RoadEdge>>()
+        var curr = endId
+        while (curr != startId) {
+            val p = prev[curr] ?: break
+            path.add(Triple(p.first, curr, p.second))
+            curr = p.first
+        }
+        return path.reversed()
+    }
+
+    private fun assembleRoute(
+        id: String,
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        edgePath: List<Triple<String, String, RoadEdge>>,
+        options: RouteOptions,
+        labelEn: String,
+        labelAr: String
+    ): NavigationRoute {
+        val geometry = mutableListOf<GeoPoint>()
+        val steps = mutableListOf<RouteStep>()
+        var totalDist = 0.0
+        var totalDur = 0.0
+
+        val firstNode = nodes[edgePath.first().first]!!
+        geometry.add(origin)
+        val approachDist = GeoMath.distanceMeters(origin, firstNode.point)
+        if (approachDist > 150.0) {
+            geometry.addAll(interpolatePoints(origin, firstNode.point, 3))
+            val dur = approachDist / speedMetersPerSec(options.transportMode, 60.0)
+            totalDist += approachDist
+            totalDur += dur
+            steps.add(
+                RouteStep(
+                    instructionEn = "Head toward ${firstNode.nameEn}",
+                    instructionAr = "اتجه نحو ${firstNode.nameAr}",
+                    roadNameEn = firstNode.nameEn,
+                    roadNameAr = firstNode.nameAr,
+                    maneuver = ManeuverType.DEPART,
+                    distanceMeters = approachDist,
+                    durationSeconds = dur,
+                    location = origin
+                )
+            )
+        } else {
+            geometry.add(firstNode.point)
+        }
+
+        var prevBearing: Float? = if (geometry.size >= 2) {
+            GeoMath.bearingDegrees(geometry[geometry.size - 2], geometry.last())
+        } else null
+
+        for ((idx, triple) in edgePath.withIndex()) {
+            val fromNode = nodes[triple.first]!!
+            val toNode = nodes[triple.second]!!
+            val edge = triple.third
+            val segDist = GeoMath.distanceMeters(fromNode.point, toNode.point) * 1.12
+            val segDur = segDist / speedMetersPerSec(options.transportMode, edge.speedLimitKmh)
+            totalDist += segDist
+            totalDur += segDur
+
+            val bearing = GeoMath.bearingDegrees(fromNode.point, toNode.point)
+            val maneuver = if (idx == 0 && steps.isEmpty()) {
+                ManeuverType.DEPART
+            } else {
+                classifyTurn(prevBearing, bearing, edge.roadClass)
+            }
+            prevBearing = bearing
+
+            val (enPrefix, arPrefix) = maneuverText(maneuver)
+            steps.add(
+                RouteStep(
+                    instructionEn = "$enPrefix onto ${edge.roadNameEn} toward ${toNode.nameEn}",
+                    instructionAr = "$arPrefix إلى ${edge.roadNameAr} باتجاه ${toNode.nameAr}",
+                    roadNameEn = edge.roadNameEn,
+                    roadNameAr = edge.roadNameAr,
+                    maneuver = maneuver,
+                    distanceMeters = segDist,
+                    durationSeconds = segDur,
+                    location = fromNode.point,
+                    isBridge = edge.roadClass == RoadClass.ELEVATED_BRIDGE,
+                    isTunnel = edge.roadClass == RoadClass.TUNNEL
+                )
+            )
+            geometry.addAll(interpolatePoints(fromNode.point, toNode.point, 5))
+        }
+
+        val lastNode = nodes[edgePath.last().second]!!
+        val finalLeg = GeoMath.distanceMeters(lastNode.point, destination.location)
+        if (finalLeg > 80.0) {
+            geometry.addAll(interpolatePoints(lastNode.point, destination.location, 3))
+            val dur = finalLeg / speedMetersPerSec(options.transportMode, 50.0)
+            totalDist += finalLeg
+            totalDur += dur
+        }
+        steps.add(
+            RouteStep(
+                instructionEn = "Arrive at ${destination.nameEn}",
+                instructionAr = "وصلت إلى ${destination.nameAr}",
+                roadNameEn = destination.nameEn,
+                roadNameAr = destination.nameAr,
+                maneuver = ManeuverType.ARRIVE,
+                distanceMeters = finalLeg,
+                durationSeconds = 0.0,
+                location = destination.location
+            )
+        )
+
+        return NavigationRoute(
+            id = id,
+            originName = originName,
+            destination = destination,
+            geometry = geometry,
+            steps = steps,
+            totalDistanceMeters = totalDist,
+            totalDurationSeconds = totalDur,
+            transportMode = options.transportMode,
+            preference = options.preference,
+            source = RouteSource.OFFLINE_SAUDI_GRAPH,
+            hasTolls = edgePath.any { it.third.isToll },
+            hasHighways = edgePath.any { it.third.roadClass == RoadClass.HIGHWAY },
+            labelEn = labelEn,
+            labelAr = labelAr
+        )
+    }
+
+    private fun buildLocalUrbanRoute(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions,
+        variant: Int
+    ): NavigationRoute {
+        // Creates an orthogonal urban street-grid corridor (never a single diagonal line)
+        val corner = if (variant == 0) {
+            GeoPoint(destination.location.latitude, origin.longitude)
+        } else {
+            GeoPoint(origin.latitude, destination.location.longitude)
+        }
+        val pts = mutableListOf<GeoPoint>()
+        pts.add(origin)
+        // Smooth curved corner instead of a harsh 90-degree zigzag
+        val preCorner = GeoPoint(
+            origin.latitude + (corner.latitude - origin.latitude) * 0.86,
+            origin.longitude + (corner.longitude - origin.longitude) * 0.86
+        )
+        val postCorner = GeoPoint(
+            corner.latitude + (destination.location.latitude - corner.latitude) * 0.14,
+            corner.longitude + (destination.location.longitude - corner.longitude) * 0.14
+        )
+        val curveMid = GeoPoint(
+            (preCorner.latitude + corner.latitude * 2.0 + postCorner.latitude) / 4.0,
+            (preCorner.longitude + corner.longitude * 2.0 + postCorner.longitude) / 4.0
+        )
+        pts.addAll(interpolatePoints(origin, preCorner, 5))
+        pts.add(curveMid)
+        pts.addAll(interpolatePoints(curveMid, postCorner, 2))
+        pts.addAll(interpolatePoints(postCorner, destination.location, 5))
+
+        val leg1 = GeoMath.distanceMeters(origin, corner)
+        val leg2 = GeoMath.distanceMeters(corner, destination.location)
+        val totalDist = (leg1 + leg2).coerceAtLeast(120.0)
+        val speedMps = speedMetersPerSec(options.transportMode, if (variant == 0) 58.0 else 46.0)
+        val totalDur = totalDist / speedMps
+
+        val b1 = GeoMath.bearingDegrees(origin, corner)
+        val b2 = GeoMath.bearingDegrees(corner, destination.location)
+        val turn = classifyTurn(b1, b2, RoadClass.ARTERIAL)
+        val (enTurn, arTurn) = maneuverText(turn)
+
+        val steps = listOf(
+            RouteStep(
+                instructionEn = "Continue along main arterial road",
+                instructionAr = "استمر على الطريق الرئيسي",
+                roadNameEn = if (variant == 0) "Main Arterial Corridor" else "District Connector Rd",
+                roadNameAr = if (variant == 0) "المحور الرئيسي للمدينة" else "طريق الربط المحلي",
+                maneuver = ManeuverType.DEPART,
+                distanceMeters = leg1,
+                durationSeconds = leg1 / speedMps,
+                location = origin
+            ),
+            RouteStep(
+                instructionEn = "$enTurn toward ${destination.nameEn}",
+                instructionAr = "$arTurn باتجاه ${destination.nameAr}",
+                roadNameEn = destination.subtitleEn,
+                roadNameAr = destination.subtitleAr,
+                maneuver = turn,
+                distanceMeters = leg2,
+                durationSeconds = leg2 / speedMps,
+                location = corner
+            ),
+            RouteStep(
+                instructionEn = "Arrive at ${destination.nameEn}",
+                instructionAr = "وصلت إلى ${destination.nameAr}",
+                roadNameEn = destination.nameEn,
+                roadNameAr = destination.nameAr,
+                maneuver = ManeuverType.ARRIVE,
+                distanceMeters = 0.0,
+                durationSeconds = 0.0,
+                location = destination.location
+            )
+        )
+
+        return NavigationRoute(
+            id = "offline_urban_${variant}_${System.currentTimeMillis()}",
+            originName = originName,
+            destination = destination,
+            geometry = pts,
+            steps = steps,
+            totalDistanceMeters = totalDist,
+            totalDurationSeconds = totalDur,
+            transportMode = options.transportMode,
+            preference = options.preference,
+            source = RouteSource.OFFLINE_SAUDI_GRAPH,
+            hasHighways = false,
+            labelEn = if (variant == 0) "Primary Urban Route" else "Alternative Street Route",
+            labelAr = if (variant == 0) "المسار الحضري الرئيسي" else "مسار شوارع بديل",
+            trafficSpans = classifyTrafficSpans(pts, steps, emptyList())
+        )
+    }
+
+    /**
+     * Classifies route geometry into Blue (Clear), Yellow (Mild Traffic), and Red (Heavy Traffic) spans
+     * using real road step speeds and active community Crash/Slowdown/Construction/Lane Closure reports.
+     */
+    fun classifyTrafficSpans(
+        geometry: List<GeoPoint>,
+        steps: List<RouteStep>,
+        activeReports: List<CommunityReport>
+    ): List<RouteTrafficSpan> {
+        if (geometry.size < 2) return emptyList()
+        val now = System.currentTimeMillis()
+        val liveReports = activeReports.filter { !it.isExpired(now) && it.type != HazardType.SPEED_CAMERA }
+
+        val segmentConditions = Array(geometry.size - 1) { RouteLaneCondition.CLEAR_BLUE }
+
+        // 1. Road-class-aware traffic classification:
+        // Narrow/tight local & residential streets naturally have lower speed limits (20-35 km/h)
+        // and MUST stay Clear Blue unless there is a verified slowdown/crash on the road itself.
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val isPeakHour = hour in 7..9 || hour in 16..20
+
+        for (step in steps) {
+            if (step.maneuver == ManeuverType.ARRIVE || step.maneuver == ManeuverType.DEPART) continue
+            val nameLower = "${step.roadNameEn} ${step.roadNameAr}".lowercase()
+            // Explicitly exempt narrow residential / numbered side streets (e.g. "شارع رقم 492", "Street 417")
+            val isLocalResidential = nameLower.contains("شارع رقم") ||
+                nameLower.contains("street ") ||
+                nameLower.contains("st ") ||
+                nameLower.contains("lane") ||
+                nameLower.contains("alley") ||
+                (nameLower.startsWith("route ") && step.distanceMeters < 900.0) ||
+                (nameLower.startsWith("طريق ") && step.distanceMeters < 900.0)
+            if (isLocalResidential) continue
+
+            val isMajorArterial = step.distanceMeters >= 1_100.0 ||
+                nameLower.contains("king ") || nameLower.contains("الملك") ||
+                nameLower.contains("ring") || nameLower.contains("الدائري") ||
+                nameLower.contains("highway") || nameLower.contains("expressway") ||
+                nameLower.contains("khurais") || nameLower.contains("خريص") ||
+                nameLower.contains("makkah") || nameLower.contains("مكة") ||
+                nameLower.contains("madinah") || nameLower.contains("المدينة") ||
+                nameLower.contains("corniche") || nameLower.contains("الكورنيش") ||
+                nameLower.contains("olaya") || nameLower.contains("العليا") ||
+                nameLower.contains("thumamah") || nameLower.contains("الثمامة") ||
+                nameLower.contains("prince ") || nameLower.contains("الأمير")
+
+            // Only major arterial stretches >= 900m can trigger speed-based traffic spans;
+            // short connectors & narrow neighborhood turns NEVER show fake traffic!
+            if (!isMajorArterial || step.distanceMeters < 900.0 || step.durationSeconds <= 15.0) continue
+
+            val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
+            val cond = when {
+                speedKmh < 14.0 -> RouteLaneCondition.HEAVY_RED
+                speedKmh < 24.0 -> RouteLaneCondition.MILD_YELLOW
+                isPeakHour && speedKmh < 34.0 && step.distanceMeters >= 1_300.0 -> RouteLaneCondition.MILD_YELLOW
+                else -> RouteLaneCondition.CLEAR_BLUE
+            }
+            if (cond != RouteLaneCondition.CLEAR_BLUE) {
+                val nearestIdx = geometry.indices.minByOrNull {
+                    GeoMath.distanceMeters(geometry[it], step.location)
+                } ?: continue
+                val from = nearestIdx.coerceAtLeast(0)
+                val to = (nearestIdx + 2).coerceAtMost(segmentConditions.lastIndex)
+                for (i in from..to) {
+                    if (cond.ordinal > segmentConditions[i].ordinal) {
+                        segmentConditions[i] = cond
+                    }
+                }
+            }
+        }
+
+        // 2. Real active Crash / Slowdown / Construction / Lane Closure reports strictly ON this route (<= 65m corridor)
+        for (report in liveReports) {
+            if (report.type == HazardType.SPEED_CAMERA) continue
+            val reportPt = GeoPoint(report.latitude, report.longitude)
+            val snap = GeoMath.snapToPolyline(reportPt, geometry) ?: continue
+            if (snap.distanceMeters > 65.0) continue
+            val severity = when (report.type) {
+                HazardType.CRASH, HazardType.LANE_CLOSURE -> RouteLaneCondition.HEAVY_RED
+                HazardType.SLOWDOWN, HazardType.CONSTRUCTION -> RouteLaneCondition.MILD_YELLOW
+                HazardType.SPEED_CAMERA -> RouteLaneCondition.CLEAR_BLUE
+            }
+            val segLen = GeoMath.distanceMeters(geometry[snap.segmentIndex], geometry[snap.segmentIndex + 1])
+            val pad = if (segLen < 400.0) 1 else 0
+            val startIdx = (snap.segmentIndex - pad).coerceAtLeast(0)
+            val endIdx = (snap.segmentIndex + pad).coerceAtMost(segmentConditions.lastIndex)
+            for (i in startIdx..endIdx) {
+                if (severity.ordinal > segmentConditions[i].ordinal) {
+                    segmentConditions[i] = severity
+                }
+            }
+        }
+
+        // Merge consecutive identical spans cleanly
+        val merged = mutableListOf<RouteTrafficSpan>()
+        var spanStart = 0
+        var currentCond = segmentConditions[0]
+        for (i in 1 until segmentConditions.size) {
+            if (segmentConditions[i] != currentCond) {
+                merged.add(RouteTrafficSpan(spanStart, i, currentCond))
+                spanStart = i
+                currentCond = segmentConditions[i]
+            }
+        }
+        merged.add(RouteTrafficSpan(spanStart, geometry.size - 1, currentCond))
+        return merged
+    }
+
+    private fun interpolatePoints(a: GeoPoint, b: GeoPoint, count: Int): List<GeoPoint> {
+        val list = ArrayList<GeoPoint>(count)
+        for (i in 1..count) {
+            val t = i.toDouble() / count.toDouble()
+            list.add(
+                GeoPoint(
+                    a.latitude + (b.latitude - a.latitude) * t,
+                    a.longitude + (b.longitude - a.longitude) * t
+                )
+            )
+        }
+        return list
+    }
+
+    private fun speedMetersPerSec(mode: TransportMode, roadSpeedKmh: Double): Double {
+        val kmh = when (mode) {
+            TransportMode.DRIVING -> roadSpeedKmh * 0.88
+            TransportMode.WALKING -> 4.7
+            TransportMode.CYCLING -> 15.8
+            TransportMode.TRANSIT -> 56.0
+            TransportMode.BUS -> (roadSpeedKmh * 0.45).coerceIn(22.0, 68.0)
+        }
+        return (kmh / 3.6).coerceAtLeast(1.0)
+    }
+
+    private fun classifyTurn(prevBearing: Float?, nextBearing: Float, roadClass: RoadClass): ManeuverType {
+        if (prevBearing == null) return ManeuverType.STRAIGHT
+        val diff = GeoMath.normalizeAngleDiff(nextBearing, prevBearing)
+        val absDiff = abs(diff)
+        return when {
+            absDiff < 18f -> if (roadClass == RoadClass.HIGHWAY) ManeuverType.MERGE else ManeuverType.STRAIGHT
+            absDiff < 55f -> if (diff > 0) ManeuverType.SLIGHT_RIGHT else ManeuverType.SLIGHT_LEFT
+            absDiff < 130f -> if (diff > 0) ManeuverType.TURN_RIGHT else ManeuverType.TURN_LEFT
+            absDiff < 165f -> if (diff > 0) ManeuverType.SHARP_RIGHT else ManeuverType.SHARP_LEFT
+            else -> ManeuverType.UTURN
+        }
+    }
+
+    private fun maneuverText(maneuver: ManeuverType): Pair<String, String> = when (maneuver) {
+        ManeuverType.DEPART -> "Head" to "انطلق"
+        ManeuverType.STRAIGHT -> "Continue straight" to "استمر للأمام"
+        ManeuverType.TURN_LEFT -> "Turn left" to "انعطف يساراً"
+        ManeuverType.TURN_RIGHT -> "Turn right" to "انعطف يميناً"
+        ManeuverType.SLIGHT_LEFT -> "Keep left" to "الزم اليسار"
+        ManeuverType.SLIGHT_RIGHT -> "Keep right" to "الزم اليمين"
+        ManeuverType.SHARP_LEFT -> "Make a sharp left" to "انعطف بحدة لليسار"
+        ManeuverType.SHARP_RIGHT -> "Make a sharp right" to "انعطف بحدة لليمين"
+        ManeuverType.UTURN -> "Make a U-turn" to "استدر للخلف"
+        ManeuverType.ROUNDABOUT -> "Enter roundabout" to "ادخل الدوار"
+        ManeuverType.MERGE -> "Merge" to "اندمج"
+        ManeuverType.EXIT_HIGHWAY -> "Take exit" to "اسلك المخرج"
+        ManeuverType.ARRIVE -> "Arrive" to "وصلت"
+    }
+}

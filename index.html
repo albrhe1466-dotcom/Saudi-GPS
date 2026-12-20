@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Saudi GPS — جي بي إس السعودي | تحميل للأندرويد</title>
+  <meta name="description" content="حمّل تطبيق جي بي إس السعودي للأندرويد مجاناً — ملاحة عربية ثلاثية الأبعاد، مترو الرياض وحافلات الرياض، خرائط بدون مفتاح API، وتوجيه صوتي عربي." />
+  <link rel="icon" type="image/png" href="app/src/main/res/drawable/ic_saudi_gps_emblem.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --beige-bg: #F7F2E8;
+      --beige-card: #FFFDF8;
+      --beige-soft: #EFE6D5;
+      --beige-border: #DFD1B5;
+      --emerald-deep: #064635;
+      --emerald-main: #0B6B4F;
+      --emerald-bright: #148F6B;
+      --emerald-tint: rgba(11, 107, 79, 0.10);
+      --gold: #C8A252;
+      --gold-soft: rgba(200, 162, 82, 0.22);
+      --ink: #13251E;
+      --ink-muted: #4C6258;
+      --shadow-sm: 0 8px 24px rgba(6, 70, 53, 0.08);
+      --shadow-lg: 0 22px 54px rgba(6, 70, 53, 0.14);
+      --radius-xl: 28px;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      background-color: var(--beige-bg);
+      color: var(--ink);
+      overflow-x: hidden;
+      line-height: 1.65;
+    }
+
+    html[dir="ltr"] body {
+      font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
+    }
+
+    /* Animated warm desert sand + emerald ambient mesh */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 15% 15%, rgba(20, 143, 107, 0.13), transparent 44%),
+        radial-gradient(circle at 86% 22%, rgba(200, 162, 82, 0.20), transparent 46%),
+        radial-gradient(circle at 50% 90%, rgba(11, 107, 79, 0.09), transparent 52%),
+        linear-gradient(180deg, #FBF7EF 0%, #F4ECDD 52%, #EFE5D1 100%);
+    }
+
+    /* Subtle animated topographic route overlay */
+    .topo-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      opacity: 0.55;
+    }
+
+    .route-dash {
+      stroke-dasharray: 12 10;
+      animation: dashFlow 22s linear infinite;
+    }
+
+    .route-dash-slow {
+      stroke-dasharray: 8 14;
+      animation: dashFlowReverse 32s linear infinite;
+    }
+
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 440; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    @keyframes dashFlowReverse {
+      from { stroke-dashoffset: 0; }
+      to { stroke-dashoffset: 440; }
+    }
+
+    /* Container */
+    .container {
+      width: min(1140px, 92vw);
+      margin-inline: auto;
+    }
+
+    /* Navbar */
+    .navbar {
+      position: sticky;
+      top: 14px;
+      z-index: 40;
+      margin: 14px auto 0;
+      width: min(1140px, 92vw);
+      padding: 12px 20px;
+      border-radius: 999px;
+      background: rgba(255, 253, 248, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(200, 162, 82, 0.34);
+      box-shadow: 0 10px 30px rgba(6, 70, 53, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--emerald-deep);
+    }
+
+    .nav-brand img {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: #FFFDF8;
+      border: 1.5px solid var(--gold);
+      box-shadow: 0 4px 12px rgba(11, 107, 79, 0.16);
+    }
+
+    .nav-brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+
+    .nav-brand-title {
+      font-weight: 900;
+      font-size: 1.08rem;
+      color: var(--emerald-deep);
+    }
+
+    .nav-brand-sub {
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lang-btn {
+      border: 1.5px solid var(--beige-border);
+      background: var(--beige-soft);
+      color: var(--emerald-deep);
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.86rem;
+      padding: 8px 16px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .lang-btn:hover {
+      background: #FFFDF8;
+      border-color: var(--emerald-main);
+      transform: translateY(-1px);
+    }
+
+    .nav-dl-mini {
+      text-decoration: none;
+      background: linear-gradient(135deg, var(--emerald-main), var(--emerald-deep));
+      color: #FFFDF8;
+      font-weight: 800;
+      font-size: 0.88rem;
+      padding: 9px 18px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 8px 18px rgba(11, 107, 79, 0.26);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .nav-dl-mini:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 24px rgba(11, 107, 79, 0.34);
+    }
+
+    /* Hero Section */
+    .hero {
+      padding: 54px 0 42px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      align-items: center;
+      gap: 44px;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(11, 107, 79, 0.10);
+      border: 1px solid rgba(11, 107, 79, 0.22);
+      color: var(--emerald-deep);
+      font-weight: 800;
+      font-size: 0.88rem;
+      margin-bottom: 18px;
+      animation: fadeSlideUp 0.7s ease both;
+    }
+
+    .live-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--emerald-bright);
+      position: relative;
+    }
+
+    .live-dot::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2px solid var(--emerald-bright);
+      animation: sonarPulse 1.8s ease-out infinite;
+    }
+
+    @keyframes sonarPulse {
+      0% { transform: scale(0.7); opacity: 0.9; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    .hero h1 {
+      font-size: clamp(2.15rem, 4.4vw, 3.45rem);
+      font-weight: 900;
+      line-height: 1.22;
+      color: var(--emerald-deep);
+      margin-bottom: 16px;
+      animation: fadeSlideUp 0.75s 0.08s ease both;
+    }
+
+    .hero h1 .accent {
+      background: linear-gradient(135deg, var(--emerald-main) 0%, var(--emerald-bright) 55%, var(--gold) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-desc {
+      font-size: 1.08rem;
+      color: var(--ink-muted);
+      max-width: 560px;
+      margin-bottom: 26px;
+      animation: fadeSlideUp 0.8s 0.16s ease both;
+    }
+
+    /* Primary Download Card */
+    .download-box {
+      background: var(--beige-card);
+      border: 1.5px solid var(--beige-border);
+      border-radius: var(--radius-xl);
+      padding: 22px;
+      box-shadow: var(--shadow-lg);
+      max-width: 560px;
+      animation: fadeSlideUp 0.85s 0.22s ease both;
+    }
+
+    .download-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .btn-download {
+      position: relative;
+      overflow: hidden;
+      flex: 1 1 240px;
+      border: none;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 16px 26px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, var(--emerald-bright) 0%, var(--emerald-main) 50%, var(--emerald-deep) 100%);
+      color: #FFFDF8;
+      font-family: inherit;
+      font-size: 1.12rem;
+      font-weight: 800;
+      box-shadow: 0 14px 30px rgba(11, 107, 79, 0.34);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
+    }
+
+    .btn-download::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 70%;
+      height: 100%;
+      background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+      transform: skewX(-22deg);
+      animation: shimmerSweep 3.4s ease-in-out infinite;
+    }
+
+    @keyframes shimmerSweep {
+      0%, 55% { left: -120%; }
+      100% { left: 160%; }
+    }
+
+    .btn-download:hover {
+      transform: translateY(-3px) scale(1.015);
+      box-shadow: 0 18px 36px rgba(11, 107, 79, 0.42);
+    }
+
+    .btn-download:active {
+      transform: translateY(0) scale(0.99);
+    }
+
+    .btn-secondary {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 15px 18px;
+      border-radius: 18px;
+      background: var(--beige-soft);
+      border: 1.5px solid var(--beige-border);
+      color: var(--emerald-deep);
+      font-weight: 800;
+      font-size: 0.95rem;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .btn-secondary:hover {
+      background: #FFFDF8;
+      border-color: var(--emerald-main);
+      transform: translateY(-2px);
+    }
+
+    /* Quick Spec Chips (Highlighting 512 MB!) */
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .spec-pill {
+      background: var(--beige-soft);
+      border: 1px solid rgba(200, 162, 82, 0.34);
+      border-radius: 14px;
+      padding: 10px 12px;
+      text-align: center;
+    }
+
+    .spec-pill.highlight {
+      background: linear-gradient(135deg, rgba(11, 107, 79, 0.12), rgba(200, 162, 82, 0.18));
+      border-color: var(--emerald-main);
+    }
+
+    .spec-label {
+      display: block;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+    }
+
+    .spec-value {
+      display: block;
+      font-size: 0.98rem;
+      font-weight: 900;
+      color: var(--emerald-deep);
+      margin-top: 2px;
+    }
+
+    .download-status {
+      margin-top: 12px;
+      font-size: 0.85rem;
+      color: var(--emerald-main);
+      font-weight: 700;
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Hero Visual Stage */
+    .hero-visual {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 410px;
+      animation: fadeSlideUp 0.9s 0.2s ease both;
+    }
+
+    .sonar-ring {
+      position: absolute;
+      border-radius: 50%;
+      border: 1.5px solid rgba(11, 107, 79, 0.22);
+      pointer-events: none;
+    }
+
+    .sonar-ring.r1 {
+      width: 280px;
+      height: 280px;
+      animation: ringBreathe 4.2s ease-in-out infinite;
+    }
+
+    .sonar-ring.r2 {
+      width: 360px;
+      height: 360px;
+      border-style: dashed;
+      border-color: rgba(200, 162, 82, 0.45);
+      animation: spinSlow 28s linear infinite;
+    }
+
+    .sonar-ring.r3 {
+      width: 430px;
+      height: 430px;
+      border-color: rgba(11, 107, 79, 0.12);
+      animation: ringBreathe 4.2s 1.2s ease-in-out infinite;
+    }
+
+    @keyframes ringBreathe {
+      0%, 100% { transform: scale(0.96); opacity: 0.65; }
+      50% { transform: scale(1.05); opacity: 1; }
+    }
+
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .showcase-card {
+      position: relative;
+      width: min(325px, 84vw);
+      background: linear-gradient(165deg, #FFFDF8 0%, #F4EBDA 100%);
+      border: 2px solid rgba(200, 162, 82, 0.55);
+      border-radius: 34px;
+      padding: 26px 22px 22px;
+      box-shadow: 0 28px 64px rgba(6, 70, 53, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      text-align: center;
+      animation: floatLogo 5.2s ease-in-out infinite;
+    }
+
+    @keyframes floatLogo {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-12px); }
+    }
+
+    .logo-frame {
+      width: 196px;
+      height: 196px;
+      margin: 0 auto 16px;
+      border-radius: 30px;
+      background: #FFFFFF;
+      padding: 12px;
+      border: 2px solid rgba(11, 107, 79, 0.16);
+      box-shadow: 0 14px 32px rgba(6, 70, 53, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .logo-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      border-radius: 20px;
+    }
+
+    .showcase-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--emerald-deep);
+      color: #F7F2E8;
+      font-size: 0.82rem;
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+
+    .mini-route-bar {
+      margin-top: 12px;
+      background: #FFFFFF;
+      border: 1px solid var(--beige-border);
+      border-radius: 16px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--emerald-deep);
+    }
+
+    .floating-chip {
+      position: absolute;
+      background: rgba(255, 253, 248, 0.95);
+      border: 1.5px solid var(--beige-border);
+      border-radius: 16px;
+      padding: 10px 14px;
+      box-shadow: var(--shadow-sm);
+      font-size: 0.82rem;
+      font-weight: 800;
+      color: var(--emerald-deep);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      backdrop-filter: blur(8px);
+    }
+
+    .floating-chip.top-tag {
+      top: 24px;
+      inset-inline-end: 0;
+      animation: floatAlt 4.6s 0.4s ease-in-out infinite;
+    }
+
+    .floating-chip.bottom-tag {
+      bottom: 24px;
+      inset-inline-start: 0;
+      animation: floatAlt 5.4s 0.9s ease-in-out infinite;
+    }
+
+    @keyframes floatAlt {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-7px); }
+    }
+
+    /* Section Styling */
+    section {
+      padding: 46px 0;
+    }
+
+    .section-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 32px;
+    }
+
+    .section-tag {
+      display: inline-block;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: var(--gold-soft);
+      color: var(--emerald-deep);
+      font-weight: 800;
+      font-size: 0.82rem;
+      margin-bottom: 10px;
+    }
+
+    .section-head h2 {
+      font-size: clamp(1.6rem, 3vw, 2.3rem);
+      font-weight: 900;
+      color: var(--emerald-deep);
+      margin-bottom: 8px;
+    }
+
+    .section-head p {
+      color: var(--ink-muted);
+      font-size: 1rem;
+    }
+
+    /* 512 MB Android Storage Spotlight Card */
+    .storage-card {
+      background: linear-gradient(135deg, var(--emerald-deep) 0%, var(--emerald-main) 100%);
+      color: #FBF7EF;
+      border-radius: var(--radius-xl);
+      padding: 30px 28px;
+      border: 1.5px solid rgba(200, 162, 82, 0.52);
+      box-shadow: var(--shadow-lg);
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 28px;
+      align-items: center;
+    }
+
+    .storage-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(200, 162, 82, 0.22);
+      border: 1px solid rgba(200, 162, 82, 0.55);
+      color: #F6DFA5;
+      font-weight: 800;
+      font-size: 0.84rem;
+      padding: 6px 14px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .storage-card h3 {
+      font-size: clamp(1.45rem, 2.6vw, 2rem);
+      font-weight: 900;
+      margin-bottom: 10px;
+      color: #FFFDF8;
+    }
+
+    .storage-card p {
+      color: rgba(247, 242, 232, 0.88);
+      font-size: 0.98rem;
+    }
+
+    .storage-meter-wrap {
+      background: rgba(255, 253, 248, 0.10);
+      border: 1px solid rgba(255, 253, 248, 0.18);
+      border-radius: 22px;
+      padding: 20px;
+      backdrop-filter: blur(8px);
+    }
+
+    .storage-meter-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+
+    .storage-big {
+      font-size: 2.1rem;
+      font-weight: 900;
+      color: #F6DFA5;
+      line-height: 1;
+    }
+
+    .storage-track {
+      height: 16px;
+      border-radius: 999px;
+      background: rgba(255, 253, 248, 0.16);
+      overflow: hidden;
+      display: flex;
+      margin-bottom: 14px;
+    }
+
+    .seg {
+      height: 100%;
+      transition: width 1.1s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .seg-apk { background: #F6DFA5; width: 0%; }
+    .seg-maps { background: #3AD29F; width: 0%; }
+    .seg-cache { background: #8CE8C9; width: 0%; }
+
+    .storage-card.revealed .seg-apk { width: 18%; }
+    .storage-card.revealed .seg-maps { width: 52%; }
+    .storage-card.revealed .seg-cache { width: 30%; }
+
+    .storage-legend {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      font-size: 0.78rem;
+      color: rgba(247, 242, 232, 0.92);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    /* Feature Grid */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .feature-card {
+      background: var(--beige-card);
+      border: 1.5px solid var(--beige-border);
+      border-radius: var(--radius-lg);
+      padding: 24px 22px;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .feature-card:hover {
+      transform: translateY(-6px);
+      border-color: var(--emerald-main);
+      box-shadow: 0 18px 36px rgba(6, 70, 53, 0.13);
+    }
+
+    .feature-icon {
+      width: 50px;
+      height: 50px;
+      border-radius: 15px;
+      background: linear-gradient(135deg, rgba(11, 107, 79, 0.14), rgba(200, 162, 82, 0.20));
+      border: 1px solid rgba(11, 107, 79, 0.20);
+      display: grid;
+      place-items: center;
+      color: var(--emerald-deep);
+      margin-bottom: 14px;
+    }
+
+    .feature-card h3 {
+      font-size: 1.12rem;
+      font-weight: 800;
+      color: var(--emerald-deep);
+      margin-bottom: 6px;
+    }
+
+    .feature-card p {
+      font-size: 0.93rem;
+      color: var(--ink-muted);
+    }
+
+    /* 3-Step Install Guide */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .step-card {
+      background: var(--beige-card);
+      border: 1.5px solid var(--beige-border);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      position: relative;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .step-num {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, var(--emerald-main), var(--emerald-deep));
+      color: #F6DFA5;
+      font-weight: 900;
+      font-size: 1.1rem;
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 18px rgba(11, 107, 79, 0.25);
+    }
+
+    .step-card h3 {
+      font-size: 1.06rem;
+      font-weight: 800;
+      color: var(--emerald-deep);
+      margin-bottom: 6px;
+    }
+
+    .step-card p {
+      font-size: 0.92rem;
+      color: var(--ink-muted);
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 32px;
+      padding: 28px 0 40px;
+      border-top: 1px solid var(--beige-border);
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 0.9rem;
+    }
+
+    footer strong {
+      color: var(--emerald-deep);
+    }
+
+    /* Scroll Reveal */
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.65s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .reveal.revealed {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Responsive */
+    @media (max-width: 920px) {
+      .hero,
+      .storage-card {
+        grid-template-columns: 1fr;
+      }
+      .hero {
+        padding-top: 30px;
+        text-align: center;
+      }
+      .hero-desc,
+      .download-box {
+        margin-inline: auto;
+      }
+      .features-grid,
+      .steps-grid {
+        grid-template-columns: 1fr;
+      }
+      .hero-visual {
+        min-height: 360px;
+      }
+      .floating-chip.top-tag { top: 8px; }
+      .floating-chip.bottom-tag { bottom: 8px; }
+    }
+
+    @media (max-width: 540px) {
+      .navbar {
+        padding: 10px 14px;
+      }
+      .nav-dl-mini span {
+        display: none;
+      }
+      .spec-strip {
+        grid-template-columns: 1fr;
+      }
+      .storage-legend {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <!-- Animated Topographic Saudi Route Background -->
+  <svg class="topo-canvas" viewBox="0 0 1440 900" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path d="M-80 680 C 210 610, 320 430, 560 460 C 810 490, 960 260, 1520 200" stroke="#0B6B4F" stroke-width="2.5" stroke-opacity="0.24" class="route-dash" />
+    <path d="M-120 280 C 180 350, 420 210, 740 310 C 1030 400, 1180 560, 1520 520" stroke="#C8A252" stroke-width="2.2" stroke-opacity="0.34" class="route-dash-slow" />
+    <path d="M120 960 C 310 720, 620 690, 880 560 C 1100 450, 1260 220, 1400 -40" stroke="#0B6B4F" stroke-width="1.6" stroke-opacity="0.16" class="route-dash" />
+    <circle cx="560" cy="460" r="6" fill="#0B6B4F" fill-opacity="0.32" />
+    <circle cx="740" cy="310" r="5" fill="#C8A252" fill-opacity="0.48" />
+    <circle cx="880" cy="560" r="6" fill="#0B6B4F" fill-opacity="0.28" />
+  </svg>
+
+  <!-- Sticky Navigation Bar -->
+  <header class="navbar">
+    <a href="#" class="nav-brand">
+      <img
+        src="app/src/main/res/drawable/ic_saudi_gps_emblem.png"
+        onerror="this.onerror=null;this.src='public/assets/aistudio/Gemini_Generated_Image_3564a8bc2e312df0_4ff53f86.jpeg';"
+        alt="Saudi GPS Logo"
+      />
+      <div class="nav-brand-text">
+        <span class="nav-brand-title" data-ar="جي بي إس السعودي" data-en="Saudi GPS">جي بي إس السعودي</span>
+        <span class="nav-brand-sub">SAUDI GPS • ANDROID</span>
+      </div>
+    </a>
+
+    <div class="nav-actions">
+      <button type="button" class="lang-btn" id="langToggle" aria-label="Switch Language">English</button>
+      <a href="#download" class="nav-dl-mini" id="navDownloadBtn">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span data-ar="تحميل APK" data-en="Download APK">تحميل APK</span>
+      </a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero Section -->
+    <section class="hero" id="download">
+      <div class="hero-copy">
+        <div class="hero-badge">
+          <span class="live-dot"></span>
+          <span data-ar="تحميل مباشر للأندرويد • مجاني 100% بدون جوجل بلاي" data-en="Direct Android APK • 100% Free, No Play Store Needed">
+            تحميل مباشر للأندرويد • مجاني 100% بدون جوجل بلاي
+          </span>
+        </div>
+
+        <h1>
+          <span data-ar="طريقك الأذكى في " data-en="Your Smartest Drive Across ">طريقك الأذكى في </span>
+          <span class="accent" data-ar="المملكة العربية السعودية" data-en="Saudi Arabia">المملكة العربية السعودية</span>
+        </h1>
+
+        <p class="hero-desc"
+           data-ar="تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بسرعة فائقة، يدعم خرائط الشوارع والوضع الواقعي، مترو الرياض بـ 85 محطة، حافلات الرياض، تنبيهات ساهر، والتوجيه الصوتي العربي بدون الحاجة لأي مفتاح API."
+           data-en="Fast 3D Saudi GPS navigation with keyless street & realistic satellite maps, all 85 Riyadh Metro stations, Riyadh Bus routing, speed camera alerts, and natural Arabic voice guidance — 100% free.">
+          تطبيق ملاحة سعودي متكامل ثلاثي الأبعاد بسرعة فائقة، يدعم خرائط الشوارع والوضع الواقعي، مترو الرياض بـ 85 محطة، حافلات الرياض، تنبيهات ساهر، والتوجيه الصوتي العربي بدون الحاجة لأي مفتاح API.
+        </p>
+
+        <div class="download-box">
+          <div class="download-cta-row">
+            <a href="./saudi-gps.apk" download="SaudiGPS-Android.apk" class="btn-download" id="primaryDownloadBtn">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span data-ar="تحميل للأندرويد (APK)" data-en="Download for Android (APK)">تحميل للأندرويد (APK)</span>
+            </a>
+
+            <a href="#install-steps" class="btn-secondary" data-ar="طريقة التثبيت" data-en="How to Install">طريقة التثبيت</a>
+          </div>
+
+          <div class="spec-strip">
+            <div class="spec-pill highlight">
+              <span class="spec-label" data-ar="مساحة التحميل المطلوبة" data-en="Required Android Space">مساحة التحميل المطلوبة</span>
+              <span class="spec-value" data-ar="512 ميجابايت" data-en="512 MB">512 ميجابايت</span>
+            </div>
+            <div class="spec-pill">
+              <span class="spec-label" data-ar="نظام التشغيل" data-en="Android OS">نظام التشغيل</span>
+              <span class="spec-value">Android 7.0+</span>
+            </div>
+            <div class="spec-pill">
+              <span class="spec-label" data-ar="الإصدار" data-en="Version">الإصدار</span>
+              <span class="spec-value">v1.0 APK</span>
+            </div>
+          </div>
+
+          <div class="download-status" id="downloadStatus">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span id="downloadStatusText"
+                  data-ar="تأكد من توفر مساحة 512 ميجابايت على جهازك الأندرويد للخرائط والتثبيت السريع."
+                  data-en="Make sure 512 MB of free Android storage is available for the app and offline map tiles.">
+              تأكد من توفر مساحة 512 ميجابايت على جهازك الأندرويد للخرائط والتثبيت السريع.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Animated Logo Showcase -->
+      <div class="hero-visual">
+        <div class="sonar-ring r1"></div>
+        <div class="sonar-ring r2"></div>
+        <div class="sonar-ring r3"></div>
+
+        <div class="floating-chip top-tag">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B6B4F" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+          <span data-ar="ملاحة 3D سلسة 60fps" data-en="Smooth 60fps 3D Nav">ملاحة 3D سلسة 60fps</span>
+        </div>
+
+        <div class="showcase-card">
+          <div class="logo-frame">
+            <img
+              src="app/src/main/res/drawable/img_saudi_gps_brand_full.png"
+              onerror="this.onerror=null;this.src='public/assets/aistudio/Gemini_Generated_Image_3564a8bc2e312df0_4ff53f86.jpeg';"
+              alt="Saudi GPS Official Emblem"
+            />
+          </div>
+          <div class="showcase-pill">
+            <span>●</span>
+            <span data-ar="مخصص لطرق ومدن المملكة" data-en="Built for Saudi Roads">مخصص لطرق ومدن المملكة</span>
+          </div>
+          <div class="mini-route-bar">
+            <span data-ar="المساحة المطلوبة" data-en="Storage Space">المساحة المطلوبة</span>
+            <span style="color: var(--emerald-bright); font-weight: 900;">512 MB</span>
+          </div>
+        </div>
+
+        <div class="floating-chip bottom-tag">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C8A252" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 11h16"/><path d="M12 3v8"/><circle cx="8" cy="15" r="1"/><circle cx="16" cy="15" r="1"/></svg>
+          <span data-ar="85 محطة مترو الرياض" data-en="85 Riyadh Metro Stations">85 محطة مترو الرياض</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 512 MB Android Storage Requirement Spotlight -->
+    <section>
+      <div class="storage-card reveal">
+        <div>
+          <div class="storage-badge">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="8" x2="7.01" y2="8"/><line x1="7" y1="12" x2="7.01" y2="12"/><line x1="7" y1="16" x2="7.01" y2="16"/></svg>
+            <span data-ar="متطلبات مساحة جهاز الأندرويد" data-en="Android Storage Requirement">متطلبات مساحة جهاز الأندرويد</span>
+          </div>
+          <h3 data-ar="مساحة التحميل الموصى بها: 512 ميجابايت" data-en="512 MB Recommended Android Storage">مساحة التحميل الموصى بها: 512 ميجابايت</h3>
+          <p data-ar="قم بتفريغ 512 ميجابايت على الأقل في جهازك الأندرويد لضمان تثبيت التطبيق بسلاسة وتخزين خرائط المدن السعودية والملفات الصوتية وبيانات المترو والحافلات للعمل الفوري بدون تقطيع."
+             data-en="Reserve 512 MB of free storage space on your Android device for smooth APK installation, cached Saudi street & satellite map tiles, offline transit data, and instant voice guidance.">
+            قم بتفريغ 512 ميجابايت على الأقل في جهازك الأندرويد لضمان تثبيت التطبيق بسلاسة وتخزين خرائط المدن السعودية والملفات الصوتية وبيانات المترو والحافلات للعمل الفوري بدون تقطيع.
+          </p>
+        </div>
+
+        <div class="storage-meter-wrap">
+          <div class="storage-meter-top">
+            <span data-ar="المساحة المخصصة للأندرويد" data-en="Allocated Android Space">المساحة المخصصة للأندرويد</span>
+            <span class="storage-big">512 MB</span>
+          </div>
+          <div class="storage-track" aria-label="512 MB storage breakdown">
+            <div class="seg seg-apk"></div>
+            <div class="seg seg-maps"></div>
+            <div class="seg seg-cache"></div>
+          </div>
+          <div class="storage-legend">
+            <div class="legend-item">
+              <span class="swatch" style="background:#F6DFA5;"></span>
+              <span data-ar="ملف التطبيق" data-en="App APK">ملف التطبيق</span>
+            </div>
+            <div class="legend-item">
+              <span class="swatch" style="background:#3AD29F;"></span>
+              <span data-ar="خرائط السعودية" data-en="Saudi Maps">خرائط السعودية</span>
+            </div>
+            <div class="legend-item">
+              <span class="swatch" style="background:#8CE8C9;"></span>
+              <span data-ar="كاش الصوت والطرق" data-en="Voice & Cache">كاش الصوت والطرق</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Section -->
+    <section>
+      <div class="section-head reveal">
+        <span class="section-tag" data-ar="مميزات التطبيق" data-en="APP HIGHLIGHTS">مميزات التطبيق</span>
+        <h2 data-ar="كل ما تحتاجه للقيادة والتنقل في السعودية" data-en="Everything You Need to Navigate Saudi Arabia">كل ما تحتاجه للقيادة والتنقل في السعودية</h2>
+        <p data-ar="مصمم بعناية ليمنحك سرعة استجابة فورية وخرائط واضحة في كل مناطق المملكة الـ 13." data-en="Engineered for zero-lag turn-by-turn guidance across all 13 regions of the Kingdom.">
+          مصمم بعناية ليمنحك سرعة استجابة فورية وخرائط واضحة في كل مناطق المملكة الـ 13.
+        </p>
+      </div>
+
+      <div class="features-grid">
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+          </div>
+          <h3 data-ar="قيادة 3D بدون تقطيع" data-en="Zero-Lag 3D Driving">قيادة 3D بدون تقطيع</h3>
+          <p data-ar="محرك خرائط سريع بزاوية ثلاثية الأبعاد متوازنة واستجابة فورية للمس والتكبير بدون أي تجميد." data-en="Balanced 3D driving perspective with instant finger zoom/pan and zero screen freezes.">
+            محرك خرائط سريع بزاوية ثلاثية الأبعاد متوازنة واستجابة فورية للمس والتكبير بدون أي تقطيع.
+          </p>
+        </article>
+
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="16" rx="3"/><path d="M4 11h16"/><path d="M12 3v8"/><path d="m8 19-2 3"/><path d="m16 19 2 3"/></svg>
+          </div>
+          <h3 data-ar="مترو وحافلات الرياض الذكية" data-en="Smart Riyadh Metro & Bus">مترو وحافلات الرياض الذكية</h3>
+          <p data-ar="يحدد أقرب محطة حقيقية من موقعك مع جميع الـ 85 محطة مترو وخطوط التحويل والحافلات المغذية." data-en="Finds your real nearest station across all 85 Riyadh Metro stations with full line transfers and buses.">
+            يحدد أقرب محطة حقيقية من موقعك مع جميع الـ 85 محطة مترو وخطوط التحويل والحافلات المغذية.
+          </p>
+        </article>
+
+        <article class="feature-card reveal">
+          <div class="feature-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </div>
+          <h3 data-ar="توجيه صوتي عربي وتنبيهات ساهر" data-en="Arabic Voice & Speed Alerts">توجيه صوتي عربي وتنبيهات ساهر</h3>
+          <p data-ar="إرشاد صوتي عربي واضح للمنعطفات مع تنبيهات كاميرات السرعة والحوادث على مسارك." data-en="Clear Arabic turn-by-turn voice instructions with on-route speed camera and hazard alerts.">
+            إرشاد صوتي عربي واضح للمنعطفات مع تنبيهات كاميرات السرعة والحوادث على مسارك.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 3-Step Direct Android Install Guide -->
+    <section id="install-steps">
+      <div class="section-head reveal">
+        <span class="section-tag" data-ar="تثبيت سهل وسريع" data-en="EASY DIRECT INSTALL">تثبيت سهل وسريع</span>
+        <h2 data-ar="كيف تثبّت التطبيق على الأندرويد؟" data-en="How to Install on Android">كيف تثبّت التطبيق على الأندرويد؟</h2>
+        <p data-ar="لأن التحميل مباشر من GitHub بدون جوجل بلاي، اتبع 3 خطوات بسيطة فقط:" data-en="Direct APK installation from GitHub takes just 3 quick steps:">
+          لأن التحميل مباشر من GitHub بدون جوجل بلاي، اتبع 3 خطوات بسيطة فقط:
+        </p>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card reveal">
+          <div class="step-num">1</div>
+          <h3 data-ar="تأكد من مساحة 512 ميجابايت وحمّل APK" data-en="Check 512 MB Free & Download APK">تأكد من مساحة 512 ميجابايت وحمّل APK</h3>
+          <p data-ar="اضغط على زر «تحميل للأندرويد (APK)» بالأعلى وانتظر اكتمال تنزيل الملف على هاتفك." data-en="Tap the Download for Android (APK) button above with at least 512 MB free space on your device.">
+            اضغط على زر «تحميل للأندرويد (APK)» بالأعلى وانتظر اكتمال تنزيل الملف على هاتفك.
+          </p>
+        </div>
+
+        <div class="step-card reveal">
+          <div class="step-num">2</div>
+          <h3 data-ar="اسمح بالتثبيت من المتصفح" data-en="Allow Browser Installation">اسمح بالتثبيت من المتصفح</h3>
+          <p data-ar="افتح ملف التحميل وإذا طلب منك النظام الإذن، فعّل خيار «السماح من هذا المصدر»." data-en="Open the downloaded APK and tap Allow from this source if Android prompts you.">
+            افتح ملف التحميل وإذا طلب منك النظام الإذن، فعّل خيار «السماح من هذا المصدر».
+          </p>
+        </div>
+
+        <div class="step-card reveal">
+          <div class="step-num">3</div>
+          <h3 data-ar="افتح جي بي إس السعودي وانطلق!" data-en="Open Saudi GPS & Drive!">افتح جي بي إس السعودي وانطلق!</h3>
+          <p data-ar="امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة." data-en="Grant GPS location permission and start navigating immediately across Saudi Arabia for free.">
+            امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>
+        <strong data-ar="جي بي إس السعودي — Saudi GPS" data-en="Saudi GPS — جي بي إس السعودي">جي بي إس السعودي — Saudi GPS</strong>
+        •
+        <span data-ar="متاح للأندرويد (512 MB مساحة مطلوبة) • استضافة مجانية عبر GitHub Pages"
+              data-en="Available for Android (512 MB space required) • Hosted free on GitHub Pages">
+          متاح للأندرويد (512 MB مساحة مطلوبة) • استضافة مجانية عبر GitHub Pages
+        </span>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const htmlEl = document.documentElement;
+      const langToggle = document.getElementById('langToggle');
+      const primaryBtn = document.getElementById('primaryDownloadBtn');
+      const navBtn = document.getElementById('navDownloadBtn');
+      const statusText = document.getElementById('downloadStatusText');
+
+      let currentLang = 'ar';
+
+      function applyLanguage(lang) {
+        currentLang = lang;
+        htmlEl.lang = lang;
+        htmlEl.dir = lang === 'ar' ? 'rtl' : 'ltr';
+        langToggle.textContent = lang === 'ar' ? 'English' : 'العربية';
+        document.title = lang === 'ar'
+          ? 'Saudi GPS — جي بي إس السعودي | تحميل للأندرويد'
+          : 'Saudi GPS — Download for Android (512 MB Space)';
+
+        document.querySelectorAll('[data-ar][data-en]').forEach((el) => {
+          el.textContent = el.getAttribute(lang === 'ar' ? 'data-ar' : 'data-en');
+        });
+      }
+
+      langToggle.addEventListener('click', () => {
+        applyLanguage(currentLang === 'ar' ? 'en' : 'ar');
+      });
+
+      // Scroll-reveal observer for smooth staggered animations
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('revealed');
+              observer.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.14 }
+      );
+      document.querySelectorAll('.reveal').forEach((el) => observer.observe(el));
+
+      // Auto-resolve downloadable APK:
+      // 1. Uses local ./saudi-gps.apk if present in the repo
+      // 2. Automatically checks the latest GitHub Release .apk asset when hosted on *.github.io
+      async function resolveApkLink() {
+        const host = window.location.hostname || '';
+        const pathParts = (window.location.pathname || '/').split('/').filter(Boolean);
+
+        // Check local APK file first
+        try {
+          const headResp = await fetch('./saudi-gps.apk', { method: 'HEAD' });
+          if (headResp.ok) {
+            primaryBtn.href = './saudi-gps.apk';
+            navBtn.href = './saudi-gps.apk';
+            return;
+          }
+        } catch (_) {}
+
+        // If hosted on GitHub Pages (username.github.io/repo-name), auto-detect latest GitHub Release APK
+        if (host.endsWith('.github.io') && pathParts.length >= 1) {
+          const owner = host.replace('.github.io', '');
+          const repo = pathParts[0];
+          const releasesPage = `https://github.com/${owner}/${repo}/releases`;
+          try {
+            const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/latest`);
+            if (resp.ok) {
+              const release = await resp.json();
+              const apkAsset = (release.assets || []).find((a) =>
+                typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+              );
+              if (apkAsset && apkAsset.browser_download_url) {
+                primaryBtn.href = apkAsset.browser_download_url;
+                primaryBtn.setAttribute('download', apkAsset.name);
+                navBtn.href = apkAsset.browser_download_url;
+                navBtn.setAttribute('download', apkAsset.name);
+                return;
+              }
+            }
+          } catch (_) {}
+
+          // Fallback to repository Releases page so visitors never hit a 404
+          primaryBtn.href = releasesPage;
+          primaryBtn.removeAttribute('download');
+          primaryBtn.target = '_blank';
+          primaryBtn.rel = 'noopener noreferrer';
+          navBtn.href = releasesPage;
+          navBtn.target = '_blank';
+          navBtn.rel = 'noopener noreferrer';
+        }
+      }
+
+      primaryBtn.addEventListener('click', () => {
+        statusText.textContent = currentLang === 'ar'
+          ? 'جاري بدء التحميل لنظام أندرويد... (المساحة المطلوبة: 512 ميجابايت)'
+          : 'Starting Android APK download... (512 MB storage space required)';
+      });
+
+      resolveApkLink();
+    })();
+  </script>
+</body>
+</html>

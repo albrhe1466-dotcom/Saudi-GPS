@@ -1,0 +1,2136 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.auto.CarNavigationSnapshot
+import com.example.auto.SaudiNavigationBridge
+import com.example.data.local.*
+import com.example.data.saudi.SaudiAtlasData
+import com.example.data.saudi.SaudiRoadGraph
+import com.example.engine.*
+import com.example.model.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.max
+
+enum class MainSection(val route: String) {
+    MAP("map"),
+    REAL_LIFE("real_life"),
+    SAVED("saved"),
+    SETTINGS("settings")
+}
+
+data class SaudiGpsUiState(
+    val currentSection: MainSection = MainSection.MAP,
+    val settings: AppSettings = AppSettings(),
+    val isDeviceOnline: Boolean = true,
+    val gpsTelemetry: GpsTelemetry = GpsTelemetry(),
+    val devicePitchDegrees: Float = 0f,
+    val camera: MapCameraState = MapCameraState(),
+    val isCameraFollowingGps: Boolean = true,
+    val is3DMode: Boolean = false,
+    val activeLayer: MapLayer = MapLayer.STANDARD,
+    val show3DBuildings: Boolean = false,
+    val showTrafficOverlay: Boolean = false,
+    val showTransitOverlay: Boolean = false,
+    val showSatelliteLabels: Boolean = true,
+    val realLifeMode: RealLifeMode = RealLifeMode.REALISTIC_3D,
+    val customStartPoint: SaudiPlace? = null,
+    val isPickingOriginOnMap: Boolean = false,
+    val activePoiCategoryFilter: PlaceCategory? = null,
+    val selectedPlace: SaudiPlace? = null,
+    val destinationPlace: SaudiPlace? = null,
+    val routeOptions: RouteOptions = RouteOptions(transportMode = TransportMode.DRIVING),
+    val calculatedRoutes: List<NavigationRoute> = emptyList(),
+    val selectedRouteIndex: Int = 0,
+    val isCalculatingRoute: Boolean = false,
+    val routeError: String? = null,
+    val activeSession: ActiveNavigationSession? = null,
+    val searchQuery: String = "",
+    val searchResults: List<SaudiPlace> = emptyList(),
+    val isSearching: Boolean = false,
+    val trafficStatus: TrafficStatus = TrafficStatus.Idle,
+    val savedPlaces: List<SavedPlaceEntity> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val communityReports: List<CommunityReport> = emptyList(),
+    val offlineRegions: List<OfflineRegionPack> = SaudiAtlasData.offlineRegions,
+    val cacheSizeBytes: Long = 0L,
+    val voiceMode: VoiceEngineMode = VoiceEngineMode.OFFLINE_GPS_ARABIC_TTS,
+    val availableVoices: List<VoiceOption> = emptyList(),
+    val lastVoiceError: String? = null,
+    val statusSnackbar: String? = null
+) {
+    val isEffectivelyOnline: Boolean
+        get() = isDeviceOnline && !settings.forceOfflineMode
+
+    val selectedRoute: NavigationRoute?
+        get() = calculatedRoutes.getOrNull(selectedRouteIndex)
+
+    val is3DViewActive: Boolean
+        get() = is3DMode || camera.tiltDegrees > 15f
+
+    val isGpsOutsideSaudi: Boolean
+        get() {
+            val loc = gpsTelemetry.displayLocation ?: return false
+            return !GeoMath.isInsideSaudiArabia(loc)
+        }
+
+    /**
+     * Resolves the active origin point for distance readouts, nearby POIs, and routing:
+     * 1. Custom picked Saudi start point (if user chose one)
+     * 2. Live GPS (ONLY if inside Saudi Arabia — prevents 12,038 km California emulator routes!)
+     * 3. Current Saudi map viewport center
+     */
+    val effectiveOriginPoint: GeoPoint
+        get() = customStartPoint?.location
+            ?: gpsTelemetry.displayLocation?.takeIf { GeoMath.isInsideSaudiArabia(it) }
+            ?: camera.center
+
+    /**
+     * 100% Offline nearby Saudi POIs (Malls, Hotels, Mosques, Hospitals, Fuel) sorted by distance
+     * from live GPS (or active Saudi start origin).
+     */
+    val nearbyFilteredPois: List<SaudiPlace>
+        get() {
+            val filter = activePoiCategoryFilter ?: return emptyList()
+            val ref = effectiveOriginPoint
+            return SaudiAtlasData.mapPoiPlaces
+                .filter { it.category == filter }
+                .sortedBy { GeoMath.distanceMeters(ref, it.location) }
+                .take(10)
+        }
+
+    /**
+     * Exact position for the glossy 3D Moving Navigation Arrow during active guidance.
+     */
+    val navigationArrowLocation: GeoPoint?
+        get() {
+            val session = activeSession ?: return gpsTelemetry.displayLocation
+            val liveGps = gpsTelemetry.displayLocation
+            if (liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) && customStartPoint == null) {
+                return liveGps
+            }
+            val route = session.activeRoute
+            return route.steps.getOrNull(session.currentStepIndex)?.location
+                ?: route.geometry.firstOrNull()
+                ?: effectiveOriginPoint
+        }
+
+    /**
+     * Smooth straight-ahead heading in degrees for the glossy 3D Moving Navigation Arrow.
+     * Reads the precomputed [ActiveNavigationSession.cachedHeadingDeg] in O(1) time so UI
+     * recompositions and Android Auto NEVER run polyline snapping on the main thread!
+     */
+    val navigationArrowHeadingDeg: Float
+        get() = activeSession?.cachedHeadingDeg ?: gpsTelemetry.effectiveHeading
+
+    /**
+     * Current street / road name displayed in the floating capsule under the 3D arrow.
+     */
+    fun currentNavigationRoadName(): String? {
+        val session = activeSession ?: return null
+        val step = session.activeRoute.steps.getOrNull(session.currentStepIndex)
+        return step?.roadName(settings.language)?.takeIf { it.isNotBlank() }
+            ?: session.activeRoute.destination.displayName(settings.language)
+    }
+
+    fun effectiveOriginLabel(language: AppLanguage): String {
+        val isAr = language == AppLanguage.ARABIC
+        customStartPoint?.let {
+            return if (isAr) "البداية: ${it.nameAr}" else "Start: ${it.nameEn}"
+        }
+        val liveGps = gpsTelemetry.displayLocation
+        if (liveGps != null && GeoMath.isInsideSaudiArabia(liveGps)) {
+            return if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+        }
+        return if (isAr) "مركز الخريطة (الرياض)" else "Map View Center"
+    }
+}
+
+class SaudiGpsViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = SaudiGpsDatabase.getInstance(application)
+    private val settingsStore = SettingsDataStore(application)
+    val locationEngine = SaudiLocationEngine(application)
+    val tileCacheManager = TileCacheManager(application)
+    private val routingEngine = HybridRoutingEngine()
+    private val searchEngine = SaudiPlaceSearchEngine()
+    private val trafficEngine = LiveTrafficEngine()
+    private val voiceEngine = VoiceGuidanceEngine(application)
+    private val connectivityObserver = ConnectivityObserver(application)
+
+    private val _uiState = MutableStateFlow(SaudiGpsUiState())
+    val uiState: StateFlow<SaudiGpsUiState> = _uiState.asStateFlow()
+
+    /**
+     * Dedicated high-frequency Map Camera stream strictly isolated from [uiState].
+     * Pinching, zooming, panning, rotating, and GPS tracking mutate ONLY this flow so
+     * MainActivity, HomeScreen, and the Driving HUD NEVER recompose during gestures!
+     */
+    private val _cameraState = MutableStateFlow(MapCameraState())
+    val cameraState: StateFlow<MapCameraState> = _cameraState.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var rerouteJob: Job? = null
+    private var navProgressJob: Job? = null
+    private val downloadJobs = HashMap<String, Job>()
+    private var lastAutoRerouteMillis = 0L
+    private var lastProcessedFixMillis = 0L
+    private var hasCenteredOnFirstGpsFix = false
+    private val announcedRadarIds = mutableSetOf<String>()
+
+    private var lastAppliedRealisticMode: Boolean? = null
+
+    private inline fun updateCamera(transform: (MapCameraState) -> MapCameraState): MapCameraState {
+        val next = transform(_cameraState.value)
+        _cameraState.value = next
+        val next3D = next.tiltDegrees > 15f
+        val cur = _uiState.value
+        if (cur.isCameraFollowingGps != next.followGps || cur.is3DMode != next3D) {
+            _uiState.update {
+                it.copy(
+                    isCameraFollowingGps = next.followGps,
+                    is3DMode = next3D
+                )
+            }
+        }
+        return next
+    }
+
+    init {
+        observeSettings()
+        observeConnectivity()
+        observeLocation()
+        observeDatabase()
+        observeVoiceEngine()
+        setupAndroidAutoBridge()
+        refreshCacheSize()
+        refreshTrafficIfNeeded()
+    }
+
+    private fun setupAndroidAutoBridge() {
+        SaudiNavigationBridge.onCarStartNavigationToPlace = { place ->
+            planRouteTo(place, switchToMap = true)
+            viewModelScope.launch {
+                delay(350L)
+                if (_uiState.value.selectedRoute != null && _uiState.value.activeSession == null) {
+                    startNavigation()
+                }
+            }
+        }
+        SaudiNavigationBridge.onCarStopNavigation = {
+            stopNavigation()
+        }
+        SaudiNavigationBridge.onCarReroute = {
+            rerouteNow()
+        }
+        // Strictly off the UI main thread (Dispatchers.Default) so Android Auto & Home Widget
+        // Binder IPC NEVER stalls map gestures or active 60fps driving!
+        viewModelScope.launch(Dispatchers.Default) {
+            var lastWidgetSyncKey: String? = null
+            var lastWidgetSyncMs = 0L
+            _uiState.collect { state ->
+                val session = state.activeSession
+                SaudiNavigationBridge.publish(
+                    CarNavigationSnapshot(
+                        language = state.settings.language,
+                        distanceUnit = state.settings.distanceUnit,
+                        currentLocation = state.navigationArrowLocation ?: _cameraState.value.center,
+                        headingDegrees = state.navigationArrowHeadingDeg,
+                        speedKmh = state.gpsTelemetry.speedKmh ?: 0f,
+                        isNavigating = session != null,
+                        activeRoute = session?.activeRoute ?: state.selectedRoute,
+                        currentStepIndex = session?.currentStepIndex ?: 0,
+                        remainingDistanceMeters = session?.remainingDistanceMeters ?: 0.0,
+                        remainingDurationSeconds = session?.remainingDurationSeconds ?: 0.0,
+                        distanceToNextStepMeters = session?.distanceToNextStepMeters ?: 0.0,
+                        activeRoadAlert = session?.activeRoadAlert,
+                        onRouteAlerts = session?.onRouteAlerts.orEmpty(),
+                        savedPlaces = state.savedPlaces.map { it.toDomain() },
+                        communityReports = state.communityReports,
+                        realisticModeEnabled = state.settings.realisticModeEnabled
+                    )
+                )
+                val now = System.currentTimeMillis()
+                val widgetKey = "${session != null}|${session?.currentStepIndex}|${((session?.remainingDurationSeconds ?: 0.0) / 30.0).toInt()}|${state.settings.language}|${state.settings.distanceUnit}"
+                if (widgetKey != lastWidgetSyncKey && (now - lastWidgetSyncMs >= 1_500L || lastWidgetSyncKey == null)) {
+                    lastWidgetSyncKey = widgetKey
+                    lastWidgetSyncMs = now
+                    com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), state)
+                }
+                delay(350L)
+            }
+        }
+    }
+
+    private fun observeVoiceEngine() {
+        viewModelScope.launch {
+            voiceEngine.lastUsedMode.collect { mode ->
+                _uiState.update { it.copy(voiceMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            voiceEngine.availableVoices.collect { voices ->
+                _uiState.update { it.copy(availableVoices = voices) }
+            }
+        }
+    }
+
+    private fun observeSettings() {
+        viewModelScope.launch {
+            settingsStore.settingsFlow.collect { settings ->
+                voiceEngine.configureVoice(
+                    voiceId = settings.selectedVoiceId,
+                    stylePreset = settings.voiceStylePreset
+                )
+                val realisticChanged = lastAppliedRealisticMode != settings.realisticModeEnabled
+                lastAppliedRealisticMode = settings.realisticModeEnabled
+                _uiState.update { state ->
+                    val nextLayer = when {
+                        realisticChanged && settings.realisticModeEnabled -> MapLayer.SATELLITE
+                        realisticChanged && !settings.realisticModeEnabled && state.activeLayer == MapLayer.SATELLITE ->
+                            if (state.activeSession != null) MapLayer.NAVIGATION else MapLayer.STANDARD
+                        else -> state.activeLayer
+                    }
+                    val next3D = when {
+                        realisticChanged && settings.realisticModeEnabled -> true
+                        realisticChanged && !settings.realisticModeEnabled && state.activeSession == null -> false
+                        else -> state.show3DBuildings
+                    }
+                    val nextTraffic = if (realisticChanged && settings.realisticModeEnabled) true else state.showTrafficOverlay
+                    val curTilt = _cameraState.value.tiltDegrees
+                    val nextTilt = when {
+                        realisticChanged && settings.realisticModeEnabled -> max(curTilt, 42f)
+                        realisticChanged && !settings.realisticModeEnabled && state.activeSession == null -> 0f
+                        else -> curTilt
+                    }
+                    if (nextTilt != curTilt) {
+                        _cameraState.value = _cameraState.value.copy(tiltDegrees = nextTilt)
+                    }
+                    state.copy(
+                        settings = settings,
+                        activeLayer = nextLayer,
+                        show3DBuildings = next3D,
+                        showTrafficOverlay = nextTraffic,
+                        is3DMode = nextTilt > 15f,
+                        routeOptions = state.routeOptions.copy(preference = settings.defaultRoutePreference)
+                    )
+                }
+                locationEngine.updateMapMatchingContext(
+                    routeGeometry = _uiState.value.activeSession?.activeRoute?.geometry.orEmpty(),
+                    enabled = settings.mapMatchingEnabled
+                )
+            }
+        }
+    }
+
+    private fun observeConnectivity() {
+        viewModelScope.launch {
+            connectivityObserver.isOnline.collect { online ->
+                _uiState.update { it.copy(isDeviceOnline = online) }
+                refreshTrafficIfNeeded()
+            }
+        }
+    }
+
+    private fun observeLocation() {
+        viewModelScope.launch {
+            locationEngine.telemetry.collect { telemetry ->
+                val isNewGpsFix = telemetry.lastFixTimestampMillis > 0L &&
+                    telemetry.lastFixTimestampMillis != lastProcessedFixMillis
+                if (isNewGpsFix) {
+                    lastProcessedFixMillis = telemetry.lastFixTimestampMillis
+                }
+
+                val currentState = _uiState.value
+                val loc = telemetry.displayLocation
+                val locInsideSaudi = loc != null && GeoMath.isInsideSaudiArabia(loc)
+                val isNavigating = currentState.activeSession != null
+
+                if (isNavigating && isNewGpsFix && loc != null && locInsideSaudi && currentState.customStartPoint == null) {
+                    // Immediate lightweight telemetry update (speedometer/GPS pill), then offload
+                    // all polyline snapping, forward-heading & ETA math to Dispatchers.Default!
+                    _uiState.update { it.copy(gpsTelemetry = telemetry) }
+                    scheduleActiveNavigationProgress(loc, telemetry)
+                } else {
+                    val curCam = _cameraState.value
+                    val shouldCenter = !isNavigating && locInsideSaudi &&
+                        currentState.customStartPoint == null &&
+                        (curCam.followGps || !hasCenteredOnFirstGpsFix)
+
+                    if (locInsideSaudi && !hasCenteredOnFirstGpsFix) {
+                        hasCenteredOnFirstGpsFix = true
+                    }
+
+                    if (shouldCenter && loc != null) {
+                        val targetZoom = computeAutoZoom(currentState, telemetry)
+                        val targetBearing = if (
+                            curCam.tiltDegrees > 15f &&
+                            telemetry.isMoving &&
+                            (telemetry.speedKmh ?: 0f) >= 5f &&
+                            telemetry.gpsBearingDegrees != null
+                        ) {
+                            telemetry.gpsBearingDegrees
+                        } else {
+                            curCam.bearing
+                        }
+                        updateCamera {
+                            it.copy(
+                                center = loc,
+                                zoom = targetZoom,
+                                bearing = targetBearing,
+                                followGps = true
+                            )
+                        }
+                    }
+                    _uiState.update { state -> state.copy(gpsTelemetry = telemetry) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            locationEngine.devicePitchDegrees.collect { pitch ->
+                if (_uiState.value.currentSection == MainSection.REAL_LIFE &&
+                    _uiState.value.realLifeMode == RealLifeMode.AR_WALKING
+                ) {
+                    _uiState.update { it.copy(devicePitchDegrees = pitch) }
+                }
+            }
+        }
+    }
+
+    private fun computeAutoZoom(state: SaudiGpsUiState, telemetry: GpsTelemetry): Double {
+        val cam = _cameraState.value
+        if (state.activeSession == null && cam.tiltDegrees < 15f) {
+            return cam.zoom.coerceIn(14.5, 17.6)
+        }
+        val mode = state.activeSession?.activeRoute?.transportMode ?: state.routeOptions.transportMode
+        if (mode == TransportMode.WALKING) {
+            return 17.8
+        }
+        val speedKmh = telemetry.speedKmh ?: return max(cam.zoom, 17.4)
+        return when {
+            speedKmh > 95f -> 16.5
+            speedKmh > 60f -> 17.0
+            speedKmh > 25f -> 17.4
+            else -> 17.6
+        }
+    }
+
+    private fun observeDatabase() {
+        viewModelScope.launch {
+            database.savedPlaceDao().observeAll().collect { saved ->
+                _uiState.update { it.copy(savedPlaces = saved) }
+            }
+        }
+        viewModelScope.launch {
+            database.recentSearchDao().observeRecent().collect { recent ->
+                _uiState.update { it.copy(recentSearches = recent.map { r -> r.query }) }
+            }
+        }
+        viewModelScope.launch {
+            database.communityReportDao().pruneExpired(System.currentTimeMillis())
+            database.communityReportDao().observeActive(System.currentTimeMillis()).collect { entities ->
+                _uiState.update { it.copy(communityReports = entities.map { e -> e.toDomain() }) }
+            }
+        }
+        viewModelScope.launch {
+            database.offlineRegionDao().observeAll().collect { downloadedEntities ->
+                val byId = downloadedEntities.associateBy { it.regionId }
+                _uiState.update { state ->
+                    val merged = state.offlineRegions.map { pack ->
+                        val saved = byId[pack.id]
+                        if (saved != null) {
+                            pack.copy(
+                                isDownloaded = true,
+                                downloadedTiles = saved.downloadedTiles,
+                                totalTiles = saved.totalTiles,
+                                actualSizeBytes = saved.sizeBytes,
+                                downloadedAtMillis = saved.downloadedAtMillis
+                            )
+                        } else {
+                            pack.copy(isDownloaded = false, downloadedTiles = 0, actualSizeBytes = 0L)
+                        }
+                    }
+                    state.copy(offlineRegions = merged)
+                }
+            }
+        }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        if (granted) {
+            locationEngine.startTracking()
+        } else {
+            _uiState.update {
+                it.copy(gpsTelemetry = it.gpsTelemetry.copy(signalState = GpsSignalState.PERMISSION_REQUIRED))
+            }
+        }
+    }
+
+    fun ensureLocationTrackingStarted() {
+        if (locationEngine.hasLocationPermission()) {
+            locationEngine.startTracking()
+        }
+    }
+
+    fun navigateToSection(section: MainSection) {
+        val state = _uiState.value
+        updateCamera { cam ->
+            when (section) {
+                MainSection.REAL_LIFE -> {
+                    when (state.realLifeMode) {
+                        RealLifeMode.REALISTIC_3D -> cam.copy(
+                            tiltDegrees = 42f,
+                            zoom = max(cam.zoom, 15.0)
+                        )
+                        RealLifeMode.SATELLITE_REALITY -> cam.copy(tiltDegrees = 0f)
+                        RealLifeMode.AR_WALKING -> cam
+                    }
+                }
+                MainSection.MAP -> cam.copy(
+                    tiltDegrees = if (state.activeSession != null) 42f else if (state.show3DBuildings) 42f else 0f
+                )
+                else -> cam
+            }
+        }
+        _uiState.update { s ->
+            val updatedLayer = if (section == MainSection.REAL_LIFE && s.realLifeMode == RealLifeMode.SATELLITE_REALITY) {
+                MapLayer.SATELLITE
+            } else if (section == MainSection.MAP && s.activeLayer == MapLayer.SATELLITE && s.activeSession != null) {
+                MapLayer.NAVIGATION
+            } else {
+                s.activeLayer
+            }
+            s.copy(currentSection = section, activeLayer = updatedLayer)
+        }
+        val latest = _uiState.value
+        locationEngine.setPitchTrackingEnabled(
+            latest.currentSection == MainSection.REAL_LIFE && latest.realLifeMode == RealLifeMode.AR_WALKING
+        )
+    }
+
+    fun onCameraGesture(panLatDelta: Double, panLonDelta: Double, zoomDelta: Double, rotationDelta: Float) {
+        updateCamera { cam ->
+            val newLat = (cam.center.latitude + panLatDelta).coerceIn(14.5, 34.0)
+            val newLon = (cam.center.longitude + panLonDelta).coerceIn(32.5, 57.5)
+            val newZoom = (cam.zoom + zoomDelta).coerceIn(5.0, 18.0)
+            val newBearing = (cam.bearing - rotationDelta + 360f) % 360f
+            cam.copy(
+                center = GeoPoint(newLat, newLon),
+                zoom = newZoom,
+                bearing = newBearing,
+                followGps = false
+            )
+        }
+    }
+
+    fun zoomBy(delta: Double) {
+        updateCamera { it.copy(zoom = (it.zoom + delta).coerceIn(5.0, 18.0)) }
+    }
+
+    fun resetCompassNorth() {
+        updateCamera { it.copy(bearing = 0f) }
+    }
+
+    fun setTilt(tiltDegrees: Float) {
+        val clamped = tiltDegrees.coerceIn(0f, 55f)
+        updateCamera { it.copy(tiltDegrees = clamped) }
+        _uiState.update { it.copy(show3DBuildings = clamped > 15f) }
+    }
+
+    fun toggle2D3DMode() {
+        val go3D = _cameraState.value.tiltDegrees <= 15f
+        updateCamera { cam ->
+            cam.copy(
+                tiltDegrees = if (go3D) 42f else 0f,
+                zoom = if (go3D) max(cam.zoom, 15.4) else cam.zoom
+            )
+        }
+        _uiState.update { it.copy(show3DBuildings = go3D) }
+    }
+
+    /**
+     * Smoothly snaps camera back onto the moving 3D navigation arrow and re-enables follow mode
+     * (used by the floating "إعادة التمركز / Re-centre" capsule in active navigation).
+     */
+    fun recenterNavigationCamera() {
+        val state = _uiState.value
+        val arrowPos = state.navigationArrowLocation ?: _cameraState.value.center
+        val arrowHeading = state.navigationArrowHeadingDeg
+        val targetZoom = if (state.activeSession?.activeRoute?.transportMode == TransportMode.WALKING) {
+            17.8
+        } else {
+            max(_cameraState.value.zoom, 17.4)
+        }
+        updateCamera { cam ->
+            cam.copy(
+                center = arrowPos,
+                zoom = targetZoom,
+                bearing = arrowHeading,
+                tiltDegrees = if (state.show3DBuildings || state.activeSession != null) 42f else cam.tiltDegrees,
+                followGps = true
+            )
+        }
+    }
+
+    fun recenterOnGps() {
+        val state = _uiState.value
+        if (state.activeSession != null) {
+            recenterNavigationCamera()
+            return
+        }
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        val gpsLoc = state.gpsTelemetry.displayLocation
+
+        if (state.customStartPoint != null) {
+            updateCamera {
+                it.copy(
+                    center = state.customStartPoint.location,
+                    zoom = max(it.zoom, 15.2),
+                    followGps = false
+                )
+            }
+            return
+        }
+
+        if (gpsLoc != null) {
+            if (GeoMath.isInsideSaudiArabia(gpsLoc)) {
+                updateCamera {
+                    it.copy(
+                        center = gpsLoc,
+                        zoom = max(it.zoom, 15.5),
+                        followGps = true
+                    )
+                }
+            } else {
+                showSnackbar(
+                    if (isAr) "موقع الجهاز خارج السعودية — اختر نقطة بداية داخل المملكة"
+                    else "Device GPS is outside Saudi Arabia — pick a Saudi start point above"
+                )
+            }
+        } else {
+            val msg = if (!locationEngine.hasLocationPermission()) {
+                if (isAr) "يرجى منح إذن الموقع لتحديد موقعك الفعلي" else "Grant location permission to locate your live GPS position"
+            } else {
+                if (isAr) "جاري البحث عن إشارة الأقمار الصناعية..." else "Acquiring real satellite GPS fix..."
+            }
+            showSnackbar(msg)
+        }
+    }
+
+    // === OFFLINE NEARBY SAUDI POIs (Malls, Hotels, Mosques, Hospitals, Fuel) ===
+
+    fun togglePoiCategoryFilter(category: PlaceCategory?) {
+        _uiState.update { state ->
+            val nextFilter = if (state.activePoiCategoryFilter == category) null else category
+            state.copy(activePoiCategoryFilter = nextFilter)
+        }
+    }
+
+    fun onPoiMarkerTapped(place: SaudiPlace) {
+        if (_uiState.value.activeSession != null) return
+        if (_uiState.value.isPickingOriginOnMap) {
+            setCustomStartPoint(place)
+            return
+        }
+        updateCamera {
+            it.copy(
+                center = place.location,
+                zoom = max(it.zoom, 14.8),
+                followGps = false
+            )
+        }
+        _uiState.update { state ->
+            state.copy(
+                selectedPlace = place,
+                destinationPlace = null,
+                calculatedRoutes = emptyList(),
+                routeError = null
+            )
+        }
+    }
+
+    // === CUSTOM SAUDI START ORIGIN PICKER ===
+
+    fun setCustomStartPoint(place: SaudiPlace?) {
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        if (place != null) {
+            updateCamera { it.copy(center = place.location, zoom = 15.0, followGps = false) }
+        }
+        _uiState.update { state ->
+            state.copy(
+                customStartPoint = place,
+                isPickingOriginOnMap = false
+            )
+        }
+        if (place != null) {
+            showSnackbar(
+                if (isAr) "تم تحديد نقطة البداية: ${place.nameAr}"
+                else "Start point set to ${place.nameEn}"
+            )
+        }
+        if (_uiState.value.destinationPlace != null) {
+            calculateCurrentRoutes()
+        }
+    }
+
+    fun startPickingOriginOnMap() {
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        _uiState.update { it.copy(isPickingOriginOnMap = true) }
+        showSnackbar(
+            if (isAr) "اضغط على أي مكان في الخريطة لتحديد نقطة البداية"
+            else "Tap anywhere on the map to set your starting point"
+        )
+    }
+
+    fun cancelPickingOriginOnMap() {
+        _uiState.update { it.copy(isPickingOriginOnMap = false) }
+    }
+
+    fun dropPinAt(point: GeoPoint) {
+        if (_uiState.value.activeSession != null) return
+
+        val nearbyKnown = SaudiAtlasData.allPlaces
+            .minByOrNull { GeoMath.distanceMeters(point, it.location) }
+            ?.takeIf { GeoMath.distanceMeters(point, it.location) <= 220.0 }
+
+        val pinPlace = nearbyKnown ?: run {
+            val nearestArea = SaudiAtlasData.allPlaces
+                .minByOrNull { GeoMath.distanceMeters(point, it.location) }
+            val coordLabel = String.format("%.5f, %.5f", point.latitude, point.longitude)
+            val areaEn = nearestArea?.regionEn ?: "Saudi Arabia"
+            val areaAr = nearestArea?.regionAr ?: "السعودية"
+            SaudiPlace(
+                id = "pin_${(point.latitude * 10000).toInt()}_${(point.longitude * 10000).toInt()}",
+                nameEn = if (_uiState.value.isPickingOriginOnMap) "Custom Start Point" else "Dropped Pin",
+                nameAr = if (_uiState.value.isPickingOriginOnMap) "نقطة بداية على الخريطة" else "دبوس على الخريطة",
+                subtitleEn = "$areaEn • $coordLabel",
+                subtitleAr = "$areaAr • $coordLabel",
+                regionEn = areaEn,
+                regionAr = areaAr,
+                category = PlaceCategory.DISTRICT,
+                location = point,
+                isOfflineBundled = false
+            )
+        }
+
+        if (_uiState.value.isPickingOriginOnMap) {
+            setCustomStartPoint(pinPlace)
+            return
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                selectedPlace = pinPlace,
+                destinationPlace = null,
+                calculatedRoutes = emptyList(),
+                routeError = null
+            )
+        }
+    }
+
+    fun focusOnPlace(place: SaudiPlace, zoom: Double = 15.2, switchToMap: Boolean = false) {
+        updateCamera {
+            it.copy(
+                center = place.location,
+                zoom = zoom,
+                followGps = false
+            )
+        }
+        _uiState.update { state ->
+            state.copy(
+                selectedPlace = place,
+                destinationPlace = null,
+                calculatedRoutes = emptyList(),
+                currentSection = if (switchToMap) MainSection.MAP else state.currentSection
+            )
+        }
+    }
+
+    fun clearSelectedPinAndRoute() {
+        _uiState.update {
+            it.copy(
+                selectedPlace = null,
+                destinationPlace = null,
+                calculatedRoutes = emptyList(),
+                routeError = null
+            )
+        }
+    }
+
+    // === MAP LAYERS & REAL LIFE MODE ===
+
+    fun selectMapLayer(layer: MapLayer) {
+        when (layer) {
+            MapLayer.BUILDINGS_3D -> updateCamera { it.copy(tiltDegrees = 42f, zoom = max(it.zoom, 15.0)) }
+            MapLayer.SATELLITE -> updateCamera { it.copy(tiltDegrees = 0f) }
+            MapLayer.TERRAIN, MapLayer.STANDARD, MapLayer.NAVIGATION -> updateCamera {
+                it.copy(tiltDegrees = if (layer == MapLayer.NAVIGATION) 42f else 0f)
+            }
+            else -> Unit
+        }
+        _uiState.update { state ->
+            when (layer) {
+                MapLayer.BUILDINGS_3D -> state.copy(activeLayer = layer, show3DBuildings = true)
+                MapLayer.TRAFFIC -> state.copy(activeLayer = layer, showTrafficOverlay = true)
+                MapLayer.PUBLIC_TRANSIT -> state.copy(activeLayer = layer, showTransitOverlay = true)
+                else -> state.copy(activeLayer = layer)
+            }
+        }
+        if (layer == MapLayer.TRAFFIC) refreshTrafficIfNeeded()
+    }
+
+    fun toggle3DBuildings() {
+        toggle2D3DMode()
+    }
+
+    fun toggleTrafficOverlay() {
+        val next = !_uiState.value.showTrafficOverlay
+        _uiState.update { it.copy(showTrafficOverlay = next) }
+        if (next) refreshTrafficIfNeeded()
+    }
+
+    fun toggleTransitOverlay() {
+        _uiState.update { it.copy(showTransitOverlay = !it.showTransitOverlay) }
+    }
+
+    fun toggleSatelliteLabels() {
+        _uiState.update { it.copy(showSatelliteLabels = !it.showSatelliteLabels) }
+    }
+
+    fun selectRealLifeMode(mode: RealLifeMode) {
+        when (mode) {
+            RealLifeMode.REALISTIC_3D -> updateCamera { it.copy(tiltDegrees = 42f, zoom = max(it.zoom, 15.2)) }
+            RealLifeMode.SATELLITE_REALITY -> updateCamera { it.copy(tiltDegrees = 0f, zoom = max(it.zoom, 15.0)) }
+            RealLifeMode.AR_WALKING -> Unit
+        }
+        _uiState.update { state ->
+            when (mode) {
+                RealLifeMode.REALISTIC_3D -> state.copy(
+                    realLifeMode = mode,
+                    activeLayer = MapLayer.BUILDINGS_3D,
+                    show3DBuildings = true
+                )
+                RealLifeMode.SATELLITE_REALITY -> state.copy(
+                    realLifeMode = mode,
+                    activeLayer = MapLayer.SATELLITE
+                )
+                RealLifeMode.AR_WALKING -> state.copy(realLifeMode = mode)
+            }
+        }
+        locationEngine.setPitchTrackingEnabled(
+            _uiState.value.currentSection == MainSection.REAL_LIFE && mode == RealLifeMode.AR_WALKING
+        )
+    }
+
+    fun fallbackFromArToStandardWalking() {
+        updateCamera { it.copy(tiltDegrees = 0f) }
+        _uiState.update {
+            it.copy(
+                currentSection = MainSection.MAP,
+                routeOptions = it.routeOptions.copy(transportMode = TransportMode.WALKING),
+                activeLayer = MapLayer.STANDARD
+            )
+        }
+        val target = _uiState.value.destinationPlace ?: _uiState.value.selectedPlace
+        if (target != null) planRouteTo(target, switchToMap = true)
+    }
+
+    // === SEARCH ===
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query, isSearching = true) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val state = _uiState.value
+            if (query.isBlank()) {
+                _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+                return@launch
+            }
+            val cachedPlaces = runCatching {
+                database.cachedPlaceDao().getAllCached().map { it.toDomain() }
+            }.getOrDefault(emptyList())
+
+            val offline = searchEngine.searchOffline(query, null, cachedPlaces)
+            _uiState.update { it.copy(searchResults = offline) }
+
+            if (query.trim().length >= 2 && state.isEffectivelyOnline) {
+                delay(220L)
+                val combined = searchEngine.searchCombined(
+                    query = query,
+                    language = state.settings.language,
+                    allowOnline = true,
+                    categoryFilter = null,
+                    cachedPlaces = cachedPlaces,
+                    biasLocation = state.effectiveOriginPoint
+                )
+                _uiState.update { it.copy(searchResults = combined, isSearching = false) }
+                // Auto-cache online Saudi search results in Room so they work 100% offline next time!
+                val onlineToCache = combined.filter { !it.isOfflineBundled }.take(12)
+                if (onlineToCache.isNotEmpty()) {
+                    launch(Dispatchers.IO) {
+                        runCatching {
+                            database.cachedPlaceDao().upsertAll(
+                                onlineToCache.map { CachedPlaceEntity.fromDomain(it) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                _uiState.update { it.copy(isSearching = false) }
+            }
+        }
+    }
+
+    fun recordRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return
+        viewModelScope.launch {
+            database.recentSearchDao().upsert(RecentSearchEntity(trimmed))
+        }
+    }
+
+    // === INLINE ROUTING, LIVE & OFFLINE REROUTING & TURN-BY-TURN HUD ===
+
+    fun planRouteTo(destination: SaudiPlace, switchToMap: Boolean = true) {
+        _uiState.update {
+            it.copy(
+                destinationPlace = destination,
+                selectedPlace = destination,
+                activePoiCategoryFilter = null,
+                currentSection = if (switchToMap) MainSection.MAP else it.currentSection
+            )
+        }
+        calculateCurrentRoutes()
+    }
+
+    fun updateRouteOptions(transform: (RouteOptions) -> RouteOptions) {
+        _uiState.update { state ->
+            val updated = transform(state.routeOptions)
+            state.copy(
+                routeOptions = updated,
+                showTransitOverlay = if (updated.transportMode == TransportMode.TRANSIT) true else state.showTransitOverlay
+            )
+        }
+        if (_uiState.value.destinationPlace != null) {
+            calculateCurrentRoutes()
+        }
+    }
+
+    fun selectRouteVariant(index: Int) {
+        _uiState.update { state ->
+            val route = state.calculatedRoutes.getOrNull(index) ?: return@update state
+            val updatedSession = state.activeSession?.copy(
+                activeRoute = route,
+                currentStepIndex = 0,
+                remainingDistanceMeters = route.totalDistanceMeters,
+                remainingDurationSeconds = route.totalDurationSeconds,
+                distanceToNextStepMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0
+            )
+            state.copy(selectedRouteIndex = index, activeSession = updatedSession)
+        }
+    }
+
+    fun calculateCurrentRoutes() {
+        val state = _uiState.value
+        val destination = state.destinationPlace ?: return
+        val liveGps = state.gpsTelemetry.displayLocation
+        val isAr = state.settings.language == AppLanguage.ARABIC
+
+        val originPoint: GeoPoint
+        val originLabel: String
+        when {
+            state.customStartPoint != null -> {
+                originPoint = state.customStartPoint.location
+                originLabel = state.customStartPoint.displayName(state.settings.language)
+            }
+            liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) -> {
+                originPoint = liveGps
+                originLabel = if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+            }
+            else -> {
+                val cam = _cameraState.value.center
+                val distFromCam = GeoMath.distanceMeters(cam, destination.location)
+                originPoint = if (distFromCam < 120.0) {
+                    GeoPoint(destination.location.latitude - 0.008, destination.location.longitude - 0.008)
+                } else {
+                    cam
+                }
+                originLabel = if (isAr) "موقع الخريطة" else "Map View Center"
+            }
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCalculatingRoute = true, routeError = null) }
+            try {
+                val routes = routingEngine.calculateRoutes(
+                    origin = originPoint,
+                    originName = originLabel,
+                    destination = destination,
+                    options = state.routeOptions,
+                    allowOnline = state.isEffectivelyOnline
+                )
+                val primary = routes.firstOrNull()
+                val midPoint = primary?.geometry?.getOrNull(primary.geometry.size / 2) ?: destination.location
+                val distKm = (primary?.totalDistanceMeters ?: 0.0) / 1000.0
+                val fitZoom = when {
+                    distKm > 500 -> 6.2
+                    distKm > 150 -> 8.2
+                    distKm > 40 -> 10.6
+                    distKm > 12 -> 12.2
+                    distKm > 3 -> 13.8
+                    else -> 15.0
+                }
+                updateCamera { it.copy(center = midPoint, zoom = fitZoom, followGps = false) }
+                _uiState.update {
+                    it.copy(
+                        calculatedRoutes = routes,
+                        selectedRouteIndex = 0,
+                        isCalculatingRoute = false
+                    )
+                }
+                // Pre-warm route corridor tiles for instant Regular & Realistic navigation launch!
+                if (primary != null) {
+                    val targetLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
+                    tileCacheManager.prefetchRouteCorridor(
+                        points = primary.geometry,
+                        layer = targetLayer,
+                        allowNetwork = state.isEffectivelyOnline
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isCalculatingRoute = false,
+                        routeError = e.localizedMessage ?: "Unable to calculate route"
+                    )
+                }
+            }
+        }
+    }
+
+    fun startNavigation() {
+        val state = _uiState.value
+        val route = state.selectedRoute ?: return
+
+        val validGps = state.gpsTelemetry.displayLocation?.takeIf {
+            GeoMath.isInsideSaudiArabia(it) && state.customStartPoint == null
+        }
+        val focusPoint = validGps ?: route.geometry.first()
+
+        // O(1) instant initial heading (microseconds on UI thread -> ZERO start-nav freeze!)
+        val fastHeading = if (route.geometry.size >= 2) {
+            GeoMath.bearingDegrees(route.geometry[0], route.geometry[1])
+        } else {
+            state.gpsTelemetry.effectiveHeading
+        }
+
+        val session = ActiveNavigationSession(
+            activeRoute = route,
+            alternatives = state.calculatedRoutes,
+            currentStepIndex = 0,
+            remainingDistanceMeters = route.totalDistanceMeters,
+            remainingDurationSeconds = route.totalDurationSeconds,
+            distanceToNextStepMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0,
+            activeRoadAlert = null,
+            onRouteAlerts = emptyList(),
+            voiceMuted = !state.settings.voiceGuidanceEnabled,
+            cachedHeadingDeg = fastHeading
+        )
+        locationEngine.setActiveNavigationMode(true)
+        locationEngine.updateMapMatchingContext(route.geometry, state.settings.mapMatchingEnabled)
+        voiceEngine.resetDedupe()
+        announcedRadarIds.clear()
+
+        val navLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
+        val startZoom = if (route.transportMode == TransportMode.WALKING) 17.8 else 17.4
+
+        // Pre-warm start & forward corridor tiles asynchronously on IO
+        tileCacheManager.prefetchRouteCorridor(
+            points = route.geometry,
+            layer = navLayer,
+            allowNetwork = state.isEffectivelyOnline
+        )
+
+        // Balanced 42° 3D driving camera updated in dedicated cameraState flow
+        updateCamera {
+            it.copy(
+                center = focusPoint,
+                zoom = startZoom,
+                bearing = fastHeading,
+                tiltDegrees = 42f,
+                followGps = true
+            )
+        }
+
+        _uiState.update {
+            it.copy(
+                activeSession = session,
+                currentSection = MainSection.MAP,
+                activeLayer = navLayer,
+                show3DBuildings = true
+            )
+        }
+
+        // Offload heavy polyline snap + 600m radar/accident scan strictly to Dispatchers.Default!
+        val reportsSnapshot = state.communityReports
+        val telemetrySnapshot = state.gpsTelemetry
+        viewModelScope.launch(Dispatchers.Default) {
+            val initialSnap = GeoMath.snapToPolyline(focusPoint, route.geometry)
+            val refinedHeading = computeRouteForwardHeading(
+                route = route,
+                currentPos = focusPoint,
+                currentStepIndex = 0,
+                telemetry = telemetrySnapshot,
+                precomputedSnap = initialSnap
+            )
+            val initialOnRouteAlerts = computeOnRouteAlerts(
+                route = route,
+                currentLocation = focusPoint,
+                currentSnap = initialSnap,
+                reports = reportsSnapshot,
+                maxForwardMeters = 600.0
+            )
+            withContext(Dispatchers.Main) {
+                val curSession = _uiState.value.activeSession ?: return@withContext
+                if (curSession.activeRoute.id != route.id) return@withContext
+                if (_cameraState.value.followGps) {
+                    updateCamera { it.copy(bearing = refinedHeading) }
+                }
+                _uiState.update { s ->
+                    val live = s.activeSession ?: return@update s
+                    s.copy(
+                        activeSession = live.copy(
+                            activeRoadAlert = initialOnRouteAlerts.firstOrNull()?.toProximityAlert(),
+                            onRouteAlerts = initialOnRouteAlerts,
+                            cachedHeadingDeg = refinedHeading
+                        )
+                    )
+                }
+            }
+        }
+
+        if (state.settings.voiceGuidanceEnabled) {
+            val firstInstruction = route.steps.firstOrNull()?.instruction(state.settings.language)
+            if (firstInstruction != null) {
+                val arrival = GeoMath.formatArrivalLabel(route.totalDurationSeconds, state.settings.language)
+                val fullPrompt = if (state.settings.language == AppLanguage.ARABIC) {
+                    "$firstInstruction. الوقت المتوقع $arrival"
+                } else {
+                    "$firstInstruction. $arrival"
+                }
+                voiceEngine.speak(
+                    message = fullPrompt,
+                    language = state.settings.language,
+                    isOnline = state.isEffectivelyOnline,
+                    dedupeKey = "start_${route.id}"
+                )
+            }
+        }
+    }
+
+    fun stopNavigation() {
+        rerouteJob?.cancel()
+        navProgressJob?.cancel()
+        announcedRadarIds.clear()
+        locationEngine.setActiveNavigationMode(false)
+        locationEngine.updateMapMatchingContext(emptyList(), _uiState.value.settings.mapMatchingEnabled)
+        val realistic = _uiState.value.settings.realisticModeEnabled
+        updateCamera {
+            it.copy(
+                tiltDegrees = if (realistic) 42f else 0f,
+                bearing = 0f,
+                zoom = 15.2,
+                followGps = false
+            )
+        }
+        _uiState.update {
+            it.copy(
+                activeSession = null,
+                activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD,
+                show3DBuildings = it.settings.realisticModeEnabled
+            )
+        }
+    }
+
+    fun toggleNavigationVoiceMute() {
+        _uiState.update { state ->
+            val session = state.activeSession ?: return@update state
+            state.copy(activeSession = session.copy(voiceMuted = !session.voiceMuted))
+        }
+    }
+
+    /**
+     * Manual 1-tap Reroute inside Active Navigation — works BOTH online (OSRM) and 100% offline
+     * (SaudiRoadGraph), recalculating from live GPS or current route position to find a better path!
+     */
+    fun rerouteNow() {
+        val state = _uiState.value
+        val session = state.activeSession ?: return
+        val origin = state.navigationArrowLocation ?: state.effectiveOriginPoint
+        lastAutoRerouteMillis = System.currentTimeMillis()
+        triggerReroute(
+            from = origin,
+            destination = session.activeRoute.destination,
+            preferAlternateIfAvailable = true
+        )
+    }
+
+    fun testArabicVoice() {
+        val state = _uiState.value
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        showSnackbar(
+            if (isAr) "جاري تشغيل الصوت العربي المحلي (GPS دون إنترنت)…"
+            else "Playing pure offline GPS Arabic voice…"
+        )
+        voiceEngine.speakTestSample(
+            language = state.settings.language,
+            isOnline = false
+        )
+    }
+
+    fun testCameraChime() {
+        val state = _uiState.value
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        showSnackbar(
+            if (isAr) "نغمة رادار السرعة (مرة واحدة دون صوت المعلق)"
+            else "Speed Radar alert beep (once, no narrator)"
+        )
+        voiceEngine.playHazardAlert(
+            type = HazardType.SPEED_CAMERA,
+            distanceMeters = 300.0,
+            language = state.settings.language,
+            speakVoice = false,
+            dedupeKey = "test_cam_${System.currentTimeMillis()}"
+        )
+    }
+
+    fun testHazardChime() {
+        val state = _uiState.value
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        showSnackbar(
+            if (isAr) "نغمة تنبيه حادث مروري (نغمة مستقلة لكل تنبيه)"
+            else "Distinct Crash Alert chime (unique sound per alert)"
+        )
+        voiceEngine.playHazardAlert(
+            type = HazardType.CRASH,
+            distanceMeters = 350.0,
+            language = state.settings.language,
+            speakVoice = state.settings.voiceGuidanceEnabled,
+            dedupeKey = "test_haz_${System.currentTimeMillis()}"
+        )
+    }
+
+    /**
+     * Handles external OS voice assistant launches ("Hey Google / Gemini, open Saudi GPS",
+     * "Navigate to Jeddah in Saudi GPS", geo:lat,lon?q=..., google.navigation:q=...).
+     * Strictly zero in-app AI SDK calls — standard Android Intent & App Actions routing.
+     */
+    fun handleExternalVoiceIntent(intent: Intent?) {
+        if (intent == null) return
+
+        // 1. Handle Home Screen Mini Widget Quick Actions (Home / Work / Search / Resume)
+        val widgetAction = intent.getStringExtra(com.example.widget.SaudiGpsMiniWidgetProvider.EXTRA_WIDGET_ACTION)
+        if (!widgetAction.isNullOrBlank()) {
+            val state = _uiState.value
+            val isAr = state.settings.language == AppLanguage.ARABIC
+            when (widgetAction) {
+                com.example.widget.SaudiGpsMiniWidgetProvider.ACTION_NAV_HOME -> {
+                    val home = state.savedPlaces.firstOrNull { it.tag.equals("HOME", ignoreCase = true) }
+                    if (home != null) {
+                        startRouteToSavedPlace(home)
+                    } else {
+                        navigateToSection(MainSection.SAVED)
+                        showSnackbar(if (isAr) "ثبّت موقع المنزل بدبوس من زر (+)" else "Pin your Home location using (+)")
+                    }
+                    return
+                }
+                com.example.widget.SaudiGpsMiniWidgetProvider.ACTION_NAV_WORK -> {
+                    val work = state.savedPlaces.firstOrNull { it.tag.equals("WORK", ignoreCase = true) }
+                    if (work != null) {
+                        startRouteToSavedPlace(work)
+                    } else {
+                        navigateToSection(MainSection.SAVED)
+                        showSnackbar(if (isAr) "ثبّت موقع العمل بدبوس من زر (+)" else "Pin your Work location using (+)")
+                    }
+                    return
+                }
+                com.example.widget.SaudiGpsMiniWidgetProvider.ACTION_OPEN_SEARCH,
+                com.example.widget.SaudiGpsMiniWidgetProvider.ACTION_RESUME_NAV -> {
+                    navigateToSection(MainSection.MAP)
+                    return
+                }
+            }
+        }
+
+        val data = intent.data
+        val rawQuery = intent.getStringExtra("voice_destination")
+            ?: data?.getQueryParameter("q")
+            ?: data?.schemeSpecificPart?.substringAfter("q=", "")
+            ?: ""
+
+        val cleanedQuery = rawQuery.trim()
+        if (cleanedQuery.isNotBlank()) {
+            val matches = searchEngine.searchOffline(cleanedQuery, null)
+            val destination = matches.firstOrNull()
+            if (destination != null) {
+                planRouteTo(destination, switchToMap = true)
+                return
+            }
+        }
+
+        // Handle direct geo:lat,lon coordinates
+        if (data?.scheme == "geo") {
+            val coords = data.schemeSpecificPart.substringBefore("?").split(",")
+            val lat = coords.getOrNull(0)?.toDoubleOrNull()
+            val lon = coords.getOrNull(1)?.toDoubleOrNull()
+            if (lat != null && lon != null && GeoMath.isInsideSaudiArabia(GeoPoint(lat, lon))) {
+                dropPinAt(GeoPoint(lat, lon))
+                _uiState.value.selectedPlace?.let { planRouteTo(it, switchToMap = true) }
+            }
+        }
+    }
+
+    fun previewNextManeuverStep(delta: Int) {
+        val state = _uiState.value
+        val session = state.activeSession ?: return
+        val maxIdx = (session.activeRoute.steps.lastIndex).coerceAtLeast(0)
+        val nextIdx = (session.currentStepIndex + delta).coerceIn(0, maxIdx)
+        val step = session.activeRoute.steps.getOrNull(nextIdx)
+        val newBearing = if (step != null) {
+            computeRouteForwardHeading(
+                route = session.activeRoute,
+                currentPos = step.location,
+                currentStepIndex = nextIdx,
+                telemetry = state.gpsTelemetry.copy(isMoving = false)
+            )
+        } else {
+            _cameraState.value.bearing
+        }
+        if (step != null && !session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+            voiceEngine.speak(
+                message = step.instruction(state.settings.language),
+                language = state.settings.language,
+                isOnline = state.isEffectivelyOnline,
+                dedupeKey = "step_$nextIdx"
+            )
+        }
+        val remainingSteps = session.activeRoute.steps.drop(nextIdx)
+        val remDist = remainingSteps.sumOf { it.distanceMeters }.coerceAtLeast(0.0)
+        val remDur = remainingSteps.sumOf { it.durationSeconds }.coerceAtLeast(if (nextIdx == maxIdx) 0.0 else 60.0)
+        if (step != null) {
+            updateCamera { it.copy(center = step.location, bearing = newBearing, followGps = true) }
+        }
+        _uiState.update { s ->
+            val live = s.activeSession ?: return@update s
+            s.copy(
+                activeSession = live.copy(
+                    currentStepIndex = nextIdx,
+                    distanceToNextStepMeters = step?.distanceMeters ?: 0.0,
+                    remainingDistanceMeters = remDist,
+                    remainingDurationSeconds = remDur,
+                    hasArrived = nextIdx == maxIdx && step?.maneuver == ManeuverType.ARRIVE,
+                    cachedHeadingDeg = newBearing
+                )
+            )
+        }
+    }
+
+    private fun scheduleActiveNavigationProgress(currentLocation: GeoPoint, telemetry: GpsTelemetry) {
+        navProgressJob?.cancel()
+        navProgressJob = viewModelScope.launch {
+            val state = _uiState.value
+            val session = state.activeSession ?: return@launch
+            if (session.hasArrived) return@launch
+
+            val route = session.activeRoute
+            val reportsSnapshot = state.communityReports
+
+            // Run ALL polyline snapping, distance accumulation, forward heading, and radar scan on Dispatchers.Default!
+            val computed = withContext(Dispatchers.Default) {
+                val distToDest = GeoMath.distanceMeters(currentLocation, route.destination.location)
+                if (distToDest <= 35.0) {
+                    return@withContext null // Signals arrival
+                }
+
+                val snap = GeoMath.snapToPolyline(currentLocation, route.geometry)
+                val offRoute = snap != null && snap.distanceMeters > 65.0
+
+                var stepIdx = session.currentStepIndex
+                while (stepIdx < route.steps.lastIndex) {
+                    val nextStepDist = GeoMath.distanceMeters(currentLocation, route.steps[stepIdx + 1].location)
+                    if (nextStepDist < 42.0) stepIdx++ else break
+                }
+                val distToStep = route.steps.getOrNull(stepIdx + 1)?.let {
+                    GeoMath.distanceMeters(currentLocation, it.location)
+                } ?: distToDest
+
+                var remDist = 0.0
+                if (snap != null && snap.segmentIndex < route.geometry.lastIndex) {
+                    remDist += GeoMath.distanceMeters(snap.snappedPoint, route.geometry[snap.segmentIndex + 1])
+                    for (i in (snap.segmentIndex + 1) until route.geometry.lastIndex) {
+                        remDist += GeoMath.distanceMeters(route.geometry[i], route.geometry[i + 1])
+                    }
+                } else {
+                    remDist = distToDest
+                }
+
+                val rawSpeed = if (route.totalDurationSeconds > 1.0) route.totalDistanceMeters / route.totalDurationSeconds else 14.0
+                val avgSpeedMps = if (rawSpeed.isFinite()) rawSpeed.coerceIn(1.2, 36.0) else 14.0
+                val remDur = (remDist / avgSpeedMps).coerceIn(60.0, 72.0 * 3600.0)
+
+                val forwardHeading = computeRouteForwardHeading(
+                    route = route,
+                    currentPos = currentLocation,
+                    currentStepIndex = stepIdx,
+                    telemetry = telemetry,
+                    precomputedSnap = snap
+                )
+                val onRouteAlerts = computeOnRouteAlerts(
+                    route = route,
+                    currentLocation = currentLocation,
+                    currentSnap = snap,
+                    reports = reportsSnapshot,
+                    maxForwardMeters = 600.0
+                )
+                val nearbyAlert = onRouteAlerts.firstOrNull()?.toProximityAlert()
+                NavProgressSnapshot(
+                    stepIdx = stepIdx,
+                    remDist = remDist,
+                    remDur = remDur,
+                    distToStep = distToStep,
+                    offRoute = offRoute,
+                    forwardHeading = forwardHeading,
+                    nearbyAlert = nearbyAlert,
+                    onRouteAlerts = onRouteAlerts
+                )
+            }
+
+            if (!isActive || _uiState.value.activeSession?.activeRoute?.id != route.id) return@launch
+
+            if (computed == null) {
+                _uiState.update { s ->
+                    val liveSession = s.activeSession ?: return@update s
+                    s.copy(
+                        activeSession = liveSession.copy(
+                            hasArrived = true,
+                            remainingDistanceMeters = 0.0,
+                            remainingDurationSeconds = 0.0,
+                            onRouteAlerts = emptyList(),
+                            activeRoadAlert = null
+                        )
+                    )
+                }
+                if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                    val msg = if (state.settings.language == AppLanguage.ARABIC) {
+                        "لقد وصلت إلى ${route.destination.nameAr}"
+                    } else {
+                        "You have arrived at ${route.destination.nameEn}"
+                    }
+                    voiceEngine.speak(
+                        message = msg,
+                        language = state.settings.language,
+                        isOnline = state.isEffectivelyOnline,
+                        dedupeKey = "arrived_${route.id}"
+                    )
+                }
+                return@launch
+            }
+
+            if (computed.offRoute && state.settings.autoRerouteEnabled) {
+                val now = System.currentTimeMillis()
+                if (now - lastAutoRerouteMillis > 10_000L && rerouteJob?.isActive != true) {
+                    lastAutoRerouteMillis = now
+                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = false)
+                }
+            }
+
+            if (computed.stepIdx != session.currentStepIndex && !session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                val step = route.steps.getOrNull(computed.stepIdx)
+                if (step != null) {
+                    voiceEngine.speak(
+                        message = step.instruction(state.settings.language),
+                        language = state.settings.language,
+                        isOnline = state.isEffectivelyOnline,
+                        dedupeKey = "auto_step_${computed.stepIdx}"
+                    )
+                }
+            }
+
+            val nearbyAlert = computed.nearbyAlert
+            if (nearbyAlert != null && nearbyAlert.id != session.activeRoadAlert?.id) {
+                val shouldTriggerSound = if (nearbyAlert.type == HazardType.SPEED_CAMERA) {
+                    announcedRadarIds.add(nearbyAlert.id)
+                } else {
+                    true
+                }
+                if (shouldTriggerSound) {
+                    voiceEngine.playHazardAlert(
+                        type = nearbyAlert.type,
+                        distanceMeters = nearbyAlert.distanceMeters,
+                        language = state.settings.language,
+                        speakVoice = !session.voiceMuted && state.settings.voiceGuidanceEnabled &&
+                            nearbyAlert.type != HazardType.SPEED_CAMERA,
+                        dedupeKey = "prox_${nearbyAlert.id}"
+                    )
+                }
+            }
+
+            // Update isolated cameraState first (zero UI recomposition for camera follow!)
+            if (_cameraState.value.followGps) {
+                val targetZoom = computeAutoZoom(_uiState.value, telemetry)
+                updateCamera {
+                    it.copy(
+                        center = currentLocation,
+                        zoom = targetZoom,
+                        bearing = computed.forwardHeading,
+                        followGps = true
+                    )
+                }
+            }
+            _uiState.update { s ->
+                val liveSession = s.activeSession ?: return@update s
+                s.copy(
+                    activeSession = liveSession.copy(
+                        currentStepIndex = computed.stepIdx,
+                        remainingDistanceMeters = computed.remDist,
+                        remainingDurationSeconds = computed.remDur,
+                        distanceToNextStepMeters = computed.distToStep,
+                        isOffRoute = computed.offRoute,
+                        activeRoadAlert = nearbyAlert,
+                        onRouteAlerts = computed.onRouteAlerts,
+                        cachedHeadingDeg = computed.forwardHeading
+                    )
+                )
+            }
+        }
+    }
+
+    private data class NavProgressSnapshot(
+        val stepIdx: Int,
+        val remDist: Double,
+        val remDur: Double,
+        val distToStep: Double,
+        val offRoute: Boolean,
+        val forwardHeading: Float,
+        val nearbyAlert: ProximityRoadAlert?,
+        val onRouteAlerts: List<RouteBoundAlert>
+    )
+
+    private fun triggerReroute(
+        from: GeoPoint,
+        destination: SaudiPlace,
+        preferAlternateIfAvailable: Boolean
+    ) {
+        rerouteJob?.cancel()
+        rerouteJob = viewModelScope.launch {
+            val state = _uiState.value
+            val session = state.activeSession ?: return@launch
+            val isAr = state.settings.language == AppLanguage.ARABIC
+            _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = true)) }
+
+            if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                val msg = if (isAr) "جاري إعادة حساب أفضل مسار" else "Finding a better route"
+                voiceEngine.speak(
+                    message = msg,
+                    language = state.settings.language,
+                    isOnline = state.isEffectivelyOnline,
+                    dedupeKey = "reroute_$lastAutoRerouteMillis"
+                )
+            }
+
+            val newRoutes = try {
+                routingEngine.calculateRoutes(
+                    origin = from,
+                    originName = if (isAr) "موقعي الحالي" else "Live GPS",
+                    destination = destination,
+                    options = state.routeOptions,
+                    allowOnline = state.isEffectivelyOnline
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            if (!isActive || _uiState.value.activeSession == null) return@launch
+
+            if (newRoutes.isNotEmpty()) {
+                val chosenIdx = if (preferAlternateIfAvailable && newRoutes.size > 1 && state.selectedRouteIndex == 0) {
+                    1
+                } else {
+                    0
+                }
+                val chosen = newRoutes[chosenIdx]
+                val newHeading = computeRouteForwardHeading(
+                    route = chosen,
+                    currentPos = from,
+                    currentStepIndex = 0,
+                    telemetry = state.gpsTelemetry
+                )
+                locationEngine.updateMapMatchingContext(chosen.geometry, state.settings.mapMatchingEnabled)
+                _uiState.update { s ->
+                    val liveSession = s.activeSession ?: return@update s
+                    s.copy(
+                        calculatedRoutes = newRoutes,
+                        selectedRouteIndex = chosenIdx,
+                        activeSession = liveSession.copy(
+                            activeRoute = chosen,
+                            alternatives = newRoutes,
+                            currentStepIndex = 0,
+                            remainingDistanceMeters = chosen.totalDistanceMeters,
+                            remainingDurationSeconds = chosen.totalDurationSeconds,
+                            distanceToNextStepMeters = chosen.steps.firstOrNull()?.distanceMeters ?: 0.0,
+                            isRerouting = false,
+                            isOffRoute = false,
+                            hasArrived = false,
+                            cachedHeadingDeg = newHeading
+                        )
+                    )
+                }
+                val modeTag = if (chosen.source == RouteSource.OFFLINE_SAUDI_GRAPH) {
+                    if (isAr) " (دون إنترنت)" else " (Offline)"
+                } else ""
+                showSnackbar(
+                    if (isAr) "تم تحديث المسار$modeTag" else "Route updated$modeTag"
+                )
+            } else {
+                _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = false)) }
+            }
+        }
+    }
+
+    // === TRAFFIC & COMMUNITY HAZARD REPORTS ===
+
+    fun refreshTrafficIfNeeded() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val result = trafficEngine.fetchLiveTrafficAround(
+                center = state.effectiveOriginPoint,
+                isOnline = state.isEffectivelyOnline
+            )
+            _uiState.update { it.copy(trafficStatus = result) }
+        }
+    }
+
+    fun submitCommunityReport(type: HazardType, note: String) {
+        val state = _uiState.value
+        val point = state.navigationArrowLocation ?: state.effectiveOriginPoint
+        val now = System.currentTimeMillis()
+        val expires = now + type.ttlMinutes * 60_000L
+        val roadLabel = state.currentNavigationRoadName()
+            ?: String.format("%.4f, %.4f", point.latitude, point.longitude)
+
+        // Immediately play the exact alert sound (unique radar beep for Speed Camera, unified chime for other 4)
+        voiceEngine.playHazardAlert(
+            type = type,
+            distanceMeters = null,
+            language = state.settings.language,
+            speakVoice = state.settings.voiceGuidanceEnabled,
+            dedupeKey = "report_${type.id}_$now"
+        )
+
+        val newDomainReport = CommunityReport(
+            id = now,
+            type = type,
+            latitude = point.latitude,
+            longitude = point.longitude,
+            roadLabel = roadLabel,
+            note = note.ifBlank {
+                if (state.settings.language == AppLanguage.ARABIC) type.labelAr else type.labelEn
+            },
+            createdAtMillis = now,
+            expiresAtMillis = expires
+        )
+
+        // Immediately refresh Blue/Yellow/Red traffic spans on any active route
+        val updatedReports = state.communityReports + newDomainReport
+        _uiState.update { s ->
+            val updatedCalc = s.calculatedRoutes.map { r ->
+                r.copy(trafficSpans = SaudiRoadGraph.classifyTrafficSpans(r.geometry, r.steps, updatedReports))
+            }
+            val updatedSession = s.activeSession?.let { sess ->
+                val updatedActiveRoute = sess.activeRoute.copy(
+                    trafficSpans = SaudiRoadGraph.classifyTrafficSpans(
+                        sess.activeRoute.geometry,
+                        sess.activeRoute.steps,
+                        updatedReports
+                    )
+                )
+                sess.copy(
+                    activeRoute = updatedActiveRoute,
+                    alternatives = updatedCalc.ifEmpty { sess.alternatives },
+                    activeRoadAlert = ProximityRoadAlert(
+                        id = "submitted_$now",
+                        type = type,
+                        distanceMeters = 50.0,
+                        titleAr = type.labelAr,
+                        titleEn = type.labelEn,
+                        subtitleAr = roadLabel,
+                        subtitleEn = roadLabel,
+                        location = point
+                    )
+                )
+            }
+            s.copy(calculatedRoutes = updatedCalc, activeSession = updatedSession)
+        }
+
+        viewModelScope.launch {
+            database.communityReportDao().insert(
+                CommunityReportEntity(
+                    hazardType = type.name,
+                    latitude = point.latitude,
+                    longitude = point.longitude,
+                    roadLabel = roadLabel,
+                    note = newDomainReport.note,
+                    createdAtMillis = now,
+                    expiresAtMillis = expires
+                )
+            )
+            val msg = if (state.settings.language == AppLanguage.ARABIC) {
+                "تم إرسال البلاغ: ${type.labelAr}"
+            } else {
+                "Report submitted: ${type.labelEn}"
+            }
+            showSnackbar(msg)
+        }
+    }
+
+    // === SAVED PINS & OFFLINE REGIONS ===
+
+    fun toggleSavePlace(place: SaudiPlace, tag: String = "FAVORITE") {
+        viewModelScope.launch {
+            val exists = _uiState.value.savedPlaces.any { it.id == place.id }
+            if (exists) {
+                database.savedPlaceDao().deleteById(place.id)
+            } else {
+                database.savedPlaceDao().upsert(SavedPlaceEntity.fromDomain(place, tag))
+            }
+        }
+    }
+
+    /**
+     * Saves a user-pinned location from the Saved (+) Pin-on-Map modal (Home, Work, or Custom Name).
+     * Automatically replaces existing Home/Work pin if tagged HOME or WORK so quick slots stay clean.
+     */
+    fun saveCustomPinnedPlace(name: String, location: GeoPoint, tag: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        val nearestArea = SaudiAtlasData.allPlaces.minByOrNull {
+            GeoMath.distanceMeters(location, it.location)
+        }
+        val regionAr = nearestArea?.regionAr ?: "السعودية"
+        val regionEn = nearestArea?.regionEn ?: "Saudi Arabia"
+        val coordLabel = String.format("%.4f, %.4f", location.latitude, location.longitude)
+        val stableId = when (tag.uppercase()) {
+            "HOME" -> "saved_home_pin"
+            "WORK" -> "saved_work_pin"
+            else -> "saved_pin_${System.currentTimeMillis()}"
+        }
+        val entity = SavedPlaceEntity(
+            id = stableId,
+            nameEn = trimmed,
+            nameAr = trimmed,
+            subtitleEn = "$regionEn • $coordLabel",
+            subtitleAr = "$regionAr • $coordLabel",
+            regionEn = regionEn,
+            regionAr = regionAr,
+            categoryName = PlaceCategory.DISTRICT.name,
+            latitude = location.latitude,
+            longitude = location.longitude,
+            tag = tag.uppercase(),
+            savedAtMillis = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            database.savedPlaceDao().upsert(entity)
+            showSnackbar(
+                if (isAr) "تم حفظ الموقع: $trimmed" else "Saved location: $trimmed"
+            )
+        }
+    }
+
+    /**
+     * 1-tap "Start Route / ابدأ المسار" from Saved Places: calculates the best route from live GPS
+     * and launches active turn-by-turn navigation immediately!
+     */
+    fun startRouteToSavedPlace(saved: SavedPlaceEntity) {
+        val destination = saved.toDomain()
+        _uiState.update {
+            it.copy(
+                destinationPlace = destination,
+                selectedPlace = destination,
+                activePoiCategoryFilter = null,
+                currentSection = MainSection.MAP
+            )
+        }
+        viewModelScope.launch {
+            val state = _uiState.value
+            val liveGps = state.gpsTelemetry.displayLocation
+            val isAr = state.settings.language == AppLanguage.ARABIC
+            val originPoint = when {
+                state.customStartPoint != null -> state.customStartPoint.location
+                liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) -> liveGps
+                else -> _cameraState.value.center
+            }
+            val originLabel = when {
+                state.customStartPoint != null -> state.customStartPoint.displayName(state.settings.language)
+                liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) ->
+                    if (isAr) "موقعي الحالي (GPS)" else "Current GPS"
+                else -> if (isAr) "موقع الخريطة" else "Map View Center"
+            }
+
+            _uiState.update { it.copy(isCalculatingRoute = true, routeError = null) }
+            val routes = runCatching {
+                routingEngine.calculateRoutes(
+                    origin = originPoint,
+                    originName = originLabel,
+                    destination = destination,
+                    options = state.routeOptions,
+                    allowOnline = state.isEffectivelyOnline
+                )
+            }.getOrDefault(emptyList())
+
+            if (routes.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        calculatedRoutes = routes,
+                        selectedRouteIndex = 0,
+                        isCalculatingRoute = false
+                    )
+                }
+                startNavigation()
+            } else {
+                _uiState.update { it.copy(isCalculatingRoute = false) }
+            }
+        }
+    }
+
+    fun deleteSavedPlace(id: String) {
+        viewModelScope.launch { database.savedPlaceDao().deleteById(id) }
+    }
+
+    fun downloadOfflineRegion(pack: OfflineRegionPack) {
+        if (!_uiState.value.isEffectivelyOnline) {
+            val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+            showSnackbar(
+                if (isAr) "اتصل بالإنترنت لتنزيل خرائط المنطقة للاستخدام دون اتصال"
+                else "Connect to the internet to download this region's map tiles"
+            )
+            return
+        }
+        if (downloadJobs[pack.id]?.isActive == true) return
+        downloadJobs[pack.id] = viewModelScope.launch {
+            updatePackState(pack.id) { it.copy(isDownloading = true, downloadProgress = 0.02f) }
+            val result = tileCacheManager.downloadRegionTiles(pack) { done, total, bytes ->
+                updatePackState(pack.id) {
+                    it.copy(
+                        isDownloading = true,
+                        downloadedTiles = done,
+                        totalTiles = total,
+                        actualSizeBytes = bytes,
+                        downloadProgress = done.toFloat() / total.toFloat()
+                    )
+                }
+            }
+            database.offlineRegionDao().upsert(
+                OfflineRegionEntity(
+                    regionId = pack.id,
+                    downloadedTiles = result.downloadedTiles,
+                    totalTiles = result.totalTiles,
+                    sizeBytes = result.totalBytes,
+                    downloadedAtMillis = System.currentTimeMillis()
+                )
+            )
+            updatePackState(pack.id) {
+                it.copy(
+                    isDownloading = false,
+                    isDownloaded = true,
+                    downloadProgress = 1f,
+                    downloadedTiles = result.downloadedTiles,
+                    totalTiles = result.totalTiles,
+                    actualSizeBytes = result.totalBytes
+                )
+            }
+            refreshCacheSize()
+        }
+    }
+
+    fun deleteOfflineRegion(pack: OfflineRegionPack) {
+        downloadJobs[pack.id]?.cancel()
+        viewModelScope.launch {
+            tileCacheManager.deleteRegionTiles(pack)
+            database.offlineRegionDao().delete(pack.id)
+            updatePackState(pack.id) {
+                it.copy(isDownloading = false, isDownloaded = false, downloadProgress = 0f, downloadedTiles = 0, actualSizeBytes = 0L)
+            }
+            refreshCacheSize()
+        }
+    }
+
+    fun clearTileCache() {
+        viewModelScope.launch {
+            tileCacheManager.clearAllCachedTiles()
+            _uiState.value.offlineRegions.forEach { database.offlineRegionDao().delete(it.id) }
+            refreshCacheSize()
+            val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+            showSnackbar(if (isAr) "تم مسح ذاكرة الخرائط المؤقتة" else "Offline tile cache cleared")
+        }
+    }
+
+    private fun refreshCacheSize() {
+        viewModelScope.launch {
+            val bytes = tileCacheManager.calculateCacheSizeBytes()
+            _uiState.update { it.copy(cacheSizeBytes = bytes) }
+        }
+    }
+
+    private fun updatePackState(id: String, transform: (OfflineRegionPack) -> OfflineRegionPack) {
+        _uiState.update { state ->
+            state.copy(offlineRegions = state.offlineRegions.map { if (it.id == id) transform(it) else it })
+        }
+    }
+
+    // === SETTINGS ===
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch { settingsStore.updateLanguage(language) }
+    }
+
+    fun setDistanceUnit(unit: DistanceUnit) {
+        viewModelScope.launch { settingsStore.updateDistanceUnit(unit) }
+    }
+
+    fun setVoiceGuidance(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateVoiceGuidance(enabled) }
+    }
+
+    fun setAutoReroute(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateAutoReroute(enabled) }
+    }
+
+    fun setMapMatching(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateMapMatching(enabled) }
+    }
+
+    fun setForceOffline(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.updateForceOffline(enabled) }
+    }
+
+    fun setRealisticMode(enabled: Boolean) {
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        viewModelScope.launch {
+            settingsStore.updateRealisticMode(enabled)
+        }
+        showSnackbar(
+            if (enabled) {
+                if (isAr) "تم تفعيل الوضع الواقعي (أقمار صناعية + 3D + مسارات المرور)"
+                else "Realistic Mode enabled (Satellite + 3D + Traffic lanes)"
+            } else {
+                if (isAr) "تم العودة إلى الخريطة القياسية" else "Returned to standard map view"
+            }
+        )
+    }
+
+    fun setSelectedVoiceId(voiceId: String, preview: Boolean = true) {
+        val state = _uiState.value
+        voiceEngine.configureVoice(voiceId = voiceId, stylePreset = state.settings.voiceStylePreset)
+        viewModelScope.launch { settingsStore.updateSelectedVoiceId(voiceId) }
+        if (preview) {
+            voiceEngine.speakTestSample(language = state.settings.language, isOnline = false)
+        }
+    }
+
+    fun setVoiceStylePreset(preset: VoiceStylePreset, preview: Boolean = true) {
+        val state = _uiState.value
+        voiceEngine.configureVoice(voiceId = state.settings.selectedVoiceId, stylePreset = preset)
+        viewModelScope.launch { settingsStore.updateVoiceStylePreset(preset) }
+        if (preview) {
+            voiceEngine.speakTestSample(language = state.settings.language, isOnline = false)
+        }
+    }
+
+    fun clearSnackbar() {
+        _uiState.update { it.copy(statusSnackbar = null) }
+    }
+
+    private fun showSnackbar(message: String) {
+        _uiState.update { it.copy(statusSnackbar = message) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        locationEngine.stopTracking()
+        connectivityObserver.unregister()
+        voiceEngine.shutdown()
+        tileCacheManager.close()
+    }
+
+    companion object {
+        /**
+         * Computes the true straight-ahead heading-up camera & arrow bearing (in degrees 0..360)
+         * along the active route — matching Google Maps behavior:
+         * - Looks 35..120 m ahead along the snapped route geometry so curves and turns align smoothly.
+         * - When driving >= 5 km/h with valid GPS course-over-ground, blends gently toward road tangent
+         *   when within 35° to remove GPS jitter while faithfully rotating around left/right turns.
+         * - When stationary (< 5 km/h), ALWAYS locks straight-ahead along the upcoming road tangent
+         *   (never lets noisy stationary phone magnetometer spin the map sideways).
+         */
+        internal fun computeRouteForwardHeading(
+            route: NavigationRoute,
+            currentPos: GeoPoint,
+            currentStepIndex: Int,
+            telemetry: GpsTelemetry,
+            precomputedSnap: GeoMath.SnapResult? = null
+        ): Float {
+            val geom = route.geometry
+            val snap = precomputedSnap ?: if (geom.size >= 2) GeoMath.snapToPolyline(currentPos, geom) else null
+            val routeTangent: Float? = if (snap != null) {
+                val startPt = snap.snappedPoint
+                var lookAheadPt: GeoPoint? = null
+                var accum = 0.0
+                var prev = startPt
+                for (i in (snap.segmentIndex + 1) until geom.size) {
+                    val pt = geom[i]
+                    accum += GeoMath.distanceMeters(prev, pt)
+                    prev = pt
+                    if (accum >= 35.0) {
+                        lookAheadPt = pt
+                        break
+                    }
+                }
+                val target = lookAheadPt ?: geom.lastOrNull()
+                if (target != null && GeoMath.distanceMeters(startPt, target) > 3.0) {
+                    GeoMath.bearingDegrees(startPt, target)
+                } else {
+                    null
+                }
+            } else {
+                val nextTarget = route.steps.getOrNull(currentStepIndex + 1)?.location
+                    ?: route.destination.location
+                if (GeoMath.distanceMeters(currentPos, nextTarget) > 3.0) {
+                    GeoMath.bearingDegrees(currentPos, nextTarget)
+                } else {
+                    null
+                }
+            }
+
+            val gpsCourse = telemetry.gpsBearingDegrees
+            val speedKmh = telemetry.speedKmh ?: 0f
+            if (telemetry.isMoving && speedKmh >= 5f && gpsCourse != null) {
+                if (routeTangent != null) {
+                    val diff = GeoMath.normalizeAngleDiff(routeTangent, gpsCourse)
+                    if (kotlin.math.abs(diff) <= 35f) {
+                        return (gpsCourse + diff * 0.45f + 360f) % 360f
+                    }
+                }
+                return (gpsCourse + 360f) % 360f
+            }
+            return routeTangent ?: gpsCourse?.let { (it + 360f) % 360f } ?: 0f
+        }
+
+        /**
+         * Strictly projects speed radars & road incidents onto the active route polyline:
+         * - Rejects any side-street camera or accident > [maxLateralMeters] (45 m) outside the route!
+         * - Accepts ONLY alerts strictly AHEAD of the driver within `0 .. maxForwardMeters` (600 m)!
+         * - Snaps each alert's coordinates directly onto `route.geometry` so the map bubble sits
+         *   cleanly INSIDE the blue/yellow/red route lane, never floating outside on neighboring roads.
+         */
+        internal fun computeOnRouteAlerts(
+            route: NavigationRoute,
+            currentLocation: GeoPoint,
+            currentSnap: GeoMath.SnapResult? = null,
+            reports: List<CommunityReport> = emptyList(),
+            maxForwardMeters: Double = 600.0,
+            maxLateralMeters: Double = 45.0,
+            speedCameras: List<SaudiSpeedCamera> = SaudiAtlasData.knownSpeedCameras
+        ): List<RouteBoundAlert> {
+            val geom = route.geometry
+            if (geom.size < 2) return emptyList()
+
+            val driverSnap = currentSnap ?: GeoMath.snapToPolyline(currentLocation, geom) ?: return emptyList()
+
+            // Precompute cumulative distance along polyline vertices for O(1) route-distance subtraction
+            val cumDist = DoubleArray(geom.size)
+            for (i in 1 until geom.size) {
+                cumDist[i] = cumDist[i - 1] + GeoMath.distanceMeters(geom[i - 1], geom[i])
+            }
+            val driverRouteDist = cumDist[driverSnap.segmentIndex] +
+                GeoMath.distanceMeters(geom[driverSnap.segmentIndex], driverSnap.snappedPoint)
+
+            val results = mutableListOf<RouteBoundAlert>()
+
+            fun evaluateCandidate(
+                id: String,
+                type: HazardType,
+                rawLocation: GeoPoint,
+                titleAr: String,
+                titleEn: String,
+                subtitleAr: String,
+                subtitleEn: String,
+                speedLimitKmh: Int? = null
+            ) {
+                // Fast bounding pre-check before polyline projection
+                if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 160.0) return
+                val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
+                if (alertSnap.distanceMeters > maxLateralMeters) return
+
+                val alertRouteDist = cumDist[alertSnap.segmentIndex] +
+                    GeoMath.distanceMeters(geom[alertSnap.segmentIndex], alertSnap.snappedPoint)
+                val forwardDist = alertRouteDist - driverRouteDist
+                // Strictly ahead within 0..600m (tiny -15m grace while passing directly under camera)
+                if (forwardDist < -15.0 || forwardDist > maxForwardMeters) return
+
+                results.add(
+                    RouteBoundAlert(
+                        id = id,
+                        type = type,
+                        snappedLocation = alertSnap.snappedPoint,
+                        forwardDistanceMeters = forwardDist.coerceAtLeast(0.0),
+                        titleAr = titleAr,
+                        titleEn = titleEn,
+                        subtitleAr = subtitleAr,
+                        subtitleEn = subtitleEn
+                    )
+                )
+            }
+
+            for (cam in speedCameras) {
+                evaluateCandidate(
+                    id = cam.id,
+                    type = HazardType.SPEED_CAMERA,
+                    rawLocation = cam.location,
+                    titleAr = "كاميرا سرعة (ساهر) • ${cam.speedLimitKmh} كم/س",
+                    titleEn = "Speed Camera • ${cam.speedLimitKmh} km/h",
+                    subtitleAr = cam.roadAr,
+                    subtitleEn = cam.roadEn,
+                    speedLimitKmh = cam.speedLimitKmh
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            for (report in reports) {
+                if (report.isExpired(now)) continue
+                evaluateCandidate(
+                    id = "rep_${report.id}_${report.type.id}",
+                    type = report.type,
+                    rawLocation = GeoPoint(report.latitude, report.longitude),
+                    titleAr = report.type.labelAr,
+                    titleEn = report.type.labelEn,
+                    subtitleAr = report.note.ifBlank { report.roadLabel },
+                    subtitleEn = report.note.ifBlank { report.roadLabel }
+                )
+            }
+
+            return results.sortedBy { it.forwardDistanceMeters }
+        }
+    }
+}

@@ -1,0 +1,450 @@
+package com.example
+
+import androidx.compose.ui.geometry.Size
+import com.example.engine.HybridRoutingEngine
+import com.example.engine.LiveTrafficEngine
+import com.example.engine.OsmStandardStreetTileProvider
+import com.example.engine.RiyadhTransitPlanner
+import com.example.engine.SaudiPlaceSearchEngine
+import com.example.model.*
+import com.example.ui.map.MapProjector
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+
+class SaudiGpsCoreUnitTest {
+
+    @Test
+    fun `duration formatter guards against NaN, Infinity, and runaway hours`() {
+        assertEquals("1 min", GeoMath.formatDuration(Double.NaN, AppLanguage.ENGLISH))
+        assertEquals("1 min", GeoMath.formatDuration(Double.POSITIVE_INFINITY, AppLanguage.ENGLISH))
+        assertEquals("1 min", GeoMath.formatDuration(-50.0, AppLanguage.ENGLISH))
+        assertEquals("72h", GeoMath.formatDuration(9_999_999_999.0, AppLanguage.ENGLISH))
+        assertEquals("12 min", GeoMath.formatDuration(720.0, AppLanguage.ENGLISH))
+        assertEquals("12 د", GeoMath.formatDuration(720.0, AppLanguage.ARABIC))
+    }
+
+    @Test
+    fun `arrival time formatter produces accurate Arabic and English clock arrival labels`() {
+        val fixedBaseMillis = 1_700_000_000_000L
+        val arLabel = GeoMath.formatArrivalLabel(1800.0, AppLanguage.ARABIC, nowMillis = fixedBaseMillis)
+        val enLabel = GeoMath.formatArrivalLabel(1800.0, AppLanguage.ENGLISH, nowMillis = fixedBaseMillis)
+        assertTrue("Arabic arrival label should start with الوصول", arLabel.startsWith("الوصول "))
+        assertTrue("Arabic arrival label should include ص or م", arLabel.endsWith("ص") || arLabel.endsWith("م"))
+        assertTrue("English arrival label should start with Arrive", enLabel.startsWith("Arrive "))
+        assertTrue("English arrival label should include AM or PM", enLabel.endsWith("AM") || enLabel.endsWith("PM"))
+    }
+
+    @Test
+    fun `saudi bounds detector distinguishes Saudi cities from emulator California coordinates`() {
+        assertTrue(GeoMath.isInsideSaudiArabia(GeoPoint(24.7136, 46.6753)))  // Riyadh
+        assertTrue(GeoMath.isInsideSaudiArabia(GeoPoint(21.4858, 39.1925)))  // Jeddah
+        assertTrue(GeoMath.isInsideSaudiArabia(GeoPoint(30.9753, 41.0381)))  // Arar
+        assertFalse(GeoMath.isInsideSaudiArabia(GeoPoint(37.4220, -122.0840))) // Mountain View emulator default
+    }
+
+    @Test
+    fun `default street tile provider is 100 percent keyless OpenStreetMap Standard with OSM France failover`() {
+        val url = OsmStandardStreetTileProvider.tileUrl(15, 20632, 14095)
+        assertTrue(url.contains("tile.openstreetmap.org"))
+        assertFalse("Must never point to API-key-gated Carto", url.contains("cartocdn"))
+        assertEquals("osm_standard_street", OsmStandardStreetTileProvider.id)
+        assertEquals(19, OsmStandardStreetTileProvider.maxZoom)
+        assertTrue(OsmStandardStreetTileProvider.fallbackTileUrl(15, 20632, 14095).contains("tile.openstreetmap.fr/osmfr"))
+    }
+
+    @Test
+    fun `street-level map projector round-trips tap coordinates accurately`() {
+        val center = GeoPoint(24.7136, 46.6753)
+        val projector = MapProjector(
+            center = center,
+            zoom = 15.2,
+            bearingDeg = 25f,
+            tiltDeg = 40f,
+            viewport = Size(1080f, 2200f)
+        )
+        val target = GeoPoint(24.7180, 46.6810)
+        val screen = projector.project(target)
+        val unprojected = projector.unproject(screen)
+        assertEquals(target.latitude, unprojected.latitude, 0.0005)
+        assertEquals(target.longitude, unprojected.longitude, 0.0005)
+    }
+
+    @Test
+    fun `street-level urban offline routing computes realistic short driving ETA`() = runTest {
+        val engine = HybridRoutingEngine()
+        val origin = GeoPoint(24.7136, 46.6753)
+        val tappedDest = SaudiPlace(
+            id = "pin_test",
+            nameEn = "Dropped Pin",
+            nameAr = "دبوس",
+            subtitleEn = "24.7400, 46.6950",
+            subtitleAr = "24.7400, 46.6950",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = PlaceCategory.DISTRICT,
+            location = GeoPoint(24.7400, 46.6950)
+        )
+
+        val routes = engine.calculateRoutes(
+            origin = origin,
+            originName = "Live GPS",
+            destination = tappedDest,
+            options = RouteOptions(transportMode = TransportMode.DRIVING, preference = RoutePreference.FASTEST),
+            allowOnline = false
+        )
+
+        assertTrue(routes.isNotEmpty())
+        val primary = routes.first()
+        assertEquals(RouteSource.OFFLINE_SAUDI_GRAPH, primary.source)
+        assertTrue("Urban distance should be realistic (3-8 km)", primary.totalDistanceMeters in 3_000.0..8_500.0)
+        assertTrue("Urban driving ETA should be 2-20 minutes", primary.totalDurationSeconds in 120.0..1200.0)
+        assertEquals(ManeuverType.ARRIVE, primary.steps.last().maneuver)
+    }
+
+    @Test
+    fun `bilingual search handles Arabic, English, spelling variants, and National Address`() {
+        val search = SaudiPlaceSearchEngine()
+        assertTrue(search.searchOffline("Mecca").any { it.id == "city_makkah" })
+        assertTrue(search.searchOffline("الرياض").any { it.id == "city_riyadh" })
+        assertTrue(GeoMath.isSaudiShortAddress("RRRD2929"))
+    }
+
+    @Test
+    fun `map matching detects on-route and off-route distances`() {
+        val routeLine = listOf(GeoPoint(24.7000, 46.6700), GeoPoint(24.7500, 46.6700))
+        val nearSnap = GeoMath.snapToPolyline(GeoPoint(24.7250, 46.6702), routeLine)
+        assertNotNull(nearSnap)
+        assertTrue(nearSnap!!.distanceMeters < 35.0)
+
+        val farSnap = GeoMath.snapToPolyline(GeoPoint(24.7250, 46.6760), routeLine)
+        assertNotNull(farSnap)
+        assertTrue(farSnap!!.distanceMeters > 100.0)
+    }
+
+    @Test
+    fun `keyless traffic engine never fabricates traffic`() = runTest {
+        val status = LiveTrafficEngine().fetchLiveTrafficAround(GeoPoint(24.7136, 46.6753), isOnline = false)
+        assertTrue(status is TrafficStatus.Unavailable)
+    }
+
+    @Test
+    fun `offline Saudi POI atlas includes malls, hotels, mosques, hospitals, and fuel across regions`() {
+        val pois = com.example.data.saudi.SaudiAtlasData.mapPoiPlaces
+        assertTrue("Should include at least 20 Saudi malls", pois.count { it.category == PlaceCategory.MALL } >= 20)
+        assertTrue("Should include at least 12 Saudi hotels", pois.count { it.category == PlaceCategory.HOTEL } >= 12)
+        assertTrue("Should include mosques", pois.count { it.category == PlaceCategory.MOSQUE } >= 6)
+        assertTrue("Should include hospitals", pois.count { it.category == PlaceCategory.HOSPITAL } >= 6)
+        assertTrue("Should include fuel stations", pois.count { it.category == PlaceCategory.FUEL } >= 6)
+        assertTrue("All POIs should lie within Saudi Arabia bounds", pois.all { GeoMath.isInsideSaudiArabia(it.location) })
+    }
+
+    @Test
+    fun `exact 1 to 1 inverse-projection pan tracks finger direction at 90 deg and 270 deg bearing in 2D and 3D`() {
+        val center = GeoPoint(24.7136, 46.6753)
+        val anchor = androidx.compose.ui.geometry.Offset(540f, 1100f)
+        val swipes = listOf(
+            androidx.compose.ui.geometry.Offset(0f, -120f),  // Swipe UP
+            androidx.compose.ui.geometry.Offset(0f, 120f),   // Swipe DOWN
+            androidx.compose.ui.geometry.Offset(-120f, 0f),  // Swipe LEFT
+            androidx.compose.ui.geometry.Offset(120f, 0f)    // Swipe RIGHT
+        )
+        for (tilt in listOf(0f, 48f)) {
+            for (bearing in listOf(0f, 90f, 180f, 270f)) {
+                val projector = MapProjector(
+                    center = center,
+                    zoom = 15.5,
+                    bearingDeg = bearing,
+                    tiltDeg = tilt,
+                    viewport = Size(1080f, 2200f)
+                )
+                for (pan in swipes) {
+                    // Exact formula used in SaudiInteractiveMap.kt:
+                    // Finger moved from (anchor - pan) to (anchor).
+                    val beforeGeo = projector.unproject(anchor - pan)
+                    val afterGeo = projector.unproject(anchor)
+                    val newCenter = GeoPoint(
+                        center.latitude + (beforeGeo.latitude - afterGeo.latitude),
+                        center.longitude + (beforeGeo.longitude - afterGeo.longitude)
+                    )
+                    val projectorAfter = MapProjector(
+                        center = newCenter,
+                        zoom = 15.5,
+                        bearingDeg = bearing,
+                        tiltDeg = tilt,
+                        viewport = Size(1080f, 2200f)
+                    )
+                    // The world point originally under the finger (beforeGeo) MUST now project directly onto `anchor`!
+                    val lockedPoint = projectorAfter.project(beforeGeo)
+                    assertEquals("X must lock 1:1 to finger (tilt=$tilt, bearing=$bearing, pan=$pan)", anchor.x, lockedPoint.x, 1.5f)
+                    assertEquals("Y must lock 1:1 to finger (tilt=$tilt, bearing=$bearing, pan=$pan)", anchor.y, lockedPoint.y, 1.5f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `exactly 5 approved road alerts exist with no stalled vehicle or object on road`() {
+        val types = HazardType.entries
+        assertEquals(5, types.size)
+        assertEquals(
+            setOf(
+                HazardType.SPEED_CAMERA,
+                HazardType.CRASH,
+                HazardType.SLOWDOWN,
+                HazardType.CONSTRUCTION,
+                HazardType.LANE_CLOSURE
+            ),
+            types.toSet()
+        )
+        assertTrue(HazardType.SPEED_CAMERA.isSpeedCamera)
+        assertFalse(HazardType.CRASH.isSpeedCamera)
+        assertFalse(HazardType.SLOWDOWN.isSpeedCamera)
+        assertFalse(HazardType.CONSTRUCTION.isSpeedCamera)
+        assertFalse(HazardType.LANE_CLOSURE.isSpeedCamera)
+    }
+
+    @Test
+    fun `all 13 Saudi provinces, towns, and highway speed cameras are bundled offline`() {
+        val allPlaces = com.example.data.saudi.SaudiAtlasData.allPlaces
+        val regions = allPlaces.map { it.regionEn.lowercase() }.toSet()
+        val requiredProvinces = listOf(
+            "riyadh", "makkah", "madinah", "eastern", "qassim", "asir",
+            "tabuk", "hail", "northern borders", "jazan", "najran", "al-baha", "al-jouf"
+        )
+        for (province in requiredProvinces) {
+            assertTrue("Missing Saudi province: $province", regions.any { it.contains(province) })
+        }
+        assertTrue(
+            "Should include known Saudi highway Saher speed cameras",
+            com.example.data.saudi.SaudiAtlasData.knownSpeedCameras.size >= 15
+        )
+    }
+
+    @Test
+    fun `traffic lane classifier colors clear segments Blue, Slowdown Yellow, and Crash Red`() {
+        val geom = listOf(
+            GeoPoint(24.7000, 46.6700),
+            GeoPoint(24.7200, 46.6700),
+            GeoPoint(24.7400, 46.6700),
+            GeoPoint(24.7600, 46.6700)
+        )
+        val clearSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(geom, emptyList(), emptyList())
+        assertTrue(clearSpans.all { it.condition == RouteLaneCondition.CLEAR_BLUE })
+
+        val now = System.currentTimeMillis()
+        val crashReport = CommunityReport(
+            id = 1L,
+            type = HazardType.CRASH,
+            latitude = 24.7300,
+            longitude = 46.6700,
+            roadLabel = "King Fahd Rd",
+            note = "Crash",
+            createdAtMillis = now,
+            expiresAtMillis = now + 600_000L
+        )
+        val slowReport = CommunityReport(
+            id = 2L,
+            type = HazardType.SLOWDOWN,
+            latitude = 24.7500,
+            longitude = 46.6700,
+            roadLabel = "King Fahd Rd",
+            note = "Slowdown",
+            createdAtMillis = now,
+            expiresAtMillis = now + 600_000L
+        )
+        val mixedSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geom,
+            emptyList(),
+            listOf(crashReport, slowReport)
+        )
+        assertTrue(mixedSpans.any { it.condition == RouteLaneCondition.HEAVY_RED })
+        assertTrue(mixedSpans.any { it.condition == RouteLaneCondition.MILD_YELLOW })
+    }
+
+    @Test
+    fun `all 5 transport modes return strictly distinct realistic ETAs for the same Riyadh Airport trip`() = runTest {
+        val engine = HybridRoutingEngine()
+        val olaya = GeoPoint(24.7115, 46.6744)
+        val airport = SaudiPlace(
+            id = "airport_ruh",
+            nameEn = "King Khalid International Airport",
+            nameAr = "مطار الملك خالد الدولي",
+            subtitleEn = "Riyadh Airport",
+            subtitleAr = "مطار الرياض",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = PlaceCategory.AIRPORT,
+            location = GeoPoint(24.9576, 46.6988)
+        )
+
+        val durations = TransportMode.entries.associateWith { mode ->
+            val routes = engine.calculateRoutes(
+                origin = olaya,
+                originName = "Olaya",
+                destination = airport,
+                options = RouteOptions(transportMode = mode),
+                allowOnline = false
+            )
+            assertTrue("Mode $mode should produce a route", routes.isNotEmpty())
+            routes.first().totalDurationSeconds
+        }
+
+        val carSec = durations.getValue(TransportMode.DRIVING)
+        val metroSec = durations.getValue(TransportMode.TRANSIT)
+        val busSec = durations.getValue(TransportMode.BUS)
+        val bikeSec = durations.getValue(TransportMode.CYCLING)
+        val walkSec = durations.getValue(TransportMode.WALKING)
+
+        assertTrue("Walk ($walkSec) must be much slower than Bike ($bikeSec)", walkSec > bikeSec * 2.0)
+        assertTrue("Bike ($bikeSec) must be slower than Car ($carSec)", bikeSec > carSec * 1.5)
+        assertTrue("Bus ($busSec) must be slower than Car ($carSec)", busSec > carSec * 1.2)
+        assertEquals("All 5 modes must have distinct rounded minute ETAs", 5, durations.values.map { (it / 60).toInt() }.toSet().size)
+        assertTrue("Metro ETA ($metroSec s) should be realistic (15-90 min)", metroSec in 900.0..5400.0)
+    }
+
+    @Test
+    fun `Riyadh Metro dataset has all 6 official colored lines and connects to King Khalid Airport`() {
+        val lines = com.example.data.saudi.RiyadhMetroData.lines
+        assertEquals(6, lines.size)
+        val lineIds = lines.map { it.id }.toSet()
+        assertEquals(setOf("metro_blue", "metro_red", "metro_orange", "metro_yellow", "metro_green", "metro_purple"), lineIds)
+        val yellowLine = lines.first { it.id == "metro_yellow" }
+        assertTrue(yellowLine.stations.any { it.nameEn.contains("Airport", ignoreCase = true) })
+    }
+
+    @Test
+    fun `road sanitizer removes generic Road and collapses repeated numeric steps like 492 492 492`() {
+        val engine = HybridRoutingEngine()
+        assertEquals("" to "", engine.sanitizeRoadName("Road", ""))
+        assertEquals("" to "", engine.sanitizeRoadName("Unnamed Road", ""))
+        assertEquals("Route 492" to "طريق 492", engine.sanitizeRoadName("", "492"))
+        assertEquals("King Fahd Road" to "King Fahd Road", engine.sanitizeRoadName("King Fahd Road", "65"))
+
+        val pt = GeoPoint(24.7136, 46.6753)
+        val dest = SaudiPlace("d1", "Airport", "المطار", "", "", "Riyadh", "الرياض", PlaceCategory.AIRPORT, pt)
+        val repeated = listOf(
+            RouteStep(instructionEn = "Continue on Route 492", instructionAr = "استمر في طريق 492", roadNameEn = "Route 492", roadNameAr = "طريق 492", maneuver = ManeuverType.STRAIGHT, distanceMeters = 300.0, durationSeconds = 20.0, location = pt),
+            RouteStep(instructionEn = "Continue on Route 492", instructionAr = "استمر في طريق 492", roadNameEn = "Route 492", roadNameAr = "طريق 492", maneuver = ManeuverType.STRAIGHT, distanceMeters = 400.0, durationSeconds = 25.0, location = pt),
+            RouteStep(instructionEn = "Continue on Route 492", instructionAr = "استمر في طريق 492", roadNameEn = "Route 492", roadNameAr = "طريق 492", maneuver = ManeuverType.STRAIGHT, distanceMeters = 500.0, durationSeconds = 30.0, location = pt),
+            RouteStep(instructionEn = "Arrive at Airport", instructionAr = "وصلت إلى المطار", roadNameEn = "Airport", roadNameAr = "المطار", maneuver = ManeuverType.ARRIVE, distanceMeters = 0.0, durationSeconds = 0.0, location = pt)
+        )
+        val collapsed = engine.collapseRedundantSteps(repeated, dest)
+        assertEquals(2, collapsed.size)
+        assertEquals(1200.0, collapsed.first().distanceMeters, 0.01)
+    }
+
+    @Test
+    fun `expanded offline Saudi gazetteer finds smaller towns and villages across the Kingdom`() {
+        val search = SaudiPlaceSearchEngine()
+        assertTrue(search.searchOffline("ساجر").isNotEmpty())
+        assertTrue(search.searchOffline("أشيقر").isNotEmpty())
+        assertTrue(search.searchOffline("رجال ألمع").isNotEmpty())
+        assertTrue(search.searchOffline("مستورة").isNotEmpty())
+        assertTrue(search.searchOffline("KAFD Metro").isNotEmpty())
+    }
+
+    @Test
+    fun `straight-ahead heading-up lock aligns with route forward tangent even when stationary with random compass`() {
+        val start = GeoPoint(24.7100, 46.6700)
+        val eastPt = GeoPoint(24.7100, 46.6800) // Due East (~90 degrees)
+        val dest = SaudiPlace("d_east", "East Dest", "شرق", "", "", "Riyadh", "الرياض", PlaceCategory.DISTRICT, eastPt)
+        val route = NavigationRoute(
+            id = "r_east",
+            originName = "Start",
+            destination = dest,
+            transportMode = TransportMode.DRIVING,
+            preference = RoutePreference.FASTEST,
+            totalDistanceMeters = 1000.0,
+            totalDurationSeconds = 90.0,
+            geometry = listOf(start, eastPt),
+            steps = listOf(
+                RouteStep("Head east", "اتجه شرقاً", "King Rd", "طريق الملك", ManeuverType.DEPART, 1000.0, 90.0, start),
+                RouteStep("Arrive", "وصلت", "East Dest", "شرق", ManeuverType.ARRIVE, 0.0, 0.0, eastPt)
+            ),
+            source = RouteSource.OFFLINE_SAUDI_GRAPH,
+            labelEn = "Eastbound",
+            labelAr = "شرق"
+        )
+
+        // Stationary at 0 km/h with noisy magnetometer pointing 215° — MUST still lock straight ahead (~90°)!
+        val stationaryTelemetry = GpsTelemetry(
+            speedMetersPerSec = 0f,
+            isSpeedReliable = true,
+            compassHeadingDegrees = 215f,
+            isMoving = false
+        )
+        val heading = com.example.viewmodel.SaudiGpsViewModel.computeRouteForwardHeading(
+            route = route,
+            currentPos = start,
+            currentStepIndex = 0,
+            telemetry = stationaryTelemetry
+        )
+        assertEquals("Road ahead must lock straight to ~90° East, ignoring stationary compass", 90f, heading, 3.0f)
+
+        // Shortest-angle wrap across North must rotate +10° / -10°, never 350°
+        assertEquals(10f, GeoMath.normalizeAngleDiff(5f, 355f), 0.01f)
+        assertEquals(-10f, GeoMath.normalizeAngleDiff(355f, 5f), 0.01f)
+    }
+
+    @Test
+    fun `active 3D navigation places look-ahead camera pivot in lower third like Google Maps`() {
+        val center = GeoPoint(24.7136, 46.6753)
+        val navProjector = MapProjector(
+            center = center,
+            zoom = 16.4,
+            bearingDeg = 0f,
+            tiltDeg = 54f,
+            viewport = Size(1080f, 2200f),
+            isNavigating = true
+        )
+        val arrowScreen = navProjector.project(center)
+        assertEquals(2200f * 0.72f, arrowScreen.y, 1.0f)
+    }
+
+    @Test
+    fun `complete 85-station Riyadh Metro dataset includes northern stations and multi-transfer Dijkstra picks real nearest station`() {
+        assertEquals(
+            "Riyadh Metro must include all 85 unique official physical stations",
+            85,
+            com.example.data.saudi.RiyadhMetroData.uniqueStationCount
+        )
+        val allNames = com.example.data.saudi.RiyadhMetroData.allStations.map { it.second.nameEn }
+        assertTrue(allNames.any { it.contains("Dr. Sulaiman Al Habib", ignoreCase = true) })
+        assertTrue(allNames.any { it.contains("Imam Muhammad Bin Saud", ignoreCase = true) })
+        assertTrue(allNames.any { it.contains("SAB Bank", ignoreCase = true) })
+
+        // User near Dr. Sulaiman Al Habib / Al Sahafah in North Riyadh going to Al Malaz (Orange Line)
+        val northOrigin = GeoPoint(24.7960, 46.6310)
+        val malazDest = GeoPoint(24.6660, 46.7375)
+        val metroPlan = RiyadhTransitPlanner.planMetroJourney(northOrigin, malazDest)
+        assertNotNull("Dijkstra Metro planner must produce a valid itinerary", metroPlan)
+        val plan = metroPlan!!
+        val boardStation = plan.metroSegments.first().stations.first()
+        assertFalse(
+            "Nearest station from North Riyadh must NOT be SABIC (far east), was ${boardStation.nameEn}",
+            boardStation.nameEn.contains("SABIC", ignoreCase = true)
+        )
+        assertTrue(
+            "Multi-line North->Orange trip should include at least 1 line transfer",
+            plan.metroSegments.size >= 2
+        )
+        assertTrue(
+            "Board station should be genuinely close to Dr. Sulaiman Al Habib / North Blue Line",
+            GeoMath.distanceMeters(northOrigin, boardStation.location) < 3_500.0
+        )
+    }
+
+    @Test
+    fun `Riyadh Bus Dijkstra planner computes smart direct and multi-transfer Bus-to-Bus itineraries`() {
+        // From Al Narjis / Othman bin Affan to Olaya / King Fahd corridor
+        val origin = GeoPoint(24.8120, 46.6520)
+        val destination = GeoPoint(24.6910, 46.6850)
+        val busPlan = RiyadhTransitPlanner.planBusJourney(origin, destination)
+        assertNotNull("Dijkstra Bus planner must compute an offline Riyadh Bus journey", busPlan)
+        assertTrue("Bus plan should contain 1 or more bus legs", busPlan!!.busSegments.isNotEmpty())
+        assertTrue("Bus plan total duration must be realistic (10-120 min)", busPlan.estimatedTotalSeconds in 600.0..7200.0)
+    }
+}
+
+

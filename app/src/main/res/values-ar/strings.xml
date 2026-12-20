@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Saudi GPS</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_explore">استكشف</string>
+    <string name="nav_navigation">الملاحة</string>
+    <string name="nav_real_life">الواقع</string>
+    <string name="nav_saved">المحفوظات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="search_placeholder">ابحث عن مدن، شوارع، أو العنوان الوطني السعودي…</string>
+    <string name="gps_permission_required">يتطلب إذن الموقع لتفعيل نظام GPS المباشر</string>
+    <string name="offline_mode_banner">وضع عدم الاتصال — استخدام الخرائط المحفوظة وشبكة الطرق السعودية</string>
+    <string name="traffic_unavailable">حركة المرور المباشرة غير متوفرة حالياً</string>
+</resources>

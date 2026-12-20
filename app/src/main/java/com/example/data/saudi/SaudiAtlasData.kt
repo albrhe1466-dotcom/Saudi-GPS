@@ -1,0 +1,352 @@
+package com.example.data.saudi
+
+import com.example.model.*
+
+/**
+ * Genuine WGS84 offline geospatial dataset for the Kingdom of Saudi Arabia.
+ * Provides full-country outline, administrative region download packs, bilingual places across
+ * all 19+ major cities, towns, villages, major Saudi malls & shopping centers, hotels, mosques,
+ * hospitals, fuel stations, airports, railways, universities, and 3D architectural footprints.
+ */
+object SaudiAtlasData {
+
+    val saudiBounds = BoundingBox(
+        minLat = 16.20,
+        maxLat = 32.30,
+        minLon = 34.40,
+        maxLon = 55.80
+    )
+
+    // Authentic WGS84 Saudi Arabia border & coastline polygon
+    val saudiOutlinePolygon: List<GeoPoint> = listOf(
+        GeoPoint(29.50, 34.95), // Gulf of Aqaba / Haql
+        GeoPoint(29.18, 36.05), // Jordan border
+        GeoPoint(30.40, 37.65),
+        GeoPoint(31.50, 37.05),
+        GeoPoint(32.15, 39.20), // Turaif / Northern border
+        GeoPoint(31.20, 41.30), // Arar / Iraq border
+        GeoPoint(29.95, 43.80),
+        GeoPoint(29.10, 46.55), // Hafr Al-Batin / Kuwait border
+        GeoPoint(28.53, 48.42), // Khafji Arabian Gulf coast
+        GeoPoint(27.01, 49.65), // Jubail
+        GeoPoint(26.43, 50.15), // Dammam / Al Khobar
+        GeoPoint(25.60, 50.25),
+        GeoPoint(24.75, 50.82), // Salwa / Qatar border
+        GeoPoint(24.10, 51.58), // UAE border
+        GeoPoint(22.70, 55.20), // Empty Quarter East
+        GeoPoint(19.00, 52.00), // Oman border
+        GeoPoint(17.45, 47.05), // Rub' al Khali / Sharurah
+        GeoPoint(17.15, 44.15), // Najran South
+        GeoPoint(16.40, 42.78), // Jazan / Yemen Red Sea border
+        GeoPoint(18.00, 41.60), // Al Birk / Red Sea coast
+        GeoPoint(19.12, 41.08), // Al Qunfudhah
+        GeoPoint(20.15, 40.25), // Al Lith
+        GeoPoint(21.48, 39.15), // Jeddah coast
+        GeoPoint(22.80, 38.98), // Rabigh
+        GeoPoint(24.08, 38.05), // Yanbu
+        GeoPoint(25.05, 37.25), // Umluj
+        GeoPoint(26.25, 36.45), // Al Wajh
+        GeoPoint(27.35, 35.68), // Duba
+        GeoPoint(28.05, 34.62), // Sharma / NEOM Red Sea
+        GeoPoint(28.80, 34.82), // Magna
+        GeoPoint(29.50, 34.95)
+    )
+
+    val offlineRegions: List<OfflineRegionPack> = listOf(
+        OfflineRegionPack(
+            id = "region_riyadh",
+            nameEn = "Riyadh & Central Region",
+            nameAr = "منطقة الرياض والوسطى",
+            bounds = BoundingBox(23.80, 25.40, 45.80, 47.60),
+            minZoom = 8, maxZoom = 12,
+            estimatedSizeMb = 18.4
+        ),
+        OfflineRegionPack(
+            id = "region_makkah_jeddah",
+            nameEn = "Makkah, Jeddah & Taif",
+            nameAr = "مكة المكرمة وجدة والطائف",
+            bounds = BoundingBox(20.90, 22.10, 38.90, 40.80),
+            minZoom = 8, maxZoom = 12,
+            estimatedSizeMb = 21.2
+        ),
+        OfflineRegionPack(
+            id = "region_madinah_yanbu",
+            nameEn = "Madinah, Yanbu & AlUla",
+            nameAr = "المدينة المنورة وينبع والعلا",
+            bounds = BoundingBox(23.80, 27.10, 37.50, 40.20),
+            minZoom = 7, maxZoom = 11,
+            estimatedSizeMb = 16.5
+        ),
+        OfflineRegionPack(
+            id = "region_eastern",
+            nameEn = "Eastern Province (Dammam, Khobar, Dhahran, Jubail, Al Ahsa)",
+            nameAr = "المنطقة الشرقية (الدمام، الخبر، الظهران، الجبيل، الأحساء)",
+            bounds = BoundingBox(25.00, 27.20, 49.10, 50.40),
+            minZoom = 8, maxZoom = 12,
+            estimatedSizeMb = 19.0
+        ),
+        OfflineRegionPack(
+            id = "region_neom_tabuk",
+            nameEn = "NEOM & Tabuk North-West",
+            nameAr = "نيوم ومنطقة تبوك",
+            bounds = BoundingBox(27.20, 29.50, 34.60, 37.40),
+            minZoom = 7, maxZoom = 11,
+            estimatedSizeMb = 14.8
+        ),
+        OfflineRegionPack(
+            id = "region_south",
+            nameEn = "Asir, Abha, Jazan & Najran",
+            nameAr = "عسير وأبها وجازان ونجران",
+            bounds = BoundingBox(16.60, 19.00, 42.10, 44.60),
+            minZoom = 7, maxZoom = 11,
+            estimatedSizeMb = 17.6
+        ),
+        OfflineRegionPack(
+            id = "region_qassim_hail",
+            nameEn = "Qassim (Buraydah) & Hail",
+            nameAr = "القصيم (بريدة) وحائل",
+            bounds = BoundingBox(25.80, 27.90, 41.20, 44.50),
+            minZoom = 7, maxZoom = 11,
+            estimatedSizeMb = 13.4
+        )
+    )
+
+    val allPlaces: List<SaudiPlace> = listOf(
+        // === MAJOR CITIES & TOWNS ===
+        SaudiPlace("city_riyadh", "Riyadh", "الرياض", "Capital City • Riyadh Region", "العاصمة • منطقة الرياض", "Riyadh", "الرياض", PlaceCategory.CITY, GeoPoint(24.7136, 46.6753), "RRRD2929", listOf("riyad", "ar riyadh", "capital")),
+        SaudiPlace("city_jeddah", "Jeddah", "جدة", "Red Sea Port City • Makkah Region", "عروس البحر الأحمر • منطقة مكة", "Makkah", "مكة المكرمة", PlaceCategory.CITY, GeoPoint(21.4858, 39.1925), "JEDA4110", listOf("jiddah", "jidda")),
+        SaudiPlace("city_makkah", "Makkah", "مكة المكرمة", "Holy City • Makkah Region", "العاصمة المقدسة • منطقة مكة", "Makkah", "مكة المكرمة", PlaceCategory.CITY, GeoPoint(21.4225, 39.8262), "MKKH2423", listOf("mecca", "makka", "makkah al mukarramah")),
+        SaudiPlace("city_madinah", "Madinah", "المدينة المنورة", "Holy City • Madinah Region", "طيبة الطيبة • منطقة المدينة", "Madinah", "المدينة المنورة", PlaceCategory.CITY, GeoPoint(24.4672, 39.6112), "DMAD4231", listOf("medina", "al madinah", "madina")),
+        SaudiPlace("city_dammam", "Dammam", "الدمام", "Capital of Eastern Province", "حاضرة المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(26.4207, 50.0888), "EDMM3141", listOf("ad dammam")),
+        SaudiPlace("city_khobar", "Al Khobar", "الخبر", "Coastal City • Eastern Province", "مدينة ساحلية • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(26.2172, 50.1971), "EKHB3442", listOf("khobar", "alkhobar")),
+        SaudiPlace("city_dhahran", "Dhahran", "الظهران", "Energy & Tech Hub • Eastern Province", "مركز الطاقة والتقنية • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(26.2361, 50.0393), "EDHR3126", listOf("az zahran")),
+        SaudiPlace("city_taif", "Taif", "الطائف", "Mountain Resort City • Makkah Region", "مدينة الورد والمصايف • مكة", "Makkah", "مكة المكرمة", PlaceCategory.CITY, GeoPoint(21.2703, 40.4158), "MTTF2651", listOf("at taif", "al taif")),
+        SaudiPlace("city_abha", "Abha", "أبها", "Highland Capital • Asir Region", "عاصمة عسير الجبلية", "Asir", "عسير", PlaceCategory.CITY, GeoPoint(18.2164, 42.5053), "AABH6252", listOf("asir")),
+        SaudiPlace("city_tabuk", "Tabuk", "تبوك", "Northern Gateway • Tabuk Region", "بوابة الشمال • منطقة تبوك", "Tabuk", "تبوك", PlaceCategory.CITY, GeoPoint(28.3838, 36.5550), "TTBK4731", listOf("tabouk")),
+        SaudiPlace("city_hail", "Hail", "حائل", "Mountain Heritage City • Hail Region", "عروس الشمال • منطقة حائل", "Hail", "حائل", PlaceCategory.CITY, GeoPoint(27.5114, 41.7208), "HHAL5542", listOf("ha'il")),
+        SaudiPlace("city_buraydah", "Buraydah", "بريدة", "Regional Capital • Al-Qassim", "عاصمة منطقة القصيم", "Al-Qassim", "القصيم", PlaceCategory.CITY, GeoPoint(26.3260, 43.9750), "QBRD5234", listOf("buraidah", "qassim")),
+        SaudiPlace("city_jazan", "Jazan", "جازان", "Southern Red Sea Port • Jazan Region", "لؤلؤة الجنوب • منطقة جازان", "Jazan", "جازان", PlaceCategory.CITY, GeoPoint(16.8892, 42.5511), "AJZN8272", listOf("jizan", "gizan")),
+        SaudiPlace("city_najran", "Najran", "نجران", "Historic Oasis City • Najran Region", "مدينة الواحة والتاريخ • نجران", "Najran", "نجران", PlaceCategory.CITY, GeoPoint(17.5656, 44.2289), "NNJR6624", listOf("najran")),
+        SaudiPlace("city_alahsa", "Al Ahsa (Hofuf)", "الأحساء (الهفوف)", "UNESCO Oasis • Eastern Province", "أكبر واحة نخيل • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(25.3800, 49.5888), "EAHS3636", listOf("hofuf", "al hasa", "al-ahsa")),
+        SaudiPlace("city_jubail", "Jubail", "الجبيل", "Industrial & Coastal City • Eastern Province", "الجبيل الصناعية والبلد • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(27.0174, 49.6225), "EJBL3551", listOf("al jubail")),
+        SaudiPlace("city_yanbu", "Yanbu", "ينبع", "Red Sea Industrial & Diving Port", "ينبع البحر والصناعية • المدينة", "Madinah", "المدينة المنورة", PlaceCategory.CITY, GeoPoint(24.0895, 38.0618), "DYNB4642", listOf("yanbu al bahr")),
+        SaudiPlace("city_alula", "AlUla", "العلا", "Ancient Sandstone Oasis • Madinah Region", "متحف حي للتراث • منطقة المدينة", "Madinah", "المدينة المنورة", PlaceCategory.CITY, GeoPoint(26.6084, 37.9232), "DULA4351", listOf("al ula", "al-ula", "hegra")),
+        SaudiPlace("city_neom", "NEOM (Sharma / The Line)", "نيوم (شرما / ذا لاين)", "Future Region • Tabuk Coast", "منطقة المستقبل • ساحل تبوك", "Tabuk", "تبوك", PlaceCategory.CITY, GeoPoint(28.0871, 35.1972), "TNEM4964", listOf("the line", "oxagon", "trojena", "sindalah", "sharma")),
+
+        // Additional Saudi towns, rural hubs & desert settlements
+        SaudiPlace("town_diriyah", "Diriyah", "الدرعية", "Historic Birthplace • Riyadh", "الدرعية التاريخية • الرياض", "Riyadh", "الرياض", PlaceCategory.CITY, GeoPoint(24.7341, 46.5753), "RDRY1371", listOf("ad diriyah", "at turaif")),
+        SaudiPlace("town_alkharj", "Al-Kharj", "الخرج", "Agricultural Hub • South Riyadh", "محافظة الخرج • منطقة الرياض", "Riyadh", "الرياض", PlaceCategory.CITY, GeoPoint(24.1556, 47.3346), "RKRJ1627", listOf("kharj")),
+        SaudiPlace("town_unaizah", "Unaizah", "عنيزة", "Oasis Town • Al-Qassim", "باريس نجد • منطقة القصيم", "Al-Qassim", "القصيم", PlaceCategory.CITY, GeoPoint(26.0844, 43.9935), "QUNZ5621", listOf("onaizah")),
+        SaudiPlace("town_albaha", "Al-Baha", "الباحة", "Sarawat Mountain City", "مدينة الضباب • منطقة الباحة", "Al-Baha", "الباحة", PlaceCategory.CITY, GeoPoint(20.0129, 41.4677), "ABHA6552", listOf("baha")),
+        SaudiPlace("town_sakaka", "Sakaka", "سكاكا", "Capital of Al-Jouf Region", "عاصمة منطقة الجوف", "Al-Jouf", "الجوف", PlaceCategory.CITY, GeoPoint(29.9697, 40.2064), "TSKK7234", listOf("al jouf", "jouf")),
+        SaudiPlace("town_arar", "Arar", "عرعر", "Northern Borders Capital", "عاصمة الحدود الشمالية", "Northern Borders", "الحدود الشمالية", PlaceCategory.CITY, GeoPoint(30.9753, 41.0381), "TARR7331", listOf("northern borders")),
+        SaudiPlace("town_khamis", "Khamis Mushait", "خميس مشيط", "Commercial Hub • Asir", "خميس مشيط • منطقة عسير", "Asir", "عسير", PlaceCategory.CITY, GeoPoint(18.3000, 42.7333), "AKHM6243", listOf("khamis")),
+        SaudiPlace("town_hafr", "Hafr Al-Batin", "حفر الباطن", "North-East Crossroads • Eastern Province", "حفر الباطن • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(28.4328, 45.9708), "EHFB3991", listOf("hafr")),
+        SaudiPlace("town_umluj", "Umluj", "أملج", "Red Sea Archipelago • Tabuk", "جزر أملج • البحر الأحمر", "Tabuk", "تبوك", PlaceCategory.CITY, GeoPoint(25.0213, 37.2685), "TUML4832", listOf("red sea")),
+        SaudiPlace("town_wadi_dawasir", "Wadi Al-Dawasir", "وادي الدواسر", "Desert Highway Oasis • South Riyadh", "واحة الصحراء • جنوب الرياض", "Riyadh", "الرياض", PlaceCategory.CITY, GeoPoint(20.4646, 44.7830), "RWAD1861", listOf("dawasir")),
+        SaudiPlace("town_sharurah", "Sharurah", "شرورة", "Empty Quarter Gateway • Najran", "عروس الربع الخالي • نجران", "Najran", "نجران", PlaceCategory.CITY, GeoPoint(17.4840, 47.1100), "NSHR6834", listOf("rub al khali")),
+        SaudiPlace("town_qatif", "Qatif", "القطيف", "Coastal Oasis • Eastern Province", "واحة القطيف • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CITY, GeoPoint(26.5654, 50.0089), "EQTF3263", listOf("al qatif")),
+        SaudiPlace("town_rabigh", "Rabigh", "رابغ", "Red Sea Coastal Town • Makkah", "مدينة رابغ الساحلية • مكة", "Makkah", "مكة المكرمة", PlaceCategory.CITY, GeoPoint(22.7986, 39.0349), "JRBG2572", listOf("kaec")),
+
+        // === DISTRICTS & NEIGHBOURHOODS ===
+        SaudiPlace("dist_olaya", "Al Olaya District", "حي العليا", "Central Business District • Riyadh", "المركز التجاري • الرياض", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.6949, 46.6852), "ROLY1221", listOf("tahlia", "king fahd road")),
+        SaudiPlace("dist_kafd", "KAFD (Al Aqeeq)", "مركز الملك عبدالله المالي (العقيق)", "Financial District • North Riyadh", "الحي المالي • شمال الرياض", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.7648, 46.6410), "RKAF1351", listOf("king abdullah financial district", "aqeeq")),
+        SaudiPlace("dist_albalad", "Al-Balad Historic District", "حي البلد التاريخي", "UNESCO Old Jeddah", "جدة التاريخية • اليونسكو", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.4844, 39.1869), "JBLD2223", listOf("old jeddah", "balad")),
+        SaudiPlace("dist_alhamra", "Al Hamra & Corniche", "حي الحمراء والكورنيش", "Waterfront District • Jeddah", "الواجهة البحرية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.5228, 39.1614), "JHAM2332", listOf("jeddah corniche")),
+        SaudiPlace("dist_alaziziyah", "Al Aziziyah District", "حي العزيزية", "Major District • Makkah", "حي العزيزية • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.4048, 39.8780), "MAZZ2424", listOf("aziziyah")),
+        SaudiPlace("dist_alulaya_khobar", "Al Ulaya District", "حي العليا الخبر", "Central Commercial • Al Khobar", "المنطقة التجارية • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.DISTRICT, GeoPoint(26.2921, 50.1818), "EKHU3444", listOf("khobar olaya")),
+
+        // === SAUDI MALLS & SHOPPING CENTERS (Offline Tappable Map Icons!) ===
+        SaudiPlace("tour_kingdom_tower", "Kingdom Centre Mall", "مول برج المملكة", "Al Olaya • Luxury Shopping & Sky Bridge", "العليا • تسوق فاخر وجسر المشاهدة", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7113, 46.6744), "RKCT1221", listOf("al mamlaka", "kingdom mall", "مول المملكة")),
+        SaudiPlace("mall_faisaliyah", "Al Faisaliyah Mall", "الفيصلية مول", "King Fahd Rd • Al Olaya, Riyadh", "طريق الملك فهد • العليا، الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.6905, 46.6853), "RFSM1221", listOf("faisaliyah", "mode mall", "مول الفيصلية")),
+        SaudiPlace("mall_panorama", "Panorama Mall", "بانوراما مول", "Tahlia & Takhassusi St • Riyadh", "شارع التحلية والتخصصي • الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.6924, 46.6705), "RPNM1231", listOf("panorama", "tahlia mall", "بانوراما")),
+        SaudiPlace("mall_centria", "Centria Mall", "سنتريا مول", "Olaya & Tahlia St • Riyadh", "شارع العليا والتحلية • الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.6970, 46.6838), "RCNM1221", listOf("centria", "سنتريا")),
+        SaudiPlace("mall_riyadh_park", "Riyadh Park Mall", "الرياض بارك مول", "Northern Ring Rd • Riyadh", "الدائري الشمالي • الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7562, 46.6302), "RRPK1351", listOf("riyadh park", "بارك مول")),
+        SaudiPlace("mall_nakheel_riyadh", "Al Nakheel Mall Riyadh", "النخيل مول الرياض", "Al Mughrizat • Exit 9, Riyadh", "المغرزات • مخرج 9، الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7681, 46.7145), "RNKM1248", listOf("nakheel mall", "النخيل مول")),
+        SaudiPlace("mall_granada", "Granada Mall", "غرناطة مول", "Eastern Ring Rd • Riyadh", "الدائري الشرقي • الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7811, 46.7302), "RGRN1324", listOf("granada center", "غرناطة")),
+        SaudiPlace("mall_riyadh_gallery", "Riyadh Gallery Mall", "الرياض جاليري مول", "King Fahd Rd • Al Muruj, Riyadh", "طريق الملك فهد • المروج، الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7438, 46.6584), "RRGM1226", listOf("riyadh gallery", "جاليري")),
+        SaudiPlace("mall_hayat", "Hayat Mall", "حياة مول", "King Abdulaziz Rd • Riyadh", "طريق الملك عبدالعزيز • الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.7431, 46.6801), "RHYM1227", listOf("hayat mall", "حياة مول")),
+        SaudiPlace("mall_park_avenue", "Park Avenue Mall", "بارك أفنيو مول", "Qurtubah • North East Riyadh", "قرطبة • شمال شرق الرياض", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.8235, 46.7310), "RPAV1324", listOf("park avenue", "بارك افنيو")),
+        SaudiPlace("mall_via_riyadh", "VIA Riyadh", "فيا الرياض", "Al Hada • Luxury Dining & Shopping", "الهدا • تسوق ومطاعم فاخرة", "Riyadh", "الرياض", PlaceCategory.MALL, GeoPoint(24.6697, 46.6347), "RVIA1291", listOf("via riyadh", "فيا")),
+        SaudiPlace("mall_redsea", "Red Sea Mall", "رد سي مول", "King Abdulaziz Rd • Jeddah", "طريق الملك عبدالعزيز • جدة", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.6275, 39.1112), "JRSM2361", listOf("jeddah mall", "رد سي")),
+        SaudiPlace("mall_arabia_jeddah", "Mall of Arabia", "مجمع العرب جدة", "Madinah Rd • North Jeddah", "طريق المدينة • شمال جدة", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.6326, 39.1560), "JMOA2352", listOf("mall of arabia", "مجمع العرب")),
+        SaudiPlace("mall_stars_avenue", "Stars Avenue Mall", "ستارز أفنيو مول", "King Abdulaziz Rd • Al Zahra, Jeddah", "طريق الملك عبدالعزيز • الزهراء، جدة", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.5720, 39.1286), "JSTA2352", listOf("stars avenue", "ستارز")),
+        SaudiPlace("mall_salam_jeddah", "Al Salaam Mall Jeddah", "السلام مول جدة", "Prince Majid Rd • Jeddah", "طريق الأمير ماجد • جدة", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.5082, 39.2191), "JSLM2224", listOf("salaam mall", "السلام مول")),
+        SaudiPlace("mall_makkah", "Makkah Mall", "مكة مول", "King Abdullah Rd • Al Aziziyah, Makkah", "طريق الملك عبدالله • العزيزية، مكة", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.3892, 39.8808), "MMKM2424", listOf("makkah mall", "مكة مول")),
+        SaudiPlace("mall_alnoor_madinah", "Al Noor Mall Madinah", "النور مول المدينة", "King Abdullah Branch Rd • Madinah", "طريق الملك عبدالله • المدينة المنورة", "Madinah", "المدينة المنورة", PlaceCategory.MALL, GeoPoint(24.4962, 39.5960), "DNRM4233", listOf("al noor mall", "النور مول")),
+        SaudiPlace("mall_dhahran", "Mall of Dhahran", "الظهران مول", "King Saud Rd • Dhahran", "طريق الملك سعود • الظهران", "Eastern Province", "المنطقة الشرقية", PlaceCategory.MALL, GeoPoint(26.3046, 50.1707), "EDHM3445", listOf("dhahran mall", "الظهران مول")),
+        SaudiPlace("mall_rashid_khobar", "Al Rashid Mall Khobar", "الراشد مول الخبر", "Al Ulaya • Al Khobar", "حي العليا • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.MALL, GeoPoint(26.2896, 50.1768), "ERHM3444", listOf("rashid mall", "الراشد مول")),
+        SaudiPlace("mall_nakheel_dammam", "Al Nakheel Mall Dammam", "النخيل مول الدمام", "King Fahd Rd • Dammam", "طريق الملك فهد • الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.MALL, GeoPoint(26.3924, 50.0445), "ENKD3225", listOf("nakheel dammam", "النخيل الدمام")),
+        SaudiPlace("mall_jouri_taif", "Jouri Mall Taif", "جوري مول الطائف", "Khalid Bin Al Walid Rd • Taif", "طريق خالد بن الوليد • الطائف", "Makkah", "مكة المكرمة", PlaceCategory.MALL, GeoPoint(21.2810, 40.4220), "MJRM2652", listOf("jouri mall", "جوري مول")),
+        SaudiPlace("mall_asir_abha", "Asir Mall Abha", "عسير مول أبها", "King Fahd Rd • Abha", "طريق الملك فهد • أبها", "Asir", "عسير", PlaceCategory.MALL, GeoPoint(18.2348, 42.5812), "AASM6254", listOf("asir mall", "عسير مول")),
+        SaudiPlace("mall_tabuk_park", "Tabuk Park Mall", "تبوك بارك مول", "King Faisal Rd • Tabuk", "طريق الملك فيصل • تبوك", "Tabuk", "تبوك", PlaceCategory.MALL, GeoPoint(28.4148, 36.5295), "TTPM4733", listOf("tabuk park", "تبوك بارك")),
+        SaudiPlace("mall_othaim_hail", "Al Othaim Mall Hail", "العثيم مول حائل", "King Saud Rd • Hail", "طريق الملك سعود • حائل", "Hail", "حائل", PlaceCategory.MALL, GeoPoint(27.4950, 41.7030), "HOTH5542", listOf("othaim hail", "العثيم")),
+        SaudiPlace("mall_nakheel_buraydah", "Al Nakheel Plaza Buraydah", "النخيل بلازا بريدة", "King Othman Rd • Buraydah", "طريق الملك عثمان • بريدة", "Al-Qassim", "القصيم", PlaceCategory.MALL, GeoPoint(26.3645, 43.9522), "QNKP5235", listOf("nakheel buraydah", "النخيل بلازا")),
+        SaudiPlace("mall_kadi_jazan", "Kadi Mall Jazan", "كادي مول جازان", "Corniche Rd • Jazan", "طريق الكورنيش • جازان", "Jazan", "جازان", PlaceCategory.MALL, GeoPoint(16.8988, 42.5480), "AKDM8272", listOf("kadi mall", "كادي مول")),
+        SaudiPlace("mall_alahsa", "Al Ahsa Mall", "الأحساء مول", "King Abdullah Rd • Hofuf", "طريق الملك عبدالله • الهفوف", "Eastern Province", "المنطقة الشرقية", PlaceCategory.MALL, GeoPoint(25.3446, 49.5785), "EAHM3637", listOf("ahsa mall", "الاحساء مول")),
+
+        // === SAUDI HOTELS (Offline Tappable Map Icons!) ===
+        SaudiPlace("hotel_fourseasons_riyadh", "Four Seasons Hotel Riyadh", "فندق فورسيزونز الرياض", "Kingdom Centre • Al Olaya, Riyadh", "برج المملكة • العليا، الرياض", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.7118, 46.6748), "RFSH1221", listOf("four seasons", "فورسيزونز")),
+        SaudiPlace("hotel_narcissus_riyadh", "Narcissus Hotel & Spa Riyadh", "فندق نارسس الرياض", "Olaya & Tahlia St • Riyadh", "شارع العليا والتحلية • الرياض", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.6982, 46.6844), "RNRC1221", listOf("narcissus", "نارسس")),
+        SaudiPlace("hotel_hyatt_olaya", "Hyatt Regency Riyadh Olaya", "فندق حياة ريجنسي الرياض العليا", "Olaya St • Central Riyadh", "شارع العليا • وسط الرياض", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.7024, 46.6815), "RHYT1221", listOf("hyatt regency", "حياة ريجنسي")),
+        SaudiPlace("hotel_mandarin_faisaliyah", "Mandarin Oriental Al Faisaliah", "فندق ماندارين أورينتال الفيصلية", "King Fahd Rd • Al Olaya, Riyadh", "طريق الملك فهد • العليا، الرياض", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.6901, 46.6847), "RMOF1221", listOf("mandarin oriental", "فندق الفيصلية")),
+        SaudiPlace("hotel_ritz_riyadh", "The Ritz-Carlton Riyadh", "فندق الريتز كارلتون الرياض", "Al Hada • Makkah Rd", "الهدا • طريق مكة المكرمة", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.6660, 46.6305), "RRTZ1291", listOf("ritz carlton", "الريتز")),
+        SaudiPlace("hotel_fairmont_riyadh", "Fairmont Riyadh", "فندق فيرمونت الرياض", "Business Gate • Qurtubah, Riyadh", "بوابة الأعمال • قرطبة، الرياض", "Riyadh", "الرياض", PlaceCategory.HOTEL, GeoPoint(24.8105, 46.7361), "RFRM1324", listOf("fairmont riyadh", "فيرمونت")),
+        SaudiPlace("hotel_clock_tower", "Fairmont Makkah Clock Royal Tower", "فندق فيرمونت ساعة مكة الملكي", "Abraj Al Bait • Makkah", "أبراج البيت • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.HOTEL, GeoPoint(21.4187, 39.8261), "MCKT2423", listOf("clock tower", "abraj al bait", "ساعة مكة")),
+        SaudiPlace("hotel_swissotel_makkah", "Swissôtel Al Maqam Makkah", "فندق سويس أوتيل المقام مكة", "Abraj Al Bait • Haram View", "أبراج البيت • إطلالة الحرم", "Makkah", "مكة المكرمة", PlaceCategory.HOTEL, GeoPoint(21.4182, 39.8253), "MSWS2423", listOf("swissotel", "سويس اوتيل")),
+        SaudiPlace("hotel_oberoi_madinah", "The Oberoi Madinah", "فندق أوبروي المدينة المنورة", "Northern Central Area • Haram Steps", "المنطقة المركزية • خطوات للحرم النبوي", "Madinah", "المدينة المنورة", PlaceCategory.HOTEL, GeoPoint(24.4706, 39.6104), "DOBR4231", listOf("oberoi", "أوبروي")),
+        SaudiPlace("hotel_shangrila_jeddah", "Shangri-La Jeddah", "فندق شانغريلا جدة", "Corniche Rd • Al Shati, Jeddah", "طريق الكورنيش • الشاطئ، جدة", "Makkah", "مكة المكرمة", PlaceCategory.HOTEL, GeoPoint(21.6085, 39.1088), "JSHG2361", listOf("shangri la", "شانغريلا")),
+        SaudiPlace("hotel_waldorf_jeddah", "Waldorf Astoria Jeddah — Qasr Al Sharq", "فندق والدورف أستوريا قصر الشرق جدة", "North Corniche • Jeddah", "الكورنيش الشمالي • جدة", "Makkah", "مكة المكرمة", PlaceCategory.HOTEL, GeoPoint(21.5945, 39.1095), "JWLD2361", listOf("waldorf", "قصر الشرق")),
+        SaudiPlace("hotel_kempinski_khobar", "Kempinski Al Othman Hotel Khobar", "فندق كمبينسكي العثمان الخبر", "King Saud Rd • Al Khobar", "طريق الملك سعود • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOTEL, GeoPoint(26.3292, 50.1846), "EKMP3445", listOf("kempinski", "كمبينسكي")),
+        SaudiPlace("hotel_sheraton_dammam", "Sheraton Dammam Hotel", "فندق شيراتون الدمام", "1st St • Al Mazruiyah, Dammam", "الشارع الأول • المزروعية، الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOTEL, GeoPoint(26.4408, 50.1195), "ESHR3241", listOf("sheraton", "شيراتون")),
+        SaudiPlace("hotel_abha_palace", "Abha Palace Hotel", "فندق قصر أبها", "Lake Sadd • Abha", "بحيرة السد • أبها", "Asir", "عسير", PlaceCategory.HOTEL, GeoPoint(18.2102, 42.4906), "AAPH6252", listOf("abha palace", "قصر أبها")),
+        SaudiPlace("hotel_banyan_alula", "Banyan Tree AlUla", "منتجع بانيان تري العلا", "Ashar Valley • AlUla", "وادي عشار • العلا", "Madinah", "المدينة المنورة", PlaceCategory.HOTEL, GeoPoint(26.6860, 37.9695), "DBNY4351", listOf("banyan tree", "بانيان تري")),
+
+        // === MOSQUES ===
+        SaudiPlace("mosq_haram", "Al-Masjid al-Haram (Grand Mosque)", "المسجد الحرام", "The Holy Kaaba • Makkah", "الكعبة المشرفة • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.MOSQUE, GeoPoint(21.4225, 39.8262), "MHRM2423", listOf("kaaba", "haram", "grand mosque")),
+        SaudiPlace("mosq_nabawi", "Al-Masjid an-Nabawi (Prophet's Mosque)", "المسجد النبوي الشريف", "Central Madinah", "قلب المدينة المنورة", "Madinah", "المدينة المنورة", PlaceCategory.MOSQUE, GeoPoint(24.4672, 39.6112), "DNBW4231", listOf("prophets mosque", "nabawi")),
+        SaudiPlace("mosq_quba", "Quba Mosque", "مسجد قباء", "First Mosque in Islam • Madinah", "أول مسجد بني في الإسلام • المدينة", "Madinah", "المدينة المنورة", PlaceCategory.MOSQUE, GeoPoint(24.4392, 39.6173), "DQBA4231", listOf("quba")),
+        SaudiPlace("mosq_king_khalid_riyadh", "King Khalid Grand Mosque", "جامع الملك خالد بالرياض", "Umm Al Hamam • Riyadh", "أم الحمام • الرياض", "Riyadh", "الرياض", PlaceCategory.MOSQUE, GeoPoint(24.6968, 46.6470), "RKKM1232", listOf("king khalid mosque", "جامع الملك خالد")),
+        SaudiPlace("mosq_kafd_grand", "KAFD Grand Mosque", "جامع مركز الملك عبدالله المالي", "KAFD • North Riyadh", "العقيق • شمال الرياض", "Riyadh", "الرياض", PlaceCategory.MOSQUE, GeoPoint(24.7634, 46.6427), "RKFM1351", listOf("kafd mosque")),
+        SaudiPlace("mosq_rajhi", "Al Rajhi Grand Mosque", "جامع الراجحي الكبير", "Al Jazirah • Riyadh", "حي الجزيرة • الرياض", "Riyadh", "الرياض", PlaceCategory.MOSQUE, GeoPoint(24.6775, 46.7794), "RRJH1425", listOf("rajhi mosque")),
+        SaudiPlace("mosq_imam_turki", "Imam Turki bin Abdullah Grand Mosque", "جامع الإمام تركي بن عبدالله", "Al Dirah • Historic Riyadh", "حي الديرة • الرياض التاريخية", "Riyadh", "الرياض", PlaceCategory.MOSQUE, GeoPoint(24.6309, 46.7116), "RITM1263", listOf("imam turki mosque")),
+        SaudiPlace("mosq_rahma", "Al-Rahma Floating Mosque", "مسجد الرحمة (المسجد العائم)", "North Corniche • Jeddah", "الكورنيش الشمالي • جدة", "Makkah", "مكة المكرمة", PlaceCategory.MOSQUE, GeoPoint(21.6391, 39.1031), "JRHM2361", listOf("floating mosque")),
+        SaudiPlace("mosq_king_saud_jeddah", "King Saud Mosque Jeddah", "مسجد الملك سعود جدة", "Al Sharafiyah • Jeddah", "حي الشرفية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.MOSQUE, GeoPoint(21.5112, 39.1802), "JKSM2223", listOf("king saud mosque")),
+
+        // === HOSPITALS ===
+        SaudiPlace("hosp_alhabib_olaya", "Dr. Sulaiman Al Habib Hospital Olaya", "مستشفى د. سليمان الحبيب العليا", "King Fahd Rd • Al Olaya, Riyadh", "طريق الملك فهد • العليا، الرياض", "Riyadh", "الرياض", PlaceCategory.HOSPITAL, GeoPoint(24.7064, 46.6776), "RSHH1221", listOf("al habib", "الحبيب")),
+        SaudiPlace("hosp_kfsh_riyadh", "King Faisal Specialist Hospital (KFSH&RC)", "مستشفى الملك فيصل التخصصي", "Al Maathar • Riyadh", "المعذر • الرياض", "Riyadh", "الرياض", PlaceCategory.HOSPITAL, GeoPoint(24.6716, 46.6784), "RKFS1271", listOf("kfsh", "specialist hospital")),
+        SaudiPlace("hosp_kfmc", "King Fahad Medical City", "مدينة الملك فهد الطبية", "Sulaimaniyah • Riyadh", "السليمانية • الرياض", "Riyadh", "الرياض", PlaceCategory.HOSPITAL, GeoPoint(24.6917, 46.7042), "RKFM1223", listOf("kfmc", "medical city")),
+        SaudiPlace("hosp_kfsh_jeddah", "King Faisal Specialist Hospital Jeddah", "مستشفى الملك فيصل التخصصي جدة", "Al Rawdah • Jeddah", "حي الروضة • جدة", "Makkah", "مكة المكرمة", PlaceCategory.HOSPITAL, GeoPoint(21.5649, 39.1502), "JKFS2343", listOf("jeddah hospital")),
+        SaudiPlace("hosp_fakeeh_jeddah", "Dr. Soliman Fakeeh Hospital", "مستشفى د. سليمان فقيه جدة", "Palestine St • Jeddah", "شارع فلسطين • جدة", "Makkah", "مكة المكرمة", PlaceCategory.HOSPITAL, GeoPoint(21.5236, 39.1670), "JFKH2332", listOf("fakeeh", "فقيه")),
+        SaudiPlace("hosp_johns_dhahran", "Johns Hopkins Aramco Healthcare", "مركز جونز هوبكنز أرامكو الطبي", "Dhahran • Eastern Province", "الظهران • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOSPITAL, GeoPoint(26.3106, 50.1304), "EJHA3131", listOf("aramco hospital")),
+        SaudiPlace("hosp_kfsh_dammam", "King Fahad Specialist Hospital Dammam", "مستشفى الملك فهد التخصصي الدمام", "Al Muraikabat • Dammam", "حي المريكبات • الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOSPITAL, GeoPoint(26.4090, 50.0955), "EKFD3225", listOf("dammam hospital")),
+        SaudiPlace("hosp_asir_abha", "Asir Central Hospital", "مستشفى عسير المركزي", "Abha • Asir Region", "أبها • منطقة عسير", "Asir", "عسير", PlaceCategory.HOSPITAL, GeoPoint(18.2212, 42.5175), "AACH6252", listOf("asir hospital")),
+
+        // === FUEL STATIONS ===
+        SaudiPlace("fuel_aldrees_olaya", "Aldrees Fuel & EV — Olaya Riyadh", "محطة الدريس — العليا الرياض", "King Fahd Rd • 24/7 Fuel & Coffee", "طريق الملك فهد • وقود 24 ساعة", "Riyadh", "الرياض", PlaceCategory.FUEL, GeoPoint(24.7168, 46.6718), "RALD1222", listOf("aldrees", "fuel", "بنزين")),
+        SaudiPlace("fuel_aldrees_riyadh", "Aldrees Fuel Station — King Fahd Rd North", "محطة الدريس — طريق الملك فهد شمال", "Al Mursalat • 24/7 Petrol & EV Charge", "المرسلات • وقود وشحن كهربائي", "Riyadh", "الرياض", PlaceCategory.FUEL, GeoPoint(24.7310, 46.6632), "RALD1233", listOf("aldrees", "fuel", "ev charger")),
+        SaudiPlace("fuel_sasco_ring_riyadh", "SASCO Palm Station — Northern Ring", "محطة ساسكو — الدائري الشمالي الرياض", "Northern Ring Rd • 24/7 Fuel & Services", "الدائري الشمالي • وقود وخدمات", "Riyadh", "الرياض", PlaceCategory.FUEL, GeoPoint(24.7595, 46.6680), "RSAS1352", listOf("sasco", "ساسكو")),
+        SaudiPlace("fuel_sasco_hw40", "SASCO Highway 40 Service Plaza", "محطة ساسكو — طريق الدمام الرياض 40", "24/7 Fuel & Rest Stop • Highway 40", "وقود وخدمات 24 ساعة • طريق 40", "Riyadh", "الرياض", PlaceCategory.FUEL, GeoPoint(25.1250, 47.7420), "RSAS1192", listOf("sasco", "gas station", "petrol")),
+        SaudiPlace("fuel_sasco_makkah_jed", "SASCO Haramain Highway Fuel Plaza", "محطة ساسكو — طريق مكة جدة السريع", "Al Shumaysi • Highway 40", "الشميسي • طريق مكة جدة", "Makkah", "مكة المكرمة", PlaceCategory.FUEL, GeoPoint(21.4480, 39.5890), "MSAS2429", listOf("sasco", "shumaysi")),
+        SaudiPlace("fuel_aldrees_jeddah", "Aldrees Fuel Station — King Rd Jeddah", "محطة الدريس — طريق الملك جدة", "Al Shati • 24/7 Petrol", "حي الشاطئ • وقود 24 ساعة", "Makkah", "مكة المكرمة", PlaceCategory.FUEL, GeoPoint(21.5888, 39.1180), "JALD2351", listOf("aldrees jeddah")),
+        SaudiPlace("fuel_aldrees_khobar", "Aldrees Fuel — Dhahran Khobar Rd", "محطة الدريس — طريق الظهران الخبر", "Al Khobar • 24/7 Service", "الخبر • وقود وخدمات", "Eastern Province", "المنطقة الشرقية", PlaceCategory.FUEL, GeoPoint(26.2795, 50.1710), "EALD3444", listOf("aldrees khobar")),
+        SaudiPlace("fuel_sasco_madinah", "SASCO Hijrah Rd Station — Madinah", "محطة ساسكو — طريق الهجرة المدينة", "Highway 15 • Madinah", "طريق 15 • المدينة المنورة", "Madinah", "المدينة المنورة", PlaceCategory.FUEL, GeoPoint(24.4210, 39.5910), "DSAS4231", listOf("sasco madinah")),
+
+        // === AIRPORTS ===
+        SaudiPlace("air_ruh", "King Khalid International Airport (RUH)", "مطار الملك خالد الدولي", "International Hub • Riyadh", "المطار الدولي • الرياض", "Riyadh", "الرياض", PlaceCategory.AIRPORT, GeoPoint(24.9576, 46.6988), "RKKI1345", listOf("ruh", "riyadh airport", "kkia")),
+        SaudiPlace("air_jed", "King Abdulaziz International Airport (JED)", "مطار الملك عبدالعزيز الدولي", "Gateway to Two Holy Mosques • Jeddah", "بوابة الحرمين • جدة", "Makkah", "مكة المكرمة", PlaceCategory.AIRPORT, GeoPoint(21.6796, 39.1565), "JKAIA2363", listOf("jed", "jeddah airport", "kaia")),
+        SaudiPlace("air_dmm", "King Fahd International Airport (DMM)", "مطار الملك فهد الدولي", "Eastern Province Airport • Dammam", "مطار المنطقة الشرقية • الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.AIRPORT, GeoPoint(26.4712, 49.7979), "EKFI3256", listOf("dmm", "dammam airport", "kfia")),
+        SaudiPlace("air_med", "Prince Mohammad Bin Abdulaziz Airport (MED)", "مطار الأمير محمد بن عبدالعزيز الدولي", "Madinah International Airport", "مطار المدينة المنورة الدولي", "Madinah", "المدينة المنورة", PlaceCategory.AIRPORT, GeoPoint(24.5534, 39.7051), "DMED4237", listOf("med", "madinah airport")),
+        SaudiPlace("air_ahb", "Abha International Airport (AHB)", "مطار أبها الدولي", "Asir Regional Airport", "مطار منطقة عسير • أبها", "Asir", "عسير", PlaceCategory.AIRPORT, GeoPoint(18.2404, 42.6566), "AAHB6258", listOf("ahb", "abha airport")),
+        SaudiPlace("air_ulh", "AlUla International Airport (ULH)", "مطار العلا الدولي", "Heritage Gateway Airport • AlUla", "مطار العلا الدولي", "Madinah", "المدينة المنورة", PlaceCategory.AIRPORT, GeoPoint(26.4792, 38.1169), "DULH4354", listOf("ulh", "alula airport")),
+        SaudiPlace("air_num", "NEOM Bay Airport (NUM)", "مطار خليج نيوم", "NEOM Aviation Gateway", "مطار خليج نيوم • شرما", "Tabuk", "تبوك", PlaceCategory.AIRPORT, GeoPoint(27.9261, 35.2914), "TNUM4962", listOf("num", "neom airport")),
+
+        // === RAILWAY STATIONS ===
+        SaudiPlace("rail_haramain_makkah", "Haramain High-Speed Station — Makkah", "محطة قطار الحرمين السريع — مكة", "Al Rusayfah • 300 km/h Rail", "الرصيفة • قطار الحرمين السريع", "Makkah", "مكة المكرمة", PlaceCategory.RAILWAY, GeoPoint(21.4167, 39.7867), "MHRR2422", listOf("haramain train", "makkah train")),
+        SaudiPlace("rail_haramain_jeddah", "Haramain Station — Al Sulaymaniyah Jeddah", "محطة قطار الحرمين — جدة السليمانية", "Central High-Speed Station • Jeddah", "محطة جدة الرئيسية للقطار السريع", "Makkah", "مكة المكرمة", PlaceCategory.RAILWAY, GeoPoint(21.4998, 39.2456), "JHRR2225", listOf("jeddah train", "haramain")),
+        SaudiPlace("rail_haramain_madinah", "Haramain High-Speed Station — Madinah", "محطة قطار الحرمين السريع — المدينة", "King Abdulaziz Rd • Madinah", "طريق الملك عبدالعزيز • المدينة", "Madinah", "المدينة المنورة", PlaceCategory.RAILWAY, GeoPoint(24.4694, 39.6997), "DHRR4236", listOf("madinah train")),
+        SaudiPlace("rail_sar_riyadh_north", "SAR Riyadh North Station", "محطة قطار سار — الرياض الشمال", "Riyadh–Qassim–Hail–Al-Jouf Line", "خط الرياض - القصيم - حائل - الجوف", "Riyadh", "الرياض", PlaceCategory.RAILWAY, GeoPoint(24.8355, 46.7277), "RSAR1341", listOf("sar train", "riyadh station")),
+        SaudiPlace("rail_sar_dammam", "SAR Dammam Railway Station", "محطة قطار سار — الدمام", "Eastern Express to Al Ahsa & Riyadh", "خط الشرق السريع إلى الأحساء والرياض", "Eastern Province", "المنطقة الشرقية", PlaceCategory.RAILWAY, GeoPoint(26.4227, 50.0686), "ESAR3224", listOf("dammam train")),
+
+        // === UNIVERSITIES & SCHOOLS ===
+        SaudiPlace("uni_ksu", "King Saud University", "جامعة الملك سعود", "Diriyah Rd • Riyadh", "طريق الدرعية • الرياض", "Riyadh", "الرياض", PlaceCategory.UNIVERSITY, GeoPoint(24.7255, 46.6197), "RKSU1237", listOf("ksu")),
+        SaudiPlace("uni_pnu", "Princess Nourah Bint Abdulrahman University", "جامعة الأميرة نورة بنت عبدالرحمن", "Airport Rd • Riyadh", "طريق المطار • الرياض", "Riyadh", "الرياض", PlaceCategory.UNIVERSITY, GeoPoint(24.8465, 46.7247), "RPNU1341", listOf("pnu")),
+        SaudiPlace("uni_kaust", "KAUST (King Abdullah University)", "جامعة الملك عبدالله للعلوم والتقنية (كاوست)", "Thuwal • Red Sea Coast", "ثول • ساحل البحر الأحمر", "Makkah", "مكة المكرمة", PlaceCategory.UNIVERSITY, GeoPoint(22.3095, 39.1047), "JKAU2395", listOf("kaust", "thuwal")),
+        SaudiPlace("uni_kfupm", "KFUPM (King Fahd University)", "جامعة الملك فهد للبترول والمعادن", "Dhahran • Eastern Province", "الظهران • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.UNIVERSITY, GeoPoint(26.3071, 50.1459), "EKFU3126", listOf("kfupm")),
+        SaudiPlace("sch_riyadh_schools", "Riyadh Schools (Misk)", "مدارس الرياض", "Al Nasiriyah • Riyadh", "الناصرية • الرياض", "Riyadh", "الرياض", PlaceCategory.SCHOOL, GeoPoint(24.6648, 46.6552), "RSCH1273", listOf("school")),
+
+        // === TOURISM & CULTURAL LANDMARKS ===
+        SaudiPlace("tour_boulevard", "Boulevard City & World", "بوليفارد سيتي وورلد", "Hittin • Riyadh Season Hub", "حطين • قلب موسم الرياض", "Riyadh", "الرياض", PlaceCategory.TOURISM, GeoPoint(24.7690, 46.6041), "RBLV1351", listOf("riyadh season", "hittin")),
+        SaudiPlace("tour_turaif", "At-Turaif UNESCO World Heritage Site", "حي الطريف التاريخي", "Diriyah • Riyadh", "الدرعية التاريخية • اليونسكو", "Riyadh", "الرياض", PlaceCategory.TOURISM, GeoPoint(24.7336, 46.5746), "RTRF1371", listOf("diriyah heritage")),
+        SaudiPlace("tour_hegra", "Hegra (Mada'in Salih)", "الحِجر (مدائن صالح)", "UNESCO Nabataean Tombs • AlUla", "موقع التراث العالمي • العلا", "Madinah", "المدينة المنورة", PlaceCategory.TOURISM, GeoPoint(26.7917, 37.9547), "DHGR4351", listOf("madain salih", "alula tombs")),
+        SaudiPlace("tour_maraya", "Maraya Concert Hall", "قاعة مرايا", "Ashar Valley • AlUla", "وادي عشار • العلا", "Madinah", "المدينة المنورة", PlaceCategory.TOURISM, GeoPoint(26.6876, 37.9682), "DMRY4351", listOf("mirror building")),
+        SaudiPlace("tour_ithra", "Ithra — King Abdulaziz Center for World Culture", "إثراء — مركز الملك عبدالعزيز الثقافي العالمي", "Dhahran • Eastern Province", "الظهران • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.TOURISM, GeoPoint(26.3358, 50.1211), "EITH3131", listOf("ithra", "aramco center")),
+        SaudiPlace("tour_rijal_almaa", "Rijal Almaa Heritage Village", "قرية رجال ألمع التراثية", "Asir Mountains • Near Abha", "جبال عسير • قرب أبها", "Asir", "عسير", PlaceCategory.TOURISM, GeoPoint(18.2133, 42.2731), "ARJL6344", listOf("asir heritage")),
+
+        // === POPULAR SAUDI DISTRICTS & NEIGHBORHOODS (100% OFFLINE) ===
+        SaudiPlace("dist_narjis", "Al Narjis District", "حي النرجس", "North Riyadh • Anas Bin Malik Rd", "شمال الرياض • طريق أنس بن مالك", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.8425, 46.6520), "RNRJ1332", listOf("narjis", "النرجس", "anas bin malik")),
+        SaudiPlace("dist_malqa", "Al Malqa District", "حي الملقا", "North Riyadh • King Salman Rd", "شمال الرياض • طريق الملك سلمان", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.8055, 46.6085), "RMLQ1352", listOf("malqa", "الملقا")),
+        SaudiPlace("dist_yasmin", "Al Yasmin District", "حي الياسمين", "North Riyadh • Olaya North", "شمال الرياض • العليا شمال", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.8235, 46.6410), "RYSM1332", listOf("yasmin", "الياسمين")),
+        SaudiPlace("dist_hittin", "Hittin District", "حي حطين", "North-West Riyadh • Boulevard", "شمال غرب الرياض • البوليفارد", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.7645, 46.5985), "RHTN1351", listOf("hittin", "حطين")),
+        SaudiPlace("dist_sahafah", "Al Sahafah District", "حي الصحافة", "North Riyadh • King Fahd Rd", "شمال الرياض • طريق الملك فهد", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.7920, 46.6455), "RSHF1331", listOf("sahafah", "الصحافة")),
+        SaudiPlace("dist_arid", "Al Arid District", "حي العارض", "Far North Riyadh • King Abdulaziz Rd", "أقصى شمال الرياض • طريق الملك عبدالعزيز", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.8725, 46.6150), "RARD1334", listOf("arid", "العارض")),
+        SaudiPlace("dist_olaya", "Al Olaya District", "حي العليا", "Central Riyadh • Business Core", "وسط الرياض • قلب الأعمال", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.6980, 46.6850), "ROLY1221", listOf("olaya", "العليا")),
+        SaudiPlace("dist_qurtubah", "Qurtubah District", "حي قرطبة", "North-East Riyadh • Airport Corridor", "شمال شرق الرياض • محور المطار", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.8125, 46.7365), "RQRT1324", listOf("qurtubah", "قرطبة")),
+        SaudiPlace("dist_laban", "Daharat Laban District", "حي ظهرة لبن", "West Riyadh • Western Ring Rd", "غرب الرياض • الدائري الغربي", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.6345, 46.5515), "RLBN1378", listOf("laban", "لبن", "ظهرة لبن")),
+        SaudiPlace("dist_batha", "Al Batha", "البطحاء", "Historic Downtown • Riyadh", "وسط الرياض التجاري", "Riyadh", "الرياض", PlaceCategory.DISTRICT, GeoPoint(24.6336, 46.7165), "RBTH1265", listOf("batha", "البطحاء")),
+        SaudiPlace("dist_jed_hamra", "Al Hamra District — Jeddah", "حي الحمراء — جدة", "Red Sea Corniche • Jeddah", "كورنيش جدة • الحمراء", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.5168, 39.1665), "JHAM2321", listOf("hamra jeddah", "الحمراء جدة")),
+        SaudiPlace("dist_jed_rawdah", "Al Rawdah District — Jeddah", "حي الروضة — جدة", "Central Jeddah • Tahlia St", "وسط جدة • شارع التحلية", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.5640, 39.1585), "JRWD2343", listOf("rawdah jeddah", "التحلية جدة")),
+        SaudiPlace("dist_jed_obhur", "Obhur North — Jeddah", "أبحر الشمالية — جدة", "North Jeddah Coast", "شمال جدة الساحلي", "Makkah", "مكة المكرمة", PlaceCategory.DISTRICT, GeoPoint(21.7510, 39.0915), "JOBH2381", listOf("obhur", "أبحر")),
+        SaudiPlace("dist_dam_shati", "Al Shati District — Dammam", "حي الشاطئ — الدمام", "Dammam Corniche • Eastern Province", "كورنيش الدمام • الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.DISTRICT, GeoPoint(26.4585, 50.1180), "ESHT3241", listOf("shati dammam", "الشاطئ الدمام")),
+        SaudiPlace("dist_khobar_corniche", "Al Khobar Waterfront", "واجهة الخبر البحرية", "Corniche Rd • Al Khobar", "طريق الكورنيش • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.DISTRICT, GeoPoint(26.2905, 50.2190), "EKHB3441", listOf("khobar corniche", "واجهة الخبر"))
+    ) + SaudiProvincesGazetteer.allProvincesAndTowns +
+        RiyadhMetroData.allStations.distinctBy { it.second.nameEn }.map { (line, st) ->
+            SaudiPlace(
+                id = "metro_station_${st.id}",
+                nameEn = "${st.nameEn} Metro Station",
+                nameAr = "محطة مترو ${st.nameAr}",
+                subtitleEn = "${line.nameEn} • Riyadh Metro",
+                subtitleAr = "${line.nameAr} • مترو الرياض",
+                regionEn = "Riyadh",
+                regionAr = "الرياض",
+                category = PlaceCategory.RAILWAY,
+                location = st.location,
+                aliases = listOf("metro", "مترو", "metro ${line.number}", "قطار الرياض", st.nameEn, st.nameAr)
+            )
+        } +
+        RiyadhBusData.lines.map { bus ->
+            val anchor = bus.stops.first()
+            SaudiPlace(
+                id = "riyadh_bus_${bus.routeNumber}",
+                nameEn = "Riyadh Bus ${bus.routeNumber} — ${anchor.nameEn}",
+                nameAr = "حافلة الرياض ${bus.routeNumber} — ${anchor.nameAr}",
+                subtitleEn = bus.corridorEn,
+                subtitleAr = bus.corridorAr,
+                regionEn = "Riyadh",
+                regionAr = "الرياض",
+                category = PlaceCategory.RAILWAY,
+                location = anchor.location,
+                aliases = listOf(bus.routeNumber, "bus ${bus.routeNumber}", "حافلة ${bus.routeNumber}", "باص ${bus.routeNumber}", "rcrc") +
+                    bus.stops.flatMap { listOf(it.nameEn, it.nameAr) }
+            )
+        }
+
+    val knownSpeedCameras: List<SaudiSpeedCamera>
+        get() = SaudiProvincesGazetteer.knownSpeedCameras
+
+    /**
+     * Categories rendered directly on the street map as interactive tappable badges.
+     */
+    val mapPoiCategories: Set<PlaceCategory> = setOf(
+        PlaceCategory.MALL,
+        PlaceCategory.HOTEL,
+        PlaceCategory.MOSQUE,
+        PlaceCategory.HOSPITAL,
+        PlaceCategory.FUEL
+    )
+
+    val mapPoiPlaces: List<SaudiPlace> by lazy {
+        allPlaces.filter { it.category in mapPoiCategories }
+    }
+
+    // Real 3D Landmark & Urban District Building Footprints for Mode A 3D Navigation
+    val buildings3D: List<BuildingFootprint3D> = listOf(
+        BuildingFootprint3D("b_kingdom", "Kingdom Centre", "برج المملكة", GeoPoint(24.7113, 46.6744), 75.0, 55.0, 302.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_faisaliyah", "Al Faisaliyah Tower", "برج الفيصلية", GeoPoint(24.6905, 46.6853), 65.0, 65.0, 267.0, 0xFFC59632),
+        BuildingFootprint3D("b_kafd_pif", "PIF Tower KAFD", "برج صندوق الاستثمارات العامة", GeoPoint(24.7648, 46.6410), 70.0, 70.0, 385.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_kafd_2", "KAFD Parcel 3.04", "مركز الملك عبدالله المالي", GeoPoint(24.7670, 46.6435), 55.0, 55.0, 210.0, 0xFFC59632),
+        BuildingFootprint3D("b_kafd_3", "KAFD CMA Tower", "برج هيئة السوق المالية", GeoPoint(24.7628, 46.6392), 58.0, 58.0, 240.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_olaya_1", "Olaya Towers", "أبراج العليا", GeoPoint(24.6980, 46.6820), 50.0, 45.0, 170.0, 0xFFC59632),
+        BuildingFootprint3D("b_olaya_2", "Al Rajhi Tower", "برج الراجحي", GeoPoint(24.7180, 46.6710), 52.0, 48.0, 205.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_majdoul", "Burj Al Majdoul", "برج مجدول", GeoPoint(24.7458, 46.6525), 55.0, 55.0, 244.0, 0xFFC59632),
+        BuildingFootprint3D("b_clock_tower", "Makkah Clock Royal Tower", "برج ساعة مكة الملكي", GeoPoint(21.4187, 39.8261), 95.0, 95.0, 601.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_haram_north", "Grand Mosque Expansion", "توسعة المسجد الحرام", GeoPoint(21.4252, 39.8258), 160.0, 120.0, 75.0, 0xFFC59632),
+        BuildingFootprint3D("b_jed_headquarters", "Headquarters Business Park", "برج الهيدكوارترز", GeoPoint(21.6050, 39.1086), 60.0, 50.0, 240.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_jed_aljawharah", "Al Jawharah Tower", "برج الجوهرة", GeoPoint(21.5880, 39.1105), 50.0, 50.0, 187.0, 0xFFC59632),
+        BuildingFootprint3D("b_madinah_haram", "Prophet's Mosque Complex", "المسجد النبوي الشريف", GeoPoint(24.4672, 39.6112), 180.0, 150.0, 85.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_ithra", "Ithra Cultural Center", "مركز إثراء", GeoPoint(26.3358, 50.1211), 90.0, 70.0, 90.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_khobar_water", "Khobar Waterfront Towers", "أبراج واجهة الخبر", GeoPoint(26.2905, 50.2190), 55.0, 45.0, 145.0, 0xFFC59632),
+        BuildingFootprint3D("b_maraya", "Maraya Mirrored Hall", "قاعة مرايا", GeoPoint(26.6876, 37.9682), 97.0, 97.0, 26.0, 0xFFC59632)
+    )
+}

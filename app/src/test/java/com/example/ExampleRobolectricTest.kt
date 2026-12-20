@@ -1,0 +1,523 @@
+package com.example
+
+import android.content.Context
+import android.location.Location
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.core.app.ApplicationProvider
+import com.example.engine.SaudiLocationEngine
+import com.example.model.GpsSignalState
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi") // Standard modern Android phone viewport for Robolectric 4.16.1
+class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun `app name resource matches Saudi GPS`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Saudi GPS", context.getString(R.string.app_name))
+    }
+
+    @Test
+    fun `gps engine never fabricates location and processes real location updates accurately`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SaudiLocationEngine(context)
+
+        assertNull(engine.telemetry.value.rawLocation)
+        assertEquals(GpsSignalState.PERMISSION_REQUIRED, engine.telemetry.value.signalState)
+
+        val realFix = Location("gps").apply {
+            latitude = 24.7648
+            longitude = 46.6410
+            accuracy = 8.5f
+            speed = 15.0f
+            altitude = 612.0
+            bearing = 45.0f
+        }
+        engine.handleRealLocation(realFix)
+
+        val telemetry = engine.telemetry.value
+        assertEquals(GpsSignalState.ACTIVE_FIX, telemetry.signalState)
+        assertEquals(24.7648, telemetry.rawLocation!!.latitude, 0.0001)
+        assertEquals(54f, telemetry.speedKmh ?: 0f, 0.5f)
+
+        // Verify displacement-based speed derivation when chipset omits hasSpeed()
+        val engine2 = SaudiLocationEngine(context)
+        val fix1 = Location("gps").apply {
+            latitude = 24.7000
+            longitude = 46.6700
+            accuracy = 6f
+            time = 100_000L
+        }
+        val fix2 = Location("gps").apply {
+            latitude = 24.7005 // ~55.6 meters north in 2 seconds -> ~27.8 m/s (~100 km/h)
+            longitude = 46.6700
+            accuracy = 6f
+            time = 102_000L
+        }
+        engine2.handleRealLocation(fix1)
+        engine2.handleRealLocation(fix2)
+        val derivedKmh = engine2.telemetry.value.speedKmh ?: 0f
+        assertTrue("Derived speed from displacement should be ~90-110 km/h, was $derivedKmh", derivedKmh in 85f..115f)
+    }
+
+    @Test
+    fun `Arabic-first Royal Emerald UI, offline Saudi malls, 3D arrow HUD with speedometer and reroute, and keyless Arabic voice work smoothly`() {
+        composeRule.waitForIdle()
+
+        // 1. Full-screen street-level Map tab is shown with 2D/3D toggle, Riyadh Metro Transit toggle & offline Nearby strip
+        composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("saudi_interactive_map").assertIsDisplayed()
+        composeRule.onNodeWithTag("nearby_poi_filter_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("map_2d_3d_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("map_2d_3d_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("map_transit_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // 2. Tap offline Nearby Malls filter -> displays nearby Saudi malls carousel -> toggle off
+        composeRule.onNodeWithTag("poi_filter_mall").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nearby_poi_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("poi_filter_mall").performClick()
+        composeRule.waitForIdle()
+
+        // 3. Tap anywhere on the map to drop a pin
+        composeRule.onNodeWithTag("saudi_interactive_map").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dropped_pin_card").assertIsDisplayed()
+
+        // 4. Tap Directions -> inline route preview shows all 5 transport modes & Arrival Time -> Start HUD (NO bell+ button!)
+        composeRule.onNodeWithTag("pin_navigate_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("start_navigation_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("inline_route_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("transport_mode_switcher").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_driving").assertExists()
+        composeRule.onNodeWithTag("mode_walking").assertExists()
+        composeRule.onNodeWithTag("mode_cycling").assertExists()
+        composeRule.onNodeWithTag("route_arrival_time_0", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("start_navigation_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("active_driving_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_bottom_eta_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_speed_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_arrival_time").assertIsDisplayed()
+        // Bell-plus (ring plus) button must be completely removed
+        composeRule.onNodeWithTag("hud_report_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hud_reroute_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_expand_steps_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_expand_steps_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("exit_navigation_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag("nav_tab_real_life").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 5. Real Life tab -> Mode A 3D & Mode B Satellite
+        composeRule.onNodeWithTag("nav_tab_real_life").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("real_life_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("reallife_mode_satellite").performClick()
+        composeRule.waitForIdle()
+
+        // 6. Saved & Offline Regions tab: 4 quick slots + bottom-right '+' Pin-on-Map modal
+        composeRule.onNodeWithTag("nav_tab_saved").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saved_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_slot_home").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_slot_work").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_add_fab").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saved_pin_modal").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_pin_name_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_pin_done_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_pin_cancel_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saved_tab_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_regions_list").assertIsDisplayed()
+
+        // 7. Settings tab shows Realistic Mode toggle, free voice style presets, offline voice picker & Radar/Crash test buttons
+        composeRule.onNodeWithTag("nav_tab_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("setting_realistic_mode_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("test_camera_chime_button"))
+        composeRule.onNodeWithTag("voice_preset_google_arabic_male").assertIsDisplayed()
+        composeRule.onNodeWithTag("voice_preset_clear").assertIsDisplayed()
+        composeRule.onNodeWithTag("voice_preset_deep_male").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("voice_option_auto").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_arabic_voice_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_camera_chime_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_hazard_chime_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("lang_en"))
+        composeRule.onNodeWithTag("lang_en").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lang_ar").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `voice engine assigns distinct chimes, suppresses narrator voice for speed radar, and loads boosted one-shot radar WAV`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = com.example.engine.VoiceGuidanceEngine(context)
+        try {
+            val mapped = com.example.model.HazardType.entries.associateWith { engine.soundProfileFor(it) }
+            assertEquals(com.example.engine.AlertSoundProfile.SPEED_CAMERA_RADAR, mapped[com.example.model.HazardType.SPEED_CAMERA])
+            assertEquals(com.example.engine.AlertSoundProfile.CRASH_ALERT, mapped[com.example.model.HazardType.CRASH])
+            assertEquals(com.example.engine.AlertSoundProfile.SLOWDOWN_TRAFFIC, mapped[com.example.model.HazardType.SLOWDOWN])
+            assertEquals(com.example.engine.AlertSoundProfile.CONSTRUCTION_WORK, mapped[com.example.model.HazardType.CONSTRUCTION])
+            assertEquals(com.example.engine.AlertSoundProfile.LANE_CLOSURE_WARN, mapped[com.example.model.HazardType.LANE_CLOSURE])
+            assertEquals(
+                "All 5 road alerts must have strictly distinct chime profiles",
+                5,
+                mapped.values.toSet().size
+            )
+            // Speed radar MUST NOT trigger voice narration — only the sharp one-shot beep
+            assertFalse("Speed camera must suppress narrator voice", engine.shouldSpeakForHazard(com.example.model.HazardType.SPEED_CAMERA))
+            assertTrue("Crash alert allows narrator voice", engine.shouldSpeakForHazard(com.example.model.HazardType.CRASH))
+
+            // Bundled exact video radar beep WAV resource must load valid boosted mono 16-bit PCM samples
+            val radarClip = engine.loadRadarWavClip()
+            assertNotNull("R.raw.radar_alert_beep must parse cleanly", radarClip)
+            assertEquals(22_050, radarClip!!.sampleRate)
+            assertTrue("Radar clip should contain ~0.75s of PCM audio", radarClip.samples.size in 8_000..30_000)
+            val peak = radarClip.samples.maxOf { kotlin.math.abs(it.toInt()) }
+            assertTrue("Boosted radar beep must have loud peak >= 24000, was $peak", peak >= 24_000)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `on-route alerts strictly snap inside the route within 600m ahead and ignore side-street cameras`() {
+        // Straight 1.5 km north-south route along Riyadh corridor
+        val routeGeom = (0..15).map { i ->
+            com.example.model.GeoPoint(24.7000 + i * 0.0009, 46.6700) // ~100m per step
+        }
+        val dest = com.example.model.SaudiPlace(
+            id = "dest_test",
+            nameEn = "Test Dest",
+            nameAr = "وجهة اختبار",
+            subtitleEn = "Riyadh",
+            subtitleAr = "الرياض",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = com.example.model.PlaceCategory.DISTRICT,
+            location = routeGeom.last()
+        )
+        val route = com.example.model.NavigationRoute(
+            id = "r_test",
+            originName = "Start",
+            destination = dest,
+            geometry = routeGeom,
+            steps = emptyList(),
+            totalDistanceMeters = 1500.0,
+            totalDurationSeconds = 90.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.OFFLINE_SAUDI_GRAPH
+        )
+        val driverPos = com.example.model.GeoPoint(24.7000, 46.6700)
+
+        val cameras = listOf(
+            // 1. On-route camera ~300m ahead, 12m off centerline -> MUST appear snapped onto route!
+            com.example.model.SaudiSpeedCamera("cam_on_route", "طريق الملك فهد", "King Fahd Rd", 100, com.example.model.GeoPoint(24.7027, 46.67012)),
+            // 2. Side-street camera ~300m ahead but ~110m laterally off route -> MUST be rejected!
+            com.example.model.SaudiSpeedCamera("cam_side_street", "شارع جانبي", "Side Street", 60, com.example.model.GeoPoint(24.7027, 46.6711)),
+            // 3. Far on-route camera ~900m ahead (> 600m threshold) -> MUST be rejected!
+            com.example.model.SaudiSpeedCamera("cam_too_far", "طريق الملك فهد", "King Fahd Rd", 100, com.example.model.GeoPoint(24.7081, 46.6700))
+        )
+
+        val alerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = route,
+            currentLocation = driverPos,
+            reports = emptyList(),
+            maxForwardMeters = 600.0,
+            maxLateralMeters = 45.0,
+            speedCameras = cameras
+        )
+        assertEquals("Only the single on-route camera within 600m should appear", 1, alerts.size)
+        val alert = alerts.first()
+        assertEquals("cam_on_route", alert.id)
+        assertTrue("Alert forward distance should be ~300m", alert.forwardDistanceMeters in 250.0..350.0)
+        // Snapped location must lie directly on the route meridian (longitude == 46.6700)
+        assertEquals(46.6700, alert.snappedLocation.longitude, 0.00002)
+    }
+
+    @Test
+    fun `road-class traffic keeps tight residential streets blue and flags real highway slowdowns or on-route crashes`() {
+        val geom = listOf(
+            com.example.model.GeoPoint(24.7100, 46.6700),
+            com.example.model.GeoPoint(24.7120, 46.6700),
+            com.example.model.GeoPoint(24.7140, 46.6700),
+            com.example.model.GeoPoint(24.7160, 46.6700)
+        )
+        // Tight local street at 22 km/h (250m in 41s) MUST remain CLEAR_BLUE
+        val tightStreetSteps = listOf(
+            com.example.model.RouteStep(
+                instructionEn = "Turn right onto Street 417",
+                instructionAr = "انعطف يميناً إلى شارع رقم 417",
+                roadNameEn = "Street 417",
+                roadNameAr = "شارع رقم 417",
+                maneuver = com.example.model.ManeuverType.TURN_RIGHT,
+                distanceMeters = 250.0,
+                durationSeconds = 41.0,
+                location = geom[1]
+            )
+        )
+        val tightSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(geom, tightStreetSteps, emptyList())
+        assertTrue(
+            "Tight local streets must stay Clear Blue (no false traffic)",
+            tightSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE }
+        )
+
+        // Major arterial slowdown (1200m at 11 km/h = 392s) MUST flag HEAVY_RED
+        val jammedHighwaySteps = listOf(
+            com.example.model.RouteStep(
+                instructionEn = "Continue on King Fahd Road",
+                instructionAr = "استمر على طريق الملك فهد",
+                roadNameEn = "King Fahd Road",
+                roadNameAr = "طريق الملك فهد",
+                maneuver = com.example.model.ManeuverType.STRAIGHT,
+                distanceMeters = 1200.0,
+                durationSeconds = 392.0,
+                location = geom[1]
+            )
+        )
+        val highwaySpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(geom, jammedHighwaySteps, emptyList())
+        assertTrue(
+            "True highway jam must produce a HEAVY_RED traffic span",
+            highwaySpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED }
+        )
+    }
+
+    @Test
+    fun `complete 34-line Riyadh Bus network, multimodal transit legs, and expanded Saudi offline search work offline`() {
+        val expectedBusNumbers = setOf(
+            "7", "8", "9", "10", "11", "16", "17",
+            "150", "151", "160", "170", "180", "230", "231", "250",
+            "340", "341", "342", "350", "430", "540", "660", "680", "730",
+            "925", "928", "936", "940", "941", "951", "952", "953", "980", "984"
+        )
+        val actualBusNumbers = com.example.data.saudi.RiyadhBusData.lines.map { it.routeNumber }.toSet()
+        assertEquals("All 34 RCRC Riyadh Bus lines must be bundled offline", expectedBusNumbers, actualBusNumbers)
+
+        // Verify offline search finds Riyadh Metro stations, Riyadh districts, and bus routes with Arabic normalization
+        val searchEngine = com.example.engine.SaudiPlaceSearchEngine()
+        val districtHits = searchEngine.searchOffline("النرجس")
+        assertTrue("Offline search should find Riyadh Al Narjis district", districtHits.isNotEmpty())
+        val busHits = searchEngine.searchOffline("231")
+        assertTrue("Offline search should find Riyadh Bus 231 corridor", busHits.isNotEmpty())
+
+        // Verify offline multimodal Transit & Bus routing generates rich transitLegs
+        val routingEngine = com.example.engine.HybridRoutingEngine()
+        val origin = com.example.model.GeoPoint(24.7880, 46.6950) // Al Narjis / Othman bin Affan
+        val olayaPlace = com.example.data.saudi.SaudiAtlasData.allPlaces.first {
+            it.nameEn.contains("Kingdom", ignoreCase = true)
+        }
+
+        val transitRoutes = kotlinx.coroutines.runBlocking {
+            routingEngine.calculateRoutes(
+                origin = origin,
+                originName = "Al Narjis",
+                destination = olayaPlace,
+                options = com.example.model.RouteOptions(transportMode = com.example.model.TransportMode.TRANSIT),
+                allowOnline = false
+            )
+        }
+        assertTrue("Transit mode must return offline multimodal routes", transitRoutes.isNotEmpty())
+        assertTrue("Transit route must populate structured transitLegs", transitRoutes.first().transitLegs.size >= 2)
+
+        val busRoutes = kotlinx.coroutines.runBlocking {
+            routingEngine.calculateRoutes(
+                origin = origin,
+                originName = "Al Narjis",
+                destination = olayaPlace,
+                options = com.example.model.RouteOptions(transportMode = com.example.model.TransportMode.BUS),
+                allowOnline = false
+            )
+        }
+        assertTrue("Bus mode must return offline Riyadh Bus routes", busRoutes.isNotEmpty())
+        assertTrue(
+            "Bus route must include at least one BUS leg from the 34-line RCRC network",
+            busRoutes.first().transitLegs.any { it.type == com.example.model.TransitLegType.BUS }
+        )
+    }
+
+    @Test
+    fun `GPU 3D flat-to-screen matrix matches MapProjector projectWorld with zero pixel drift across bearings`() {
+        val center = com.example.model.GeoPoint(24.7136, 46.6753)
+        val viewport = androidx.compose.ui.geometry.Size(1080f, 2200f)
+        val tileSizePx = 468.0
+        val outMatrix = android.graphics.Matrix()
+        val scratchPersp = android.graphics.Matrix()
+        val values = FloatArray(9)
+
+        val testOffsets = listOf(
+            0.0 to 0.0,
+            -0.5 to -0.5,
+            0.75 to -1.25,
+            -1.0 to 0.6,
+            0.4 to 0.4
+        )
+        val configs = listOf(
+            Triple(0f, 0f, false),
+            Triple(0f, 48f, true),
+            Triple(90f, 48f, true),
+            Triple(180f, 48f, true),
+            Triple(270f, 52f, false)
+        )
+
+        for ((bearing, tilt, isNavigating) in configs) {
+            val projector = com.example.ui.map.MapProjector(
+                center = center,
+                zoom = 16.5,
+                bearingDeg = bearing,
+                tiltDeg = tilt,
+                viewport = viewport,
+                isNavigating = isNavigating,
+                tileSizePx = tileSizePx
+            )
+            projector.fillFlatToScreenMatrix(outMatrix, scratchPersp, values)
+            val m = FloatArray(9)
+            outMatrix.getValues(m)
+
+            for ((dwx, dwy) in testOffsets) {
+                val wx = projector.centerWorldX + dwx
+                val wy = projector.centerWorldY + dwy
+                val expected = projector.projectWorld(wx, wy)
+
+                val dx = (dwx * tileSizePx).toFloat()
+                val dy = (dwy * tileSizePx).toFloat()
+                // Evaluate the exact 3x3 homogeneous GPU transform that Android Skia Canvas.concat executes
+                val w = m[6] * dx + m[7] * dy + m[8]
+                val projX = (m[0] * dx + m[1] * dy + m[2]) / w
+                val projY = (m[3] * dx + m[4] * dy + m[5]) / w
+
+                assertEquals(
+                    "X mismatch at bearing=$bearing tilt=$tilt offset=($dwx,$dwy)",
+                    expected.x,
+                    projX,
+                    0.05f
+                )
+                assertEquals(
+                    "Y mismatch at bearing=$bearing tilt=$tilt offset=($dwx,$dwy)",
+                    expected.y,
+                    projY,
+                    0.05f
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `keyless OSM street tiles, natural Google Arabic male voice, residential street traffic guard, small turns, and street-grid walk legs work cleanly`() {
+        // 1. Regular mode must use 100% keyless OSM Standard (maxZoom 19) with OSM France fallback (zero Carto API key!)
+        val regularProvider = com.example.engine.OsmStandardStreetTileProvider
+        assertEquals("osm_standard_street", regularProvider.id)
+        assertEquals(19, regularProvider.maxZoom)
+        assertTrue(
+            "Regular mode primary tile URL should point to keyless OpenStreetMap Standard",
+            regularProvider.tileUrl(16, 41256, 28162).contains("tile.openstreetmap.org")
+        )
+        assertFalse(
+            "Regular mode must never point to API-key-gated Carto",
+            regularProvider.tileUrl(16, 41256, 28162).contains("cartocdn")
+        )
+        assertTrue(
+            "Regular mode fallback tile URL should point to keyless OSM France",
+            regularProvider.fallbackTileUrl(16, 41256, 28162).contains("tile.openstreetmap.fr/osmfr")
+        )
+
+        // 2. Authentic Google Arabic Male voice must use natural 1.0f pitch (zero downward distortion)
+        assertEquals(1.0f, com.example.model.VoiceStylePreset.GOOGLE_ARABIC_MALE.pitch, 0.001f)
+        assertEquals(1.0f, com.example.model.VoiceStylePreset.GOOGLE_ARABIC_MALE.rate, 0.001f)
+
+        // 3. Local residential numbered street (e.g., شارع رقم 492 / طريق 417) must NEVER get false yellow/red traffic
+        val residentialPolyline = listOf(
+            com.example.model.GeoPoint(24.8120, 46.6310),
+            com.example.model.GeoPoint(24.8135, 46.6310),
+            com.example.model.GeoPoint(24.8150, 46.6310),
+            com.example.model.GeoPoint(24.8150, 46.6350)
+        )
+        val residentialSteps = listOf(
+            com.example.model.RouteStep(
+                maneuver = com.example.model.ManeuverType.DEPART,
+                instructionAr = "انطلق عبر شارع رقم 492",
+                instructionEn = "Head north on Street 492",
+                roadNameAr = "شارع رقم 492",
+                roadNameEn = "Street 492",
+                distanceMeters = 520.0,
+                durationSeconds = 95.0,
+                location = residentialPolyline.first()
+            ),
+            com.example.model.RouteStep(
+                maneuver = com.example.model.ManeuverType.TURN_RIGHT,
+                instructionAr = "اتجه يميناً نحو طريق 417",
+                instructionEn = "Turn right onto Route 417",
+                roadNameAr = "طريق 417",
+                roadNameEn = "Route 417",
+                distanceMeters = 480.0,
+                durationSeconds = 85.0,
+                location = residentialPolyline[2]
+            )
+        )
+        val spans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = residentialPolyline,
+            steps = residentialSteps,
+            activeReports = emptyList()
+        )
+        assertTrue(
+            "Residential numbered streets must remain CLEAR_BLUE without real incident reports",
+            spans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE }
+        )
+
+        // 4. Short residential small turns (e.g., 25m TURN_RIGHT & SLIGHT_LEFT) must NEVER be collapsed
+        val routingEngine = com.example.engine.HybridRoutingEngine()
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first { it.nameEn.contains("Kingdom", ignoreCase = true) }
+        val smallTurnSteps = listOf(
+            com.example.model.RouteStep("Start", "انطلق", "Street 492", "شارع رقم 492", com.example.model.ManeuverType.DEPART, 90.0, 15.0, residentialPolyline[0]),
+            com.example.model.RouteStep("Turn right", "اتجه يميناً", "Street 417", "شارع رقم 417", com.example.model.ManeuverType.TURN_RIGHT, 25.0, 6.0, residentialPolyline[1]),
+            com.example.model.RouteStep("Keep left", "الزم اليسار", "Al Narjis Ln", "شارع النرجس", com.example.model.ManeuverType.SLIGHT_LEFT, 22.0, 5.0, residentialPolyline[2]),
+            com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, residentialPolyline[3])
+        )
+        val preserved = routingEngine.collapseRedundantSteps(smallTurnSteps, dest)
+        assertEquals("All distinct small turns must be preserved", 4, preserved.size)
+
+        // 5. Offline Transit walk legs must follow orthogonal street-grid geometry (>= 3 points), never a bare 2-point diagonal chord
+        val origin = com.example.model.GeoPoint(24.8210, 46.6390)
+        val routes = kotlinx.coroutines.runBlocking {
+            routingEngine.calculateRoutes(
+                origin = origin,
+                originName = "Al Narjis",
+                destination = dest,
+                options = com.example.model.RouteOptions(transportMode = com.example.model.TransportMode.TRANSIT),
+                allowOnline = false
+            )
+        }
+        val firstWalkLeg = routes.firstOrNull()?.transitLegs?.firstOrNull { it.type == com.example.model.TransitLegType.WALK }
+        assertTrue(
+            "Transit walk leg should contain multi-point street-aligned geometry instead of a 2-point diagonal line",
+            firstWalkLeg == null || firstWalkLeg.points.size >= 3
+        )
+    }
+}

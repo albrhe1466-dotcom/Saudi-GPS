@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Auto Day/Night Royal Saudi Emerald & Warm Gold Car App Colors (Night Cockpit) -->
+    <color name="car_royal_emerald">#FF108562</color>
+    <color name="car_royal_emerald_dark">#FF063A2B</color>
+    <color name="car_warm_gold">#FFE5BD64</color>
+    <color name="car_warm_gold_dark">#FFB88824</color>
+</resources>

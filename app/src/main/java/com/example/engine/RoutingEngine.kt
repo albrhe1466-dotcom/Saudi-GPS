@@ -1,0 +1,1214 @@
+package com.example.engine
+
+import com.example.data.saudi.RiyadhBusData
+import com.example.data.saudi.RiyadhBusLine
+import com.example.data.saudi.RiyadhMetroData
+import com.example.data.saudi.RiyadhMetroLine
+import com.example.data.saudi.RiyadhMetroStation
+import com.example.data.saudi.SaudiRoadGraph
+import com.example.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+interface RoutingProvider {
+    suspend fun calculateRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions,
+        allowOnline: Boolean
+    ): List<NavigationRoute>
+}
+
+/**
+ * 5-Mode Hybrid Saudi Routing Engine (100% API-Key-Free):
+ * - Car (DRIVING): Dedicated FOSSGIS car router + Saudi time-of-day traffic speed factor.
+ * - Walk (WALKING): Dedicated FOSSGIS pedestrian router + strict human walking speed guard (~4.7 km/h).
+ * - Bike (CYCLING): Dedicated FOSSGIS bicycle router + strict cycling speed guard (~15.8 km/h).
+ * - Metro / Train (TRANSIT): Real 6-line Riyadh Metro + Riyadh Bus feeder multimodal router
+ *   (Blue, Red, Orange, Yellow to Airport, Green, Purple) + intercity Saudi rail timing.
+ * - Bus (BUS): Full 34-route RCRC Riyadh Bus network router (7–17, 150–730, 925–984) + Saudi Bus fallback.
+ *
+ * Also cleans and collapses raw OSM/OSRM turn steps so "Turn right onto Road" and repeated
+ * "492, 492, 492" segments NEVER appear.
+ */
+class HybridRoutingEngine : RoutingProvider {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    override suspend fun calculateRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions,
+        allowOnline: Boolean
+    ): List<NavigationRoute> = withContext(Dispatchers.IO) {
+        // 1. Dedicated 6-line Riyadh Metro & Multimodal Saudi Rail Transit Router (with real street-routed walk & bus legs!)
+        if (options.transportMode == TransportMode.TRANSIT) {
+            return@withContext buildMetroAndRailRoutes(origin, originName, destination, options, allowOnline)
+        }
+
+        // 2. Dedicated RCRC Riyadh Bus Network Router (34 memorized routes + real street walk & road geometry!)
+        if (options.transportMode == TransportMode.BUS &&
+            (RiyadhBusData.isInsideRiyadhBusArea(origin) || RiyadhBusData.isInsideRiyadhBusArea(destination.location))
+        ) {
+            val riyadhBusRoutes = buildRiyadhBusRoutes(origin, originName, destination, options, allowOnline)
+            if (riyadhBusRoutes.isNotEmpty()) {
+                return@withContext riyadhBusRoutes
+            }
+        }
+
+        // 3. Online true profile-separated routing (Car / Walk / Bike / Intercity Bus)
+        if (allowOnline) {
+            val onlineRoutes = runCatching {
+                fetchProfileAwareOnlineRoutes(origin, originName, destination, options)
+            }.getOrNull()
+            if (!onlineRoutes.isNullOrEmpty()) {
+                return@withContext onlineRoutes
+            }
+        }
+
+        // 3. Offline Saudi Road Graph fallback (strictly distinct durations per mode!)
+        SaudiRoadGraph.computeOfflineRoutes(origin, originName, destination, options)
+            .map { calibrateRouteDurationAndTraffic(it) }
+    }
+
+    /**
+     * Queries dedicated FOSSGIS profile servers (true car, foot, and bike graphs — never the
+     * car-only OSRM demo bug that gave 12 min for walking & cycling!), with OSRM car fallback
+     * + physics speed validation.
+     */
+    private fun fetchProfileAwareOnlineRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        val excludeParams = buildList {
+            if (options.avoidTolls && (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS)) {
+                add("toll")
+            }
+            if (options.avoidHighways && options.transportMode == TransportMode.DRIVING) {
+                add("motorway")
+            }
+        }.joinToString(",")
+        val excludeQuery = if (excludeParams.isNotEmpty()) "&exclude=$excludeParams" else ""
+        val coords = "${origin.longitude},${origin.latitude};${destination.location.longitude},${destination.location.latitude}"
+        val query = "?overview=full&geometries=geojson&steps=true&alternatives=true$excludeQuery"
+
+        val candidateUrls = when (options.transportMode) {
+            TransportMode.WALKING -> listOf(
+                "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords$query",
+                "https://router.project-osrm.org/route/v1/foot/$coords$query",
+                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+            )
+            TransportMode.CYCLING -> listOf(
+                "https://routing.openstreetmap.de/routed-bike/route/v1/bike/$coords$query",
+                "https://router.project-osrm.org/route/v1/bike/$coords$query",
+                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+            )
+            TransportMode.BUS -> listOf(
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$query",
+                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+            )
+            else -> listOf(
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$query",
+                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+            )
+        }
+
+        for (url in candidateUrls) {
+            val routes = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "SaudiGPS-Android/3.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string() ?: return@use emptyList()
+                    parseOsrmJson(body, originName, destination, options)
+                }
+            }.getOrNull()
+            if (!routes.isNullOrEmpty()) return routes
+        }
+        return emptyList()
+    }
+
+    internal fun parseOsrmJson(
+        jsonString: String,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        val root = JSONObject(jsonString)
+        if (root.optString("code") != "Ok") return emptyList()
+        val routesJson = root.optJSONArray("routes") ?: return emptyList()
+        val parsed = mutableListOf<NavigationRoute>()
+
+        for (i in 0 until routesJson.length()) {
+            val r = routesJson.getJSONObject(i)
+            val rawDist = r.optDouble("distance", 0.0)
+            val rawDur = r.optDouble("duration", 0.0)
+            val totalDist = if (rawDist.isFinite() && rawDist > 0.0) rawDist else 100.0
+
+            val geomObj = r.optJSONObject("geometry")
+            val coordsArr = geomObj?.optJSONArray("coordinates")
+            val geometry = mutableListOf<GeoPoint>()
+            if (coordsArr != null) {
+                for (c in 0 until coordsArr.length()) {
+                    val pair = coordsArr.getJSONArray(c)
+                    geometry.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
+                }
+            }
+
+            val rawSteps = mutableListOf<RouteStep>()
+            val legs = r.optJSONArray("legs")
+            if (legs != null) {
+                for (l in 0 until legs.length()) {
+                    val legSteps = legs.getJSONObject(l).optJSONArray("steps") ?: continue
+                    for (s in 0 until legSteps.length()) {
+                        val stepObj = legSteps.getJSONObject(s)
+                        val nameRaw = stepObj.optString("name").trim()
+                        val refRaw = stepObj.optString("ref").trim()
+                        val (cleanEnRoad, cleanArRoad) = sanitizeRoadName(nameRaw, refRaw)
+
+                        val stepDist = stepObj.optDouble("distance", 0.0)
+                        val stepDur = stepObj.optDouble("duration", 0.0)
+                        val manObj = stepObj.optJSONObject("maneuver")
+                        val manTypeStr = manObj?.optString("type").orEmpty()
+                        val modifier = manObj?.optString("modifier").orEmpty()
+                        val locArr = manObj?.optJSONArray("location")
+                        val stepLoc = if (locArr != null && locArr.length() >= 2) {
+                            GeoPoint(locArr.getDouble(1), locArr.getDouble(0))
+                        } else {
+                            destination.location
+                        }
+
+                        val maneuver = mapOsrmManeuver(manTypeStr, modifier)
+                        val (enText, arText) = buildInstruction(maneuver, cleanEnRoad, cleanArRoad, destination)
+                        rawSteps.add(
+                            RouteStep(
+                                instructionEn = enText,
+                                instructionAr = arText,
+                                roadNameEn = cleanEnRoad.ifBlank { destination.nameEn },
+                                roadNameAr = cleanArRoad.ifBlank { destination.nameAr },
+                                maneuver = maneuver,
+                                distanceMeters = stepDist,
+                                durationSeconds = stepDur,
+                                location = stepLoc
+                            )
+                        )
+                    }
+                }
+            }
+
+            val cleanSteps = collapseRedundantSteps(rawSteps, destination)
+
+            if (geometry.size >= 2) {
+                val baseRoute = NavigationRoute(
+                    id = "route_${options.transportMode.id}_${i}_${System.currentTimeMillis()}",
+                    originName = originName,
+                    destination = destination,
+                    geometry = geometry,
+                    steps = cleanSteps,
+                    totalDistanceMeters = totalDist,
+                    totalDurationSeconds = if (rawDur.isFinite() && rawDur > 0.0) rawDur else totalDist / 14.0,
+                    transportMode = options.transportMode,
+                    preference = options.preference,
+                    source = if (options.transportMode == TransportMode.BUS) {
+                        RouteSource.SAUDI_BUS_CORRIDOR
+                    } else {
+                        RouteSource.ONLINE_OSRM
+                    },
+                    hasTolls = false,
+                    hasHighways = !options.avoidHighways && options.transportMode == TransportMode.DRIVING,
+                    labelEn = routeVariantLabel(options.transportMode, i, isAr = false),
+                    labelAr = routeVariantLabel(options.transportMode, i, isAr = true),
+                    trafficSpans = SaudiRoadGraph.classifyTrafficSpans(geometry, cleanSteps, emptyList())
+                )
+                parsed.add(calibrateRouteDurationAndTraffic(baseRoute))
+            }
+        }
+
+        return when (options.preference) {
+            RoutePreference.SHORTEST -> parsed.sortedBy { it.totalDistanceMeters }
+            RoutePreference.SIMPLER -> parsed.sortedBy { it.steps.size }
+            RoutePreference.FASTEST -> parsed.sortedBy { it.totalDurationSeconds }
+        }
+    }
+
+    /**
+     * Real 6-Line Riyadh Metro & Intercity Saudi Rail Transit Router:
+     * - Inside Riyadh Metro bounds: finds optimal entry & exit stations across Blue (1), Red (2),
+     *   Orange (3), Yellow (4 — Airport), Green (5), and Purple (6) lines, computes true
+     *   walk + train wait + metro travel + interchange transfer + final walk duration!
+     * - Outside Riyadh: computes Saudi Rail (SAR / Haramain) + feeder transit route.
+     */
+    private data class StreetSubLeg(
+        val points: List<GeoPoint>,
+        val distanceMeters: Double,
+        val steps: List<RouteStep>
+    )
+
+    /**
+     * Routes a walking or bus sub-leg through real OpenStreetMap streets (routed-foot / routed-car)
+     * so pedestrians NEVER cut diagonally through people's houses and buses follow real Riyadh avenues!
+     */
+    private fun fetchRealStreetSubLeg(
+        waypoints: List<GeoPoint>,
+        isWalking: Boolean,
+        allowOnline: Boolean,
+        destinationPlace: SaudiPlace
+    ): StreetSubLeg {
+        if (waypoints.size < 2) {
+            return StreetSubLeg(waypoints, 0.0, emptyList())
+        }
+        if (allowOnline) {
+            val coords = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
+            val stepsFlag = if (isWalking) "true" else "false"
+            val query = "?overview=full&geometries=geojson&steps=$stepsFlag"
+            val urls = if (isWalking) {
+                listOf(
+                    "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords$query",
+                    "https://router.project-osrm.org/route/v1/foot/$coords$query",
+                    "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                )
+            } else {
+                listOf(
+                    "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$query",
+                    "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                )
+            }
+            for (url in urls) {
+                val parsed = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "SaudiGPS-Android/3.5")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val body = resp.body?.string() ?: return@use null
+                        val root = JSONObject(body)
+                        if (root.optString("code") != "Ok") return@use null
+                        val r = root.optJSONArray("routes")?.optJSONObject(0) ?: return@use null
+                        val dist = r.optDouble("distance", 0.0)
+                        val coordsArr = r.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return@use null
+                        val pts = ArrayList<GeoPoint>(coordsArr.length())
+                        for (c in 0 until coordsArr.length()) {
+                            val pair = coordsArr.getJSONArray(c)
+                            pts.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
+                        }
+                        if (pts.size < 2) return@use null
+
+                        val walkSteps = mutableListOf<RouteStep>()
+                        if (isWalking) {
+                            val legsArr = r.optJSONArray("legs")
+                            if (legsArr != null) {
+                                for (l in 0 until legsArr.length()) {
+                                    val legSteps = legsArr.getJSONObject(l).optJSONArray("steps") ?: continue
+                                    for (s in 0 until legSteps.length()) {
+                                        val stepObj = legSteps.getJSONObject(s)
+                                        val manObj = stepObj.optJSONObject("maneuver")
+                                        val manType = mapOsrmManeuver(
+                                            manObj?.optString("type").orEmpty(),
+                                            manObj?.optString("modifier").orEmpty()
+                                        )
+                                        if (manType == ManeuverType.ARRIVE) continue
+                                        val (enRoad, arRoad) = sanitizeRoadName(
+                                            stepObj.optString("name").trim(),
+                                            stepObj.optString("ref").trim()
+                                        )
+                                        val sDist = stepObj.optDouble("distance", 0.0)
+                                        val sDur = (sDist / 1.32).coerceAtLeast(5.0)
+                                        val locArr = manObj?.optJSONArray("location")
+                                        val loc = if (locArr != null && locArr.length() >= 2) {
+                                            GeoPoint(locArr.getDouble(1), locArr.getDouble(0))
+                                        } else pts.first()
+                                        val (enInstr, arInstr) = buildInstruction(manType, enRoad, arRoad, destinationPlace)
+                                        walkSteps.add(
+                                            RouteStep(
+                                                instructionEn = enInstr,
+                                                instructionAr = arInstr,
+                                                roadNameEn = enRoad.ifBlank { destinationPlace.nameEn },
+                                                roadNameAr = arRoad.ifBlank { destinationPlace.nameAr },
+                                                maneuver = manType,
+                                                distanceMeters = sDist,
+                                                durationSeconds = sDur,
+                                                location = loc
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        StreetSubLeg(
+                            points = pts,
+                            distanceMeters = if (dist > 0.0) dist else GeoMath.polylineLengthMeters(pts),
+                            steps = walkSteps
+                        )
+                    }
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+
+        // Offline fallback: build urban grid-aligned street segments instead of diagonal cutting across blocks
+        val fallbackPts = mutableListOf<GeoPoint>()
+        for (i in 0 until waypoints.lastIndex) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            if (fallbackPts.isEmpty()) fallbackPts.add(a)
+            val dLat = abs(b.latitude - a.latitude)
+            val dLon = abs(b.longitude - a.longitude)
+            if (dLat > 0.00025 && dLon > 0.00025) {
+                // Follow street-grid elbow rather than slicing diagonally through house blocks
+                val corner = GeoPoint(b.latitude, a.longitude)
+                fallbackPts.add(corner)
+            }
+            fallbackPts.add(b)
+        }
+        return StreetSubLeg(
+            points = fallbackPts,
+            distanceMeters = GeoMath.polylineLengthMeters(fallbackPts).coerceAtLeast(30.0),
+            steps = emptyList()
+        )
+    }
+
+    private fun buildMetroAndRailRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions,
+        allowOnline: Boolean
+    ): List<NavigationRoute> {
+        val inRiyadh = RiyadhMetroData.isInsideRiyadhMetroArea(origin) ||
+            RiyadhMetroData.isInsideRiyadhMetroArea(destination.location)
+
+        if (inRiyadh) {
+            val plan = RiyadhTransitPlanner.planMetroJourney(origin, destination.location)
+            if (plan != null && plan.metroSegments.isNotEmpty()) {
+                val primary = assemblePlannedMetroRoute(
+                    origin = origin,
+                    originName = originName,
+                    destination = destination,
+                    plan = plan,
+                    options = options,
+                    allowOnline = allowOnline
+                )
+                return listOf(primary)
+            }
+        }
+
+        // Intercity Saudi Rail (Haramain / SAR) fallback with realistic rail timing
+        val offlineBase = SaudiRoadGraph.computeOfflineRoutes(origin, originName, destination, options)
+        return offlineBase.mapIndexed { idx, route ->
+            val railDist = route.totalDistanceMeters
+            val railSpeedMps = if (railDist > 80_000.0) 44.0 else 15.5
+            val boardingWaitSec = if (railDist > 80_000.0) 900.0 else 360.0
+            val dur = (railDist / railSpeedMps + boardingWaitSec).coerceAtLeast(360.0)
+            route.copy(
+                totalDurationSeconds = dur,
+                transportMode = TransportMode.TRANSIT,
+                source = RouteSource.RIYADH_METRO_TRANSIT,
+                labelEn = if (idx == 0) "Saudi Rail & Metro" else "Alternative Rail Route",
+                labelAr = if (idx == 0) "مترو الرياض والقطار" else "مسار قطار بديل"
+            )
+        }
+    }
+
+    private fun assemblePlannedMetroRoute(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        plan: RiyadhTransitPlanner.MetroJourneyPlan,
+        options: RouteOptions,
+        allowOnline: Boolean
+    ): NavigationRoute {
+        val firstStation = plan.metroSegments.first().stations.first()
+        val lastStation = plan.metroSegments.last().stations.last()
+
+        val geometry = mutableListOf<GeoPoint>()
+        val steps = mutableListOf<RouteStep>()
+        val transitLegs = mutableListOf<TransitLeg>()
+        val walkSpeedMps = 1.32
+        val busSpeedMps = 7.4
+        var elapsedOffsetMin = 0
+        var accumulatedDistM = 0.0
+
+        fun appendWalkLeg(
+            from: GeoPoint,
+            to: GeoPoint,
+            titleEn: String,
+            titleAr: String,
+            stepEn: String,
+            stepAr: String,
+            roadEn: String,
+            roadAr: String,
+            isDepart: Boolean
+        ) {
+            if (GeoMath.distanceMeters(from, to) <= 45.0) {
+                if (geometry.isEmpty()) geometry.add(from)
+                return
+            }
+            val sub = fetchRealStreetSubLeg(
+                waypoints = listOf(from, to),
+                isWalking = true,
+                allowOnline = allowOnline,
+                destinationPlace = destination
+            )
+            geometry.addAll(sub.points)
+            accumulatedDistM += sub.distanceMeters
+            val dur = sub.distanceMeters / walkSpeedMps
+            if (sub.steps.isNotEmpty()) {
+                steps.addAll(sub.steps)
+            } else {
+                steps.add(
+                    RouteStep(
+                        instructionEn = stepEn,
+                        instructionAr = stepAr,
+                        roadNameEn = roadEn,
+                        roadNameAr = roadAr,
+                        maneuver = if (isDepart) ManeuverType.DEPART else ManeuverType.STRAIGHT,
+                        distanceMeters = sub.distanceMeters,
+                        durationSeconds = dur,
+                        location = from
+                    )
+                )
+            }
+            transitLegs.add(
+                TransitLeg(
+                    type = TransitLegType.WALK,
+                    badgeCode = "",
+                    badgeColorHex = 0xFF78909C,
+                    titleEn = titleEn,
+                    titleAr = titleAr,
+                    subtitleEn = "Walk ${GeoMath.formatDistance(sub.distanceMeters, DistanceUnit.KILOMETERS, AppLanguage.ENGLISH)}",
+                    subtitleAr = "المشي (${GeoMath.formatDistance(sub.distanceMeters, DistanceUnit.KILOMETERS, AppLanguage.ARABIC)})",
+                    distanceMeters = sub.distanceMeters,
+                    durationSeconds = dur,
+                    departureOffsetMinutes = elapsedOffsetMin,
+                    points = sub.points
+                )
+            )
+            elapsedOffsetMin += (dur / 60.0).roundToInt().coerceAtLeast(1)
+        }
+
+        fun appendBusSegment(seg: RiyadhTransitPlanner.BusRideSegment) {
+            val boardStop = seg.stops.first()
+            val alightStop = seg.stops.last()
+            val busSub = fetchRealStreetSubLeg(
+                waypoints = seg.stops.map { it.location },
+                isWalking = false,
+                allowOnline = allowOnline,
+                destinationPlace = destination
+            )
+            val rideM = busSub.distanceMeters.coerceAtLeast(500.0)
+            geometry.addAll(busSub.points)
+            accumulatedDistM += rideM
+            val rideDur = rideM / busSpeedMps + (seg.line.headwayMinutes * 30.0)
+            steps.add(
+                RouteStep(
+                    instructionEn = "Board Riyadh Bus ${seg.line.routeNumber} at ${boardStop.nameEn} to ${alightStop.nameEn} (${seg.stops.size} stops)",
+                    instructionAr = "اركب حافلة الرياض ${seg.line.routeNumber} من ${boardStop.nameAr} إلى ${alightStop.nameAr} (${seg.stops.size} محطات)",
+                    roadNameEn = "Bus ${seg.line.routeNumber}",
+                    roadNameAr = "حافلة ${seg.line.routeNumber}",
+                    maneuver = ManeuverType.STRAIGHT,
+                    distanceMeters = rideM,
+                    durationSeconds = rideDur,
+                    location = boardStop.location
+                )
+            )
+            transitLegs.add(
+                TransitLeg(
+                    type = TransitLegType.BUS,
+                    badgeCode = seg.line.routeNumber,
+                    badgeColorHex = seg.line.colorHex,
+                    titleEn = boardStop.nameEn,
+                    titleAr = boardStop.nameAr,
+                    subtitleEn = seg.line.corridorEn,
+                    subtitleAr = seg.line.corridorAr,
+                    alightingEn = alightStop.nameEn,
+                    alightingAr = alightStop.nameAr,
+                    stopCount = seg.stops.size.coerceAtLeast(2),
+                    distanceMeters = rideM,
+                    durationSeconds = rideDur,
+                    departureOffsetMinutes = elapsedOffsetMin,
+                    headwayMinutes = seg.line.headwayMinutes,
+                    points = busSub.points
+                )
+            )
+            elapsedOffsetMin += (rideDur / 60.0).roundToInt().coerceAtLeast(2)
+        }
+
+        // 1. Access leg: Feeder Bus -> Metro OR real-street Walk -> Nearest Optimal Metro Station
+        val feeder = plan.feederBus
+        if (feeder != null) {
+            val boardStop = feeder.stops.first()
+            val alightStop = feeder.stops.last()
+            appendWalkLeg(
+                from = origin,
+                to = boardStop.location,
+                titleEn = "Walk to ${boardStop.nameEn}",
+                titleAr = "المشي إلى ${boardStop.nameAr}",
+                stepEn = "Walk to ${boardStop.nameEn} Bus Stop",
+                stepAr = "امشِ إلى محطة حافلة ${boardStop.nameAr}",
+                roadEn = boardStop.nameEn,
+                roadAr = boardStop.nameAr,
+                isDepart = true
+            )
+            appendBusSegment(feeder)
+            appendWalkLeg(
+                from = alightStop.location,
+                to = firstStation.location,
+                titleEn = "Walk to ${firstStation.nameEn} Metro",
+                titleAr = "المشي إلى محطة مترو ${firstStation.nameAr}",
+                stepEn = "Transfer to ${firstStation.nameEn} Metro Station",
+                stepAr = "انتقل إلى محطة مترو ${firstStation.nameAr}",
+                roadEn = firstStation.nameEn,
+                roadAr = firstStation.nameAr,
+                isDepart = false
+            )
+        } else {
+            appendWalkLeg(
+                from = origin,
+                to = firstStation.location,
+                titleEn = "Walk to ${firstStation.nameEn}",
+                titleAr = "المشي إلى ${firstStation.nameAr}",
+                stepEn = "Walk to nearest station: ${firstStation.nameEn} (${plan.metroSegments.first().line.nameEn})",
+                stepAr = "امشِ إلى أقرب محطة مترو: ${firstStation.nameAr} (${plan.metroSegments.first().line.nameAr})",
+                roadEn = firstStation.nameEn,
+                roadAr = firstStation.nameAr,
+                isDepart = true
+            )
+        }
+
+        // 2. Metro ride legs (supports 0, 1, or 2+ line switches across all 6 Riyadh Metro lines!)
+        plan.metroSegments.forEachIndexed { segIdx, seg ->
+            val boardSt = seg.stations.first()
+            val alightSt = seg.stations.last()
+            val isTransfer = segIdx > 0
+            seg.stations.forEach { geometry.add(it.location) }
+            accumulatedDistM += seg.distanceMeters
+
+            val instrEn = if (isTransfer) {
+                "Switch at ${boardSt.nameEn} to ${seg.line.nameEn} toward ${alightSt.nameEn} (${seg.stations.size} stops)"
+            } else {
+                "Board ${seg.line.nameEn} at ${boardSt.nameEn} toward ${alightSt.nameEn} (${seg.stations.size} stops)"
+            }
+            val instrAr = if (isTransfer) {
+                "حوّل في محطة ${boardSt.nameAr} إلى ${seg.line.nameAr} باتجاه ${alightSt.nameAr} (${seg.stations.size} محطات)"
+            } else {
+                "اركب ${seg.line.nameAr} من محطة ${boardSt.nameAr} باتجاه ${alightSt.nameAr} (${seg.stations.size} محطات)"
+            }
+
+            steps.add(
+                RouteStep(
+                    instructionEn = instrEn,
+                    instructionAr = instrAr,
+                    roadNameEn = seg.line.nameEn,
+                    roadNameAr = seg.line.nameAr,
+                    maneuver = if (isTransfer) ManeuverType.MERGE else ManeuverType.STRAIGHT,
+                    distanceMeters = seg.distanceMeters,
+                    durationSeconds = seg.durationSeconds,
+                    location = boardSt.location
+                )
+            )
+            transitLegs.add(
+                TransitLeg(
+                    type = TransitLegType.METRO,
+                    badgeCode = "Metro ${seg.line.number}",
+                    badgeColorHex = seg.line.colorHex,
+                    titleEn = boardSt.nameEn,
+                    titleAr = boardSt.nameAr,
+                    subtitleEn = if (isTransfer) "Switch here • Toward ${alightSt.nameEn}" else "Toward ${alightSt.nameEn}",
+                    subtitleAr = if (isTransfer) "تحويل هنا • باتجاه ${alightSt.nameAr}" else "باتجاه ${alightSt.nameAr}",
+                    alightingEn = alightSt.nameEn,
+                    alightingAr = alightSt.nameAr,
+                    stopCount = seg.stations.size.coerceAtLeast(2),
+                    distanceMeters = seg.distanceMeters,
+                    durationSeconds = seg.durationSeconds,
+                    departureOffsetMinutes = elapsedOffsetMin,
+                    headwayMinutes = 5,
+                    metroLineNumber = seg.line.number,
+                    points = seg.stations.map { it.location }
+                )
+            )
+            elapsedOffsetMin += (seg.durationSeconds / 60.0).roundToInt().coerceAtLeast(2)
+        }
+
+        // 3. Egress leg: Optional Bus from exit Metro station OR real-street Walk -> Destination
+        val egress = plan.egressBus
+        if (egress != null) {
+            val boardStop = egress.stops.first()
+            val alightStop = egress.stops.last()
+            appendWalkLeg(
+                from = lastStation.location,
+                to = boardStop.location,
+                titleEn = "Walk to ${boardStop.nameEn}",
+                titleAr = "المشي إلى ${boardStop.nameAr}",
+                stepEn = "Exit at ${lastStation.nameEn} and walk to ${boardStop.nameEn} Bus Stop",
+                stepAr = "انزل في محطة ${lastStation.nameAr} وامشِ إلى محطة حافلة ${boardStop.nameAr}",
+                roadEn = boardStop.nameEn,
+                roadAr = boardStop.nameAr,
+                isDepart = false
+            )
+            appendBusSegment(egress)
+            appendWalkLeg(
+                from = alightStop.location,
+                to = destination.location,
+                titleEn = "Walk to ${destination.nameEn}",
+                titleAr = "المشي إلى ${destination.nameAr}",
+                stepEn = "Exit bus at ${alightStop.nameEn} and walk to ${destination.nameEn}",
+                stepAr = "انزل في ${alightStop.nameAr} وامشِ إلى ${destination.nameAr}",
+                roadEn = destination.nameEn,
+                roadAr = destination.nameAr,
+                isDepart = false
+            )
+        } else {
+            appendWalkLeg(
+                from = lastStation.location,
+                to = destination.location,
+                titleEn = "Walk to ${destination.nameEn}",
+                titleAr = "المشي إلى ${destination.nameAr}",
+                stepEn = "Exit at ${lastStation.nameEn} and walk to ${destination.nameEn}",
+                stepAr = "انزل في محطة ${lastStation.nameAr} وامشِ إلى ${destination.nameAr}",
+                roadEn = destination.nameEn,
+                roadAr = destination.nameAr,
+                isDepart = false
+            )
+        }
+
+        if (geometry.lastOrNull() != destination.location) {
+            geometry.add(destination.location)
+        }
+        steps.add(
+            RouteStep(
+                instructionEn = "Arrive at ${destination.nameEn}",
+                instructionAr = "وصلت إلى ${destination.nameAr}",
+                roadNameEn = destination.nameEn,
+                roadNameAr = destination.nameAr,
+                maneuver = ManeuverType.ARRIVE,
+                distanceMeters = 0.0,
+                durationSeconds = 0.0,
+                location = destination.location
+            )
+        )
+
+        val lineChainEn = plan.metroSegments.joinToString(" → ") { "Metro ${it.line.number}" }
+        val lineChainAr = plan.metroSegments.joinToString(" ← ") { "مترو ${it.line.number}" }
+        val totalDist = accumulatedDistM.coerceAtLeast(300.0)
+        val totalDur = steps.sumOf { it.durationSeconds }.coerceAtLeast(360.0)
+
+        return NavigationRoute(
+            id = "riyadh_metro_${plan.metroSegments.joinToString("_") { it.line.number.toString() }}_${System.currentTimeMillis()}",
+            originName = originName,
+            destination = destination,
+            geometry = geometry,
+            steps = steps,
+            totalDistanceMeters = totalDist,
+            totalDurationSeconds = totalDur,
+            transportMode = TransportMode.TRANSIT,
+            preference = options.preference,
+            source = RouteSource.RIYADH_METRO_TRANSIT,
+            hasTolls = false,
+            hasHighways = false,
+            labelEn = lineChainEn,
+            labelAr = lineChainAr,
+            trafficSpans = listOf(RouteTrafficSpan(0, (geometry.size - 1).coerceAtLeast(1), RouteLaneCondition.CLEAR_BLUE)),
+            transitLegs = transitLegs
+        )
+    }
+
+    /**
+     * Complete 34-Line RCRC Riyadh Bus Router (Direct + Smart Multi-Transfer Bus-to-Bus):
+     * Uses Dijkstra shortest-time planning across all 34 bus lines to find the truly nearest
+     * boarding stop, switch buses at shared Riyadh hubs when needed, and follow real streets.
+     */
+    private fun buildRiyadhBusRoutes(
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions,
+        allowOnline: Boolean
+    ): List<NavigationRoute> {
+        val plan = RiyadhTransitPlanner.planBusJourney(origin, destination.location) ?: return emptyList()
+        if (plan.busSegments.isEmpty()) return emptyList()
+
+        val walkSpeedMps = 1.32
+        val busSpeedMps = 7.2 / (0.70 + 0.30 * currentSaudiTrafficMultiplier())
+        val geometry = mutableListOf<GeoPoint>()
+        val steps = mutableListOf<RouteStep>()
+        val legs = mutableListOf<TransitLeg>()
+        var elapsedMin = 0
+        var accumulatedDistM = 0.0
+
+        fun addBusWalk(
+            from: GeoPoint,
+            to: GeoPoint,
+            titleEn: String,
+            titleAr: String,
+            stepEn: String,
+            stepAr: String,
+            roadEn: String,
+            roadAr: String,
+            isDepart: Boolean
+        ) {
+            if (GeoMath.distanceMeters(from, to) <= 35.0) {
+                if (geometry.isEmpty()) geometry.add(from)
+                return
+            }
+            val sub = fetchRealStreetSubLeg(
+                waypoints = listOf(from, to),
+                isWalking = true,
+                allowOnline = allowOnline,
+                destinationPlace = destination
+            )
+            geometry.addAll(sub.points)
+            accumulatedDistM += sub.distanceMeters
+            val dur = sub.distanceMeters / walkSpeedMps
+            if (sub.steps.isNotEmpty()) {
+                steps.addAll(sub.steps)
+            } else {
+                steps.add(
+                    RouteStep(
+                        instructionEn = stepEn,
+                        instructionAr = stepAr,
+                        roadNameEn = roadEn,
+                        roadNameAr = roadAr,
+                        maneuver = if (isDepart) ManeuverType.DEPART else ManeuverType.STRAIGHT,
+                        distanceMeters = sub.distanceMeters,
+                        durationSeconds = dur,
+                        location = from
+                    )
+                )
+            }
+            legs.add(
+                TransitLeg(
+                    type = TransitLegType.WALK,
+                    badgeCode = "",
+                    badgeColorHex = 0xFF78909C,
+                    titleEn = titleEn,
+                    titleAr = titleAr,
+                    subtitleEn = "Walk ${GeoMath.formatDistance(sub.distanceMeters, DistanceUnit.KILOMETERS, AppLanguage.ENGLISH)}",
+                    subtitleAr = "المشي (${GeoMath.formatDistance(sub.distanceMeters, DistanceUnit.KILOMETERS, AppLanguage.ARABIC)})",
+                    distanceMeters = sub.distanceMeters,
+                    durationSeconds = dur,
+                    departureOffsetMinutes = elapsedMin,
+                    points = sub.points
+                )
+            )
+            elapsedMin += (dur / 60.0).roundToInt().coerceAtLeast(1)
+        }
+
+        // 1. Walk from origin to truly nearest optimal boarding stop
+        val firstSeg = plan.busSegments.first()
+        val firstStop = firstSeg.stops.first()
+        addBusWalk(
+            from = origin,
+            to = firstStop.location,
+            titleEn = "Walk to ${firstStop.nameEn}",
+            titleAr = "المشي إلى ${firstStop.nameAr}",
+            stepEn = "Walk to nearest bus stop: ${firstStop.nameEn} (Bus ${firstSeg.line.routeNumber})",
+            stepAr = "امشِ إلى أقرب محطة حافلة: ${firstStop.nameAr} (حافلة ${firstSeg.line.routeNumber})",
+            roadEn = firstStop.nameEn,
+            roadAr = firstStop.nameAr,
+            isDepart = true
+        )
+
+        // 2. Ride each bus segment (with inter-bus transfer walk & clear switch instruction when transferring)
+        plan.busSegments.forEachIndexed { idx, seg ->
+            val boardStop = seg.stops.first()
+            val alightStop = seg.stops.last()
+            val isTransfer = idx > 0
+            if (isTransfer) {
+                val prevAlight = plan.busSegments[idx - 1].stops.last()
+                addBusWalk(
+                    from = prevAlight.location,
+                    to = boardStop.location,
+                    titleEn = "Transfer to Bus ${seg.line.routeNumber} at ${boardStop.nameEn}",
+                    titleAr = "التحويل إلى حافلة ${seg.line.routeNumber} في ${boardStop.nameAr}",
+                    stepEn = "Transfer at ${boardStop.nameEn} to Riyadh Bus ${seg.line.routeNumber}",
+                    stepAr = "حوّل في ${boardStop.nameAr} إلى حافلة الرياض ${seg.line.routeNumber}",
+                    roadEn = boardStop.nameEn,
+                    roadAr = boardStop.nameAr,
+                    isDepart = false
+                )
+            }
+
+            val busRoadSub = fetchRealStreetSubLeg(
+                waypoints = seg.stops.map { it.location },
+                isWalking = false,
+                allowOnline = allowOnline,
+                destinationPlace = destination
+            )
+            val busRideM = busRoadSub.distanceMeters.coerceAtLeast(600.0)
+            geometry.addAll(busRoadSub.points)
+            accumulatedDistM += busRideM
+            val rideDur = busRideM / busSpeedMps + (seg.line.headwayMinutes * 30.0)
+
+            steps.add(
+                RouteStep(
+                    instructionEn = if (isTransfer) {
+                        "Switch to Riyadh Bus ${seg.line.routeNumber} at ${boardStop.nameEn} toward ${alightStop.nameEn} (${seg.stops.size} stops)"
+                    } else {
+                        "Board Riyadh Bus ${seg.line.routeNumber} at ${boardStop.nameEn} toward ${alightStop.nameEn} (${seg.stops.size} stops)"
+                    },
+                    instructionAr = if (isTransfer) {
+                        "حوّل إلى حافلة الرياض ${seg.line.routeNumber} من ${boardStop.nameAr} باتجاه ${alightStop.nameAr} (${seg.stops.size} محطات)"
+                    } else {
+                        "اركب حافلة الرياض ${seg.line.routeNumber} من ${boardStop.nameAr} باتجاه ${alightStop.nameAr} (${seg.stops.size} محطات)"
+                    },
+                    roadNameEn = "Bus ${seg.line.routeNumber} • ${seg.line.tier.labelEn}",
+                    roadNameAr = "حافلة ${seg.line.routeNumber} • ${seg.line.tier.labelAr}",
+                    maneuver = if (isTransfer) ManeuverType.MERGE else ManeuverType.STRAIGHT,
+                    distanceMeters = busRideM,
+                    durationSeconds = rideDur,
+                    location = boardStop.location
+                )
+            )
+            legs.add(
+                TransitLeg(
+                    type = TransitLegType.BUS,
+                    badgeCode = seg.line.routeNumber,
+                    badgeColorHex = seg.line.colorHex,
+                    titleEn = boardStop.nameEn,
+                    titleAr = boardStop.nameAr,
+                    subtitleEn = if (isTransfer) "Switch here • ${seg.line.corridorEn}" else seg.line.corridorEn,
+                    subtitleAr = if (isTransfer) "تحويل هنا • ${seg.line.corridorAr}" else seg.line.corridorAr,
+                    alightingEn = alightStop.nameEn,
+                    alightingAr = alightStop.nameAr,
+                    stopCount = seg.stops.size.coerceAtLeast(2),
+                    distanceMeters = busRideM,
+                    durationSeconds = rideDur,
+                    departureOffsetMinutes = elapsedMin,
+                    headwayMinutes = seg.line.headwayMinutes,
+                    points = busRoadSub.points
+                )
+            )
+            elapsedMin += (rideDur / 60.0).roundToInt().coerceAtLeast(2)
+        }
+
+        // 3. Final walk from alighting bus stop to destination
+        val finalStop = plan.busSegments.last().stops.last()
+        addBusWalk(
+            from = finalStop.location,
+            to = destination.location,
+            titleEn = "Walk to ${destination.nameEn}",
+            titleAr = "المشي إلى ${destination.nameAr}",
+            stepEn = "Exit at ${finalStop.nameEn} and walk to ${destination.nameEn}",
+            stepAr = "انزل في ${finalStop.nameAr} وامشِ إلى ${destination.nameAr}",
+            roadEn = destination.nameEn,
+            roadAr = destination.nameAr,
+            isDepart = false
+        )
+
+        if (geometry.lastOrNull() != destination.location) {
+            geometry.add(destination.location)
+        }
+        steps.add(
+            RouteStep(
+                instructionEn = "Arrive at ${destination.nameEn}",
+                instructionAr = "وصلت إلى ${destination.nameAr}",
+                roadNameEn = destination.nameEn,
+                roadNameAr = destination.nameAr,
+                maneuver = ManeuverType.ARRIVE,
+                distanceMeters = 0.0,
+                durationSeconds = 0.0,
+                location = destination.location
+            )
+        )
+
+        val busChainEn = plan.busSegments.joinToString(" → ") { "Bus ${it.line.routeNumber}" }
+        val busChainAr = plan.busSegments.joinToString(" ← ") { "حافلة ${it.line.routeNumber}" }
+        val totalDist = accumulatedDistM.coerceAtLeast(300.0)
+        val totalDur = steps.sumOf { it.durationSeconds }.coerceAtLeast(360.0)
+
+        return listOf(
+            NavigationRoute(
+                id = "riyadh_bus_${plan.busSegments.joinToString("_") { it.line.routeNumber }}_${System.currentTimeMillis()}",
+                originName = originName,
+                destination = destination,
+                geometry = geometry,
+                steps = steps,
+                totalDistanceMeters = totalDist,
+                totalDurationSeconds = totalDur,
+                transportMode = TransportMode.BUS,
+                preference = options.preference,
+                source = RouteSource.SAUDI_BUS_CORRIDOR,
+                hasTolls = false,
+                hasHighways = false,
+                labelEn = busChainEn,
+                labelAr = busChainAr,
+                trafficSpans = listOf(RouteTrafficSpan(0, (geometry.size - 1).coerceAtLeast(1), RouteLaneCondition.CLEAR_BLUE)),
+                transitLegs = legs
+            )
+        )
+    }
+
+    /**
+     * Enforces realistic mode-specific physics speeds + Saudi time-of-day traffic multipliers so
+     * Car, Walk, Bike, Metro, and Bus ALWAYS have genuinely accurate, distinct durations and
+     * clock arrival times — even if an upstream router falls back to a driving graph!
+     */
+    internal fun calibrateRouteDurationAndTraffic(route: NavigationRoute): NavigationRoute {
+        val dist = route.totalDistanceMeters.coerceAtLeast(50.0)
+        val rawDur = route.totalDurationSeconds.coerceAtLeast(30.0)
+        val rawSpeedKmh = (dist / rawDur) * 3.6
+        val trafficFactor = currentSaudiTrafficMultiplier()
+
+        val calibratedDur: Double = when (route.transportMode) {
+            TransportMode.DRIVING -> {
+                // Apply real Saudi traffic / time-of-day factor + realistic urban/highway speed envelope
+                val clampedSpeedKmh = rawSpeedKmh.coerceIn(18.0, 108.0)
+                (dist / (clampedSpeedKmh / 3.6)) * trafficFactor
+            }
+            TransportMode.WALKING -> {
+                // Strictly enforce true human walking speed (4.5–5.2 km/h); never car speed!
+                if (rawSpeedKmh in 3.2..5.8) rawDur else dist / (4.7 / 3.6)
+            }
+            TransportMode.CYCLING -> {
+                // Strictly enforce true urban cycling speed (14–18 km/h); never car or walk speed!
+                if (rawSpeedKmh in 10.5..21.0) rawDur else dist / (15.8 / 3.6)
+            }
+            TransportMode.BUS -> {
+                // Saudi Bus: boarding wait (4 min) + frequent stop dwell + traffic multiplier
+                val busSpeedKmh = if (dist > 45_000.0) 68.0 else 25.5
+                (dist / (busSpeedKmh / 3.6)) * (0.65 + 0.35 * trafficFactor) + 240.0
+            }
+            TransportMode.TRANSIT -> rawDur
+        }
+
+        val scaleRatio = if (rawDur > 1.0) calibratedDur / rawDur else 1.0
+        val scaledSteps = route.steps.map { step ->
+            if (step.maneuver == ManeuverType.ARRIVE) step
+            else step.copy(durationSeconds = (step.durationSeconds * scaleRatio).coerceAtLeast(5.0))
+        }
+
+        return route.copy(
+            totalDurationSeconds = calibratedDur.coerceAtLeast(60.0),
+            steps = scaledSteps
+        )
+    }
+
+    /**
+     * Time-of-day Saudi traffic congestion multiplier based on real device clock:
+     * - Morning peak (07:00–09:30) & Evening rush (16:00–20:30): 1.24x
+     * - Daytime active traffic (09:30–16:00, 20:30–23:00): 1.10x
+     * - Late night / early dawn: 1.00x (free-flow)
+     */
+    internal fun currentSaudiTrafficMultiplier(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): Double {
+        return when (hourOfDay) {
+            in 7..9, in 16..20 -> 1.24
+            in 10..15, in 21..22 -> 1.10
+            else -> 1.00
+        }
+    }
+
+    /**
+     * Cleans raw OSM/OSRM road names so we NEVER show literal "Road", "Unnamed Road",
+     * or bare numeric highway codes like "492" directly as a street name.
+     */
+    internal fun sanitizeRoadName(rawName: String, rawRef: String): Pair<String, String> {
+        val cleanedName = rawName.trim()
+        val isGeneric = cleanedName.isBlank() ||
+            cleanedName.equals("road", ignoreCase = true) ||
+            cleanedName.equals("unnamed road", ignoreCase = true) ||
+            cleanedName.equals("street", ignoreCase = true) ||
+            cleanedName.equals("way", ignoreCase = true)
+
+        if (!isGeneric && !isNumericOnlyRef(cleanedName)) {
+            return cleanedName to cleanedName
+        }
+
+        val cleanedRef = rawRef.trim().ifBlank { if (isNumericOnlyRef(cleanedName)) cleanedName else "" }
+        if (cleanedRef.isNotBlank()) {
+            return "Route $cleanedRef" to "طريق $cleanedRef"
+        }
+
+        // Return empty so buildInstruction produces crisp "Turn right" / "انعطف يميناً" (NEVER "onto Road"!)
+        return "" to ""
+    }
+
+    private fun isNumericOnlyRef(text: String): Boolean {
+        if (text.isBlank()) return false
+        return text.all { it.isDigit() || it == '-' || it == '/' || it == ' ' }
+    }
+
+    /**
+     * Collapses consecutive duplicate steps on the same road (fixes "492, 492, 492" and
+     * noisy micro-steps on ramps) so the driver gets crisp, Google-Maps-grade directions.
+     */
+    internal fun collapseRedundantSteps(
+        rawSteps: List<RouteStep>,
+        destination: SaudiPlace
+    ): List<RouteStep> {
+        if (rawSteps.size <= 2) return rawSteps
+        val collapsed = mutableListOf<RouteStep>()
+
+        for (step in rawSteps) {
+            val prev = collapsed.lastOrNull()
+            // Preserve ALL actual turns (including small residential left/right/slight turns & roundabouts!)
+            // Only merge duplicate straight/merge continuations on the exact same road name.
+            val isTurnManeuver = step.maneuver != ManeuverType.STRAIGHT &&
+                step.maneuver != ManeuverType.MERGE &&
+                step.maneuver != ManeuverType.DEPART &&
+                step.maneuver != ManeuverType.ARRIVE
+            val isSameRoadContinue = prev != null &&
+                !isTurnManeuver &&
+                step.maneuver != ManeuverType.ARRIVE &&
+                prev.maneuver != ManeuverType.ARRIVE &&
+                step.roadNameEn.equals(prev.roadNameEn, ignoreCase = true)
+
+            if (isSameRoadContinue && prev != null) {
+                collapsed[collapsed.lastIndex] = prev.copy(
+                    distanceMeters = prev.distanceMeters + step.distanceMeters,
+                    durationSeconds = prev.durationSeconds + step.durationSeconds
+                )
+            } else {
+                collapsed.add(step)
+            }
+        }
+
+        if (collapsed.lastOrNull()?.maneuver != ManeuverType.ARRIVE) {
+            collapsed.add(
+                RouteStep(
+                    instructionEn = "Arrive at ${destination.nameEn}",
+                    instructionAr = "وصلت إلى ${destination.nameAr}",
+                    roadNameEn = destination.nameEn,
+                    roadNameAr = destination.nameAr,
+                    maneuver = ManeuverType.ARRIVE,
+                    distanceMeters = 0.0,
+                    durationSeconds = 0.0,
+                    location = destination.location
+                )
+            )
+        }
+        return collapsed
+    }
+
+    private fun routeVariantLabel(mode: TransportMode, idx: Int, isAr: Boolean): String = when (mode) {
+        TransportMode.WALKING -> if (isAr) {
+            if (idx == 0) "أفضل مسار للمشي" else "مسار مشي بديل"
+        } else {
+            if (idx == 0) "Best Walking Route" else "Alternative Walk"
+        }
+        TransportMode.CYCLING -> if (isAr) {
+            if (idx == 0) "أفضل مسار للدراجة" else "مسار دراجة بديل"
+        } else {
+            if (idx == 0) "Best Cycling Route" else "Alternative Bike Route"
+        }
+        TransportMode.BUS -> if (isAr) {
+            if (idx == 0) "مسار الحافلات الرئيسي" else "مسار حافلات بديل"
+        } else {
+            if (idx == 0) "Main Bus Corridor" else "Alternative Bus Route"
+        }
+        TransportMode.TRANSIT -> if (isAr) "مترو الرياض والقطار" else "Riyadh Metro & Rail"
+        TransportMode.DRIVING -> if (isAr) {
+            if (idx == 0) "أسرع مسار بالسيارة" else "مسار بديل ${idx + 1}"
+        } else {
+            if (idx == 0) "Fastest Driving Route" else "Alternative Route ${idx + 1}"
+        }
+    }
+
+    private fun mapOsrmManeuver(type: String, modifier: String): ManeuverType {
+        return when (type) {
+            "depart" -> ManeuverType.DEPART
+            "arrive" -> ManeuverType.ARRIVE
+            "roundabout", "rotary", "roundabout turn" -> ManeuverType.ROUNDABOUT
+            "merge" -> ManeuverType.MERGE
+            "off ramp" -> ManeuverType.EXIT_HIGHWAY
+            else -> when (modifier) {
+                "left" -> ManeuverType.TURN_LEFT
+                "right" -> ManeuverType.TURN_RIGHT
+                "slight left" -> ManeuverType.SLIGHT_LEFT
+                "slight right" -> ManeuverType.SLIGHT_RIGHT
+                "sharp left" -> ManeuverType.SHARP_LEFT
+                "sharp right" -> ManeuverType.SHARP_RIGHT
+                "uturn" -> ManeuverType.UTURN
+                else -> ManeuverType.STRAIGHT
+            }
+        }
+    }
+
+    internal fun buildInstruction(
+        maneuver: ManeuverType,
+        roadEn: String,
+        roadAr: String,
+        destination: SaudiPlace
+    ): Pair<String, String> {
+        val hasRoad = roadEn.isNotBlank() && roadAr.isNotBlank()
+        return when (maneuver) {
+            ManeuverType.DEPART -> if (hasRoad) {
+                "Head out on $roadEn" to "انطلق عبر $roadAr"
+            } else {
+                "Head toward ${destination.nameEn}" to "انطلق باتجاه ${destination.nameAr}"
+            }
+            ManeuverType.ARRIVE -> "Arrive at ${destination.nameEn}" to "وصلت إلى ${destination.nameAr}"
+            ManeuverType.TURN_LEFT -> if (hasRoad) {
+                "Turn left onto $roadEn" to "انعطف يساراً إلى $roadAr"
+            } else {
+                "Turn left" to "انعطف يساراً"
+            }
+            ManeuverType.TURN_RIGHT -> if (hasRoad) {
+                "Turn right onto $roadEn" to "انعطف يميناً إلى $roadAr"
+            } else {
+                "Turn right" to "انعطف يميناً"
+            }
+            ManeuverType.SLIGHT_LEFT -> if (hasRoad) {
+                "Keep left onto $roadEn" to "الزم اليسار نحو $roadAr"
+            } else {
+                "Keep left" to "الزم اليسار"
+            }
+            ManeuverType.SLIGHT_RIGHT -> if (hasRoad) {
+                "Keep right onto $roadEn" to "الزم اليمين نحو $roadAr"
+            } else {
+                "Keep right" to "الزم اليمين"
+            }
+            ManeuverType.SHARP_LEFT -> if (hasRoad) {
+                "Sharp left onto $roadEn" to "انعطاف حاد يساراً إلى $roadAr"
+            } else {
+                "Make a sharp left" to "انعطف بحدة لليسار"
+            }
+            ManeuverType.SHARP_RIGHT -> if (hasRoad) {
+                "Sharp right onto $roadEn" to "انعطاف حاد يميناً إلى $roadAr"
+            } else {
+                "Make a sharp right" to "انعطف بحدة لليمين"
+            }
+            ManeuverType.UTURN -> if (hasRoad) {
+                "Make a U-turn onto $roadEn" to "استدر للخلف نحو $roadAr"
+            } else {
+                "Make a U-turn" to "استدر للخلف"
+            }
+            ManeuverType.ROUNDABOUT -> if (hasRoad) {
+                "At the roundabout, continue toward $roadEn" to "عند الدوار، واصل نحو $roadAr"
+            } else {
+                "Enter the roundabout" to "ادخل الدوار"
+            }
+            ManeuverType.MERGE -> if (hasRoad) {
+                "Merge onto $roadEn" to "اندمج في $roadAr"
+            } else {
+                "Merge ahead" to "اندمج في المسار"
+            }
+            ManeuverType.EXIT_HIGHWAY -> if (hasRoad) {
+                "Take the exit toward $roadEn" to "اسلك المخرج نحو $roadAr"
+            } else {
+                "Take the next exit" to "اسلك المخرج القادم"
+            }
+            ManeuverType.STRAIGHT -> if (hasRoad) {
+                "Continue on $roadEn" to "استمر على $roadAr"
+            } else {
+                "Continue straight" to "استمر للأمام"
+            }
+        }
+    }
+}

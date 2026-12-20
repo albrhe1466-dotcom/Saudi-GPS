@@ -1,0 +1,390 @@
+package com.example.engine
+
+import com.example.data.saudi.SaudiAtlasData
+import com.example.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Kingdom-Wide Bilingual Arabic/English Place & National Address Search Engine (100% API-Key-Free).
+ *
+ * - Offline: Instant multi-token fuzzy search across the expanded Kingdom gazetteer (13 provinces,
+ *   cities, towns, districts, Riyadh Metro stations, all 34 Riyadh Bus hubs) PLUS locally auto-cached
+ *   places from prior online searches.
+ * - Online: Concurrent multi-engine free geocoding scoped strictly to Saudi Arabia:
+ *   1. Photon (Komoot) bounded to KSA bbox (fast, typo-tolerant, rich Saudi POIs/shops/streets).
+ *   2. OpenStreetMap Nominatim (countrycodes=sa) with automatic Arabic normalized retry when needed.
+ */
+class SaudiPlaceSearchEngine {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    fun searchOffline(
+        query: String,
+        categoryFilter: PlaceCategory? = null,
+        cachedPlaces: List<SaudiPlace> = emptyList()
+    ): List<SaudiPlace> {
+        val mergedPool = if (cachedPlaces.isEmpty()) {
+            SaudiAtlasData.allPlaces
+        } else {
+            val map = LinkedHashMap<String, SaudiPlace>(SaudiAtlasData.allPlaces.size + cachedPlaces.size)
+            SaudiAtlasData.allPlaces.forEach { map[it.id] = it }
+            cachedPlaces.forEach { map.putIfAbsent(it.id, it) }
+            map.values.toList()
+        }
+
+        val base = if (categoryFilter != null) {
+            mergedPool.filter { it.category == categoryFilter }
+        } else {
+            mergedPool
+        }
+        if (query.isBlank()) return base
+
+        val norm = GeoMath.normalizeSaudiQuery(query)
+        val strippedNorm = stripArabicPrefixes(norm)
+        val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
+        val rawUpper = query.trim().uppercase().replace(" ", "")
+
+        // Check Saudi National Address Short Code match first
+        val regionHint = if (GeoMath.isSaudiShortAddress(rawUpper)) {
+            GeoMath.saudiRegionHintFromShortCode(rawUpper)?.lowercase()
+        } else null
+
+        return base.mapNotNull { place ->
+            val enNorm = GeoMath.normalizeSaudiQuery(place.nameEn)
+            val arNorm = GeoMath.normalizeSaudiQuery(place.nameAr)
+            val arStripped = stripArabicPrefixes(arNorm)
+            val subEnNorm = GeoMath.normalizeSaudiQuery(place.subtitleEn)
+            val subArNorm = GeoMath.normalizeSaudiQuery(place.subtitleAr)
+            val regEnNorm = GeoMath.normalizeSaudiQuery(place.regionEn)
+            val regArNorm = GeoMath.normalizeSaudiQuery(place.regionAr)
+            val aliasNorms = place.aliases.map { GeoMath.normalizeSaudiQuery(it) }
+            val natCode = place.nationalAddressCode?.uppercase().orEmpty()
+
+            val fullBag = "$enNorm $arNorm $arStripped $subEnNorm $subArNorm $regEnNorm $regArNorm ${aliasNorms.joinToString(" ")}"
+            val allTokensMatch = tokens.size >= 2 && tokens.all { tok -> fullBag.contains(tok) }
+
+            val score = when {
+                natCode.isNotEmpty() && natCode == rawUpper -> 130
+                enNorm == norm || arNorm == norm || arStripped == strippedNorm -> 110
+                enNorm.startsWith(norm) || arNorm.startsWith(norm) || arStripped.startsWith(strippedNorm) -> 92
+                enNorm.contains(norm) || arNorm.contains(norm) || (strippedNorm.length >= 2 && arStripped.contains(strippedNorm)) -> 78
+                aliasNorms.any { it == norm || it.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(it).contains(strippedNorm)) } -> 72
+                allTokensMatch -> 68
+                natCode.contains(rawUpper) && rawUpper.length >= 3 -> 60
+                subEnNorm.contains(norm) || subArNorm.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(subArNorm).contains(strippedNorm)) -> 52
+                regEnNorm.contains(norm) || regArNorm.contains(norm) -> 42
+                regionHint != null && (enNorm.contains(regionHint) || regEnNorm.contains(regionHint)) -> 35
+                else -> 0
+            }
+            if (score > 0) place to score else null
+        }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    suspend fun searchCombined(
+        query: String,
+        language: AppLanguage,
+        allowOnline: Boolean,
+        categoryFilter: PlaceCategory? = null,
+        cachedPlaces: List<SaudiPlace> = emptyList(),
+        biasLocation: GeoPoint? = null
+    ): List<SaudiPlace> = withContext(Dispatchers.IO) {
+        val offlineMatches = searchOffline(query, categoryFilter, cachedPlaces)
+        val trimmed = query.trim()
+        if (!allowOnline || trimmed.length < 2) {
+            return@withContext offlineMatches
+        }
+
+        val (arcgisMatches, photonMatches, nominatimMatches) = coroutineScope {
+            val arcgisDeferred = async {
+                runCatching { queryArcGisSaudi(trimmed, language, biasLocation) }.getOrDefault(emptyList())
+            }
+            val photonDeferred = async {
+                runCatching { queryPhotonSaudi(trimmed, language, biasLocation) }.getOrDefault(emptyList())
+            }
+            val nomDeferred = async {
+                runCatching {
+                    val primary = queryNominatimSaudi(trimmed, language)
+                    if (primary.isNotEmpty()) {
+                        primary
+                    } else {
+                        // Retry with cleaned/normalized query (removes "حي"/"شارع" prefixes)
+                        val stripped = stripArabicPrefixes(GeoMath.normalizeSaudiQuery(trimmed))
+                        if (stripped.isNotBlank() && stripped != trimmed) {
+                            queryNominatimSaudi(stripped, language)
+                        } else {
+                            emptyList()
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+            Triple(arcgisDeferred.await(), photonDeferred.await(), nomDeferred.await())
+        }
+
+        val combined = LinkedHashMap<String, SaudiPlace>()
+        offlineMatches.take(10).forEach { combined[it.id] = it }
+
+        val onlinePool = arcgisMatches + photonMatches + nominatimMatches
+        for (item in onlinePool) {
+            if (!GeoMath.isInsideSaudiArabia(item.location)) continue
+            if (categoryFilter != null && item.category != categoryFilter) continue
+            val isDuplicate = combined.values.any { existing ->
+                GeoMath.distanceMeters(existing.location, item.location) < 260.0 &&
+                    (existing.nameEn.equals(item.nameEn, ignoreCase = true) ||
+                        existing.nameAr.equals(item.nameAr, ignoreCase = true))
+            }
+            if (!isDuplicate) {
+                combined[item.id] = item
+            }
+        }
+        combined.values.toList()
+    }
+
+    /**
+     * Free keyless ArcGIS World Geocoding Service scoped strictly to Saudi Arabia (sourceCountry=SAU).
+     * Indexes Saudi shops, restaurants, cafés, mosques, schools, malls, compounds, and numbered streets
+     * with live GPS proximity bias so searched places across KSA never come up empty!
+     */
+    private fun queryArcGisSaudi(
+        query: String,
+        language: AppLanguage,
+        biasLocation: GeoPoint?
+    ): List<SaudiPlace> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val langCode = if (language == AppLanguage.ARABIC) "AR" else "EN"
+        val locParam = if (biasLocation != null && GeoMath.isInsideSaudiArabia(biasLocation)) {
+            "&location=${biasLocation.longitude},${biasLocation.latitude}"
+        } else {
+            "&location=46.6753,24.7136"
+        }
+        val url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates" +
+            "?SingleLine=$encoded&sourceCountry=SAU&langCode=$langCode" +
+            "&outFields=PlaceName,Place_addr,City,Region,Type&maxLocations=15&f=pjson$locParam"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SaudiGPS-Android/3.5")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val root = JSONObject(body)
+            val candidates = root.optJSONArray("candidates") ?: return emptyList()
+            val results = mutableListOf<SaudiPlace>()
+            for (i in 0 until candidates.length()) {
+                val cand = candidates.optJSONObject(i) ?: continue
+                val loc = cand.optJSONObject("location") ?: continue
+                val lon = loc.optDouble("x", Double.NaN)
+                val lat = loc.optDouble("y", Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) continue
+                val pt = GeoPoint(lat, lon)
+                if (!GeoMath.isInsideSaudiArabia(pt)) continue
+
+                val attrs = cand.optJSONObject("attributes")
+                val address = cand.optString("address").trim()
+                val placeName = attrs?.optString("PlaceName").orEmpty().trim()
+                    .ifBlank { address.substringBefore(",").trim() }
+                    .ifBlank { continue }
+                val placeAddr = attrs?.optString("Place_addr").orEmpty().trim()
+                    .ifBlank { address }
+                val city = attrs?.optString("City").orEmpty().trim()
+                    .ifBlank { attrs?.optString("Region").orEmpty().trim() }
+                    .ifBlank { if (language == AppLanguage.ARABIC) "المملكة العربية السعودية" else "Saudi Arabia" }
+                val typeStr = attrs?.optString("Type").orEmpty().lowercase()
+
+                results.add(
+                    SaudiPlace(
+                        id = "arcgis_${placeName.hashCode()}_${(lat * 1000).toInt()}_${(lon * 1000).toInt()}",
+                        nameEn = placeName,
+                        nameAr = placeName,
+                        subtitleEn = placeAddr.take(76),
+                        subtitleAr = placeAddr.take(76),
+                        regionEn = city,
+                        regionAr = city,
+                        category = inferCategory(typeStr, typeStr, placeName),
+                        location = pt,
+                        isOfflineBundled = false
+                    )
+                )
+            }
+            return results
+        }
+    }
+
+    /**
+     * Free Photon (Komoot) geocoder bounded strictly to Kingdom of Saudi Arabia bbox (34.4,16.2,55.7,32.2).
+     * Excels at partial Arabic/English queries, shops, cafés, restaurants, streets, and districts!
+     */
+    private fun queryPhotonSaudi(
+        query: String,
+        language: AppLanguage,
+        biasLocation: GeoPoint?
+    ): List<SaudiPlace> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val biasQuery = if (biasLocation != null && GeoMath.isInsideSaudiArabia(biasLocation)) {
+            "&lat=${biasLocation.latitude}&lon=${biasLocation.longitude}"
+        } else {
+            "&lat=24.7136&lon=46.6753"
+        }
+        val url = "https://photon.komoot.io/api/?q=$encoded&bbox=34.4,16.2,55.7,32.2&limit=15$biasQuery"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SaudiGPS-Android/3.2 (contact@saudigps.app)")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val root = JSONObject(body)
+            val features = root.optJSONArray("features") ?: return emptyList()
+            val results = mutableListOf<SaudiPlace>()
+            for (i in 0 until features.length()) {
+                val feat = features.optJSONObject(i) ?: continue
+                val geom = feat.optJSONObject("geometry") ?: continue
+                val coords = geom.optJSONArray("coordinates") ?: continue
+                if (coords.length() < 2) continue
+                val lon = coords.optDouble(0, Double.NaN)
+                val lat = coords.optDouble(1, Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) continue
+                val pt = GeoPoint(lat, lon)
+                if (!GeoMath.isInsideSaudiArabia(pt)) continue
+
+                val props = feat.optJSONObject("properties") ?: continue
+                val countryCode = props.optString("countrycode").uppercase()
+                if (countryCode.isNotEmpty() && countryCode != "SA") continue
+
+                val name = props.optString("name").ifBlank {
+                    props.optString("street").ifBlank { props.optString("district") }
+                }.ifBlank { continue }
+                val district = props.optString("district").ifBlank { props.optString("locality") }
+                val city = props.optString("city").ifBlank { props.optString("state") }
+                    .ifBlank { if (language == AppLanguage.ARABIC) "المملكة العربية السعودية" else "Saudi Arabia" }
+                val street = props.optString("street")
+                val subtitle = listOf(street, district, city)
+                    .filter { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
+                    .distinct()
+                    .joinToString(" • ")
+                    .ifBlank { city }
+                val osmKey = props.optString("osm_key")
+                val osmVal = props.optString("osm_value")
+                val osmId = props.optLong("osm_id", i.toLong())
+
+                results.add(
+                    SaudiPlace(
+                        id = "photon_${osmId}_${i}",
+                        nameEn = name,
+                        nameAr = name,
+                        subtitleEn = subtitle.take(72),
+                        subtitleAr = subtitle.take(72),
+                        regionEn = city,
+                        regionAr = city,
+                        category = inferCategory(osmKey, osmVal, name),
+                        location = pt,
+                        nationalAddressCode = props.optString("postcode").takeIf { it.isNotBlank() },
+                        isOfflineBundled = false
+                    )
+                )
+            }
+            return results
+        }
+    }
+
+    private fun queryNominatimSaudi(query: String, language: AppLanguage): List<SaudiPlace> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val langHeader = if (language == AppLanguage.ARABIC) "ar,en" else "en,ar"
+        val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&countrycodes=sa&limit=12&addressdetails=1"
+
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SaudiGPS-Android/3.2 (contact@saudigps.app)")
+            .header("Accept-Language", langHeader)
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val arr = JSONArray(body)
+            val results = mutableListOf<SaudiPlace>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val pt = GeoPoint(lat, lon)
+                if (!GeoMath.isInsideSaudiArabia(pt)) continue
+                val displayName = obj.optString("display_name")
+                val name = obj.optString("name").ifBlank { displayName.substringBefore(",") }
+                val address = obj.optJSONObject("address")
+                val state = address?.optString("state").orEmpty().ifBlank { "Saudi Arabia" }
+                val city = address?.optString("city").orEmpty()
+                    .ifBlank { address?.optString("town").orEmpty() }
+                    .ifBlank { address?.optString("suburb").orEmpty() }
+                    .ifBlank { state }
+                val type = obj.optString("type")
+                val clazz = obj.optString("class")
+                val postcode = address?.optString("postcode")?.takeIf { it.isNotBlank() }
+
+                val category = inferCategory(clazz, type, name)
+                results.add(
+                    SaudiPlace(
+                        id = "osm_${obj.optLong("place_id", i.toLong())}",
+                        nameEn = name,
+                        nameAr = name,
+                        subtitleEn = displayName.take(72),
+                        subtitleAr = displayName.take(72),
+                        regionEn = city,
+                        regionAr = city,
+                        category = category,
+                        location = pt,
+                        nationalAddressCode = postcode,
+                        isOfflineBundled = false
+                    )
+                )
+            }
+            return results
+        }
+    }
+
+    private fun stripArabicPrefixes(norm: String): String {
+        return norm.split(' ')
+            .filter { it.isNotBlank() }
+            .mapNotNull { token ->
+                when (token) {
+                    "حي", "شارع", "طريق", "محطه", "مدينه", "al", "st", "rd", "road", "street", "district" -> null
+                    else -> if (token.startsWith("ال") && token.length > 3) token.removePrefix("ال") else token
+                }
+            }
+            .joinToString(" ")
+            .ifBlank { norm }
+    }
+
+    private fun inferCategory(clazz: String, type: String, name: String): PlaceCategory {
+        val lower = name.lowercase()
+        return when {
+            type.contains("aerodrome") || lower.contains("airport") || name.contains("مطار") -> PlaceCategory.AIRPORT
+            type.contains("station") || clazz == "railway" || name.contains("محطة") || name.contains("مترو") -> PlaceCategory.RAILWAY
+            type.contains("hospital") || lower.contains("hospital") || name.contains("مستشفى") -> PlaceCategory.HOSPITAL
+            type.contains("university") || lower.contains("university") || name.contains("جامعة") -> PlaceCategory.UNIVERSITY
+            type.contains("school") || name.contains("مدرسة") -> PlaceCategory.SCHOOL
+            type.contains("mosque") || lower.contains("mosque") || name.contains("مسجد") || name.contains("جامع") -> PlaceCategory.MOSQUE
+            type.contains("fuel") || lower.contains("sasco") || lower.contains("aldrees") -> PlaceCategory.FUEL
+            type.contains("mall") || lower.contains("mall") || name.contains("مول") || clazz == "shop" -> PlaceCategory.MALL
+            type.contains("hotel") || lower.contains("hotel") || name.contains("فندق") -> PlaceCategory.HOTEL
+            clazz == "tourism" || clazz == "historic" -> PlaceCategory.TOURISM
+            type == "suburb" || type == "neighbourhood" || type == "quarter" -> PlaceCategory.DISTRICT
+            else -> PlaceCategory.CITY
+        }
+    }
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- External system voice launch via Google Assistant / Gemini ("Hey Google, open Saudi GPS") -->
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.saudigps.krmxqv"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="feature"
+                android:key="voice_feature" />
+        </intent>
+    </capability>
+
+    <!-- External voice navigation search ("Hey Google, search Riyadh in Saudi GPS") -->
+    <capability android:name="actions.intent.GET_THING">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.saudigps.krmxqv"
+            android:targetClass="com.example.MainActivity">
+            <parameter
+                android:name="thing.name"
+                android:key="voice_destination" />
+        </intent>
+    </capability>
+</shortcuts>
