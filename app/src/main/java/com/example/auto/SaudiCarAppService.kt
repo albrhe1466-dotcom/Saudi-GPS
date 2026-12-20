@@ -32,20 +32,27 @@ class SaudiCarAppService : CarAppService() {
         return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
     }
 
-    override fun onCreateSession(): Session {
+    override fun onCreateSession(sessionInfo: SessionInfo): Session {
         return SaudiCarSession()
     }
 }
 
 class SaudiCarSession : Session() {
     override fun onCreateScreen(intent: Intent): Screen {
+        handleNavigationIntent(intent)
         return SaudiCarNavigationScreen(carContext)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val query = intent.data?.getQueryParameter("q")
+        handleNavigationIntent(intent)
+    }
+
+    private fun handleNavigationIntent(intent: Intent) {
+        val dataUri = intent.data
+        val query = dataUri?.getQueryParameter("q")
             ?: intent.getStringExtra("voice_destination")
+            ?: dataUri?.schemeSpecificPart?.substringAfter("q=", "")?.takeIf { it.isNotBlank() }
         if (!query.isNullOrBlank()) {
             val match = SaudiAtlasData.allPlaces.firstOrNull {
                 it.nameEn.contains(query, ignoreCase = true) ||

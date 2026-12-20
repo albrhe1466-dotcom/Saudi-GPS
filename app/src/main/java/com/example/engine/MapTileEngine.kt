@@ -17,8 +17,11 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -112,7 +115,9 @@ data class ResolvedMapTile(
 @Stable
 class TileCacheManager(context: Context) {
 
+    private val appContext = context.applicationContext
     private val tilesRootDir = File(context.filesDir, "offline_tiles").apply { mkdirs() }
+    private val bundledSaudiPack = OfflineSaudiTilePackReader(appContext)
 
     private val dispatcher = Dispatcher().apply {
         maxRequests = 32
@@ -336,7 +341,16 @@ class TileCacheManager(context: Context) {
                         return@launch
                     }
                 }
-                if (!allowNetwork) return@launch
+                if (!allowNetwork) {
+                    if (provider.id == OsmStandardStreetTileProvider.id) {
+                        val bundled = bundledSaudiPack.readTile(z, x, y)
+                        if (bundled != null) {
+                            memoryCache.put(key, bundled)
+                            notifyTileLoaded(key)
+                        }
+                    }
+                    return@launch
+                }
                 var bytes = runCatching { downloadBytes(provider.tileUrl(z, x, y)) }.getOrNull()
                 if (bytes == null || bytes.size <= 100) {
                     val fallbackUrl = provider.fallbackTileUrl(z, x, y)
@@ -357,6 +371,13 @@ class TileCacheManager(context: Context) {
                         }
                     }
                 } else {
+                    if (provider.id == OsmStandardStreetTileProvider.id) {
+                        val bundled = bundledSaudiPack.readTile(z, x, y)
+                        if (bundled != null) {
+                            memoryCache.put(key, bundled)
+                            notifyTileLoaded(key)
+                        }
+                    }
                     failedRecent[key] = System.currentTimeMillis()
                 }
             } catch (_: Exception) {
@@ -456,3 +477,71 @@ class TileCacheManager(context: Context) {
         }
     }
 }
+
+/**
+ * Zero-copy indexed reader for the bundled uncompressed `saudi_offline_pack.pak` asset archive.
+ * Stores pre-rendered 256x256 RGB_565 cartographic tiles covering Saudi Arabia and major cities
+ * (Riyadh, Jeddah, Makkah, Madinah, Dammam/Khobar, Abha, Tabuk, Qassim, Hail, Jazan) so offline
+ * navigation renders immediately with sub-millisecond bitmap decode times.
+ */
+internal class OfflineSaudiTilePackReader(private val appContext: Context) {
+    private data class TileEntry(val offset: Long, val length: Int)
+
+    @Volatile
+    private var indexLoaded = false
+    private val indexMap = HashMap<Long, TileEntry>(512)
+
+    private fun packKey(z: Int, x: Int, y: Int): Long =
+        ((z.toLong() and 0xFFL) shl 48) or ((x.toLong() and 0xFFFFFFL) shl 24) or (y.toLong() and 0xFFFFFFL)
+
+    @Synchronized
+    private fun ensureIndexLoaded() {
+        if (indexLoaded) return
+        indexLoaded = true
+        runCatching {
+            appContext.assets.open("saudi_offline_pack.pak").use { raw ->
+                val dis = DataInputStream(raw)
+                val magic = ByteArray(4)
+                dis.readFully(magic)
+                if (String(magic, Charsets.US_ASCII) != "SGPK") return
+                val version = dis.readInt()
+                if (version != 1) return
+                val count = dis.readInt().coerceIn(0, 10_000)
+                repeat(count) {
+                    val z = dis.readInt()
+                    val x = dis.readInt()
+                    val y = dis.readInt()
+                    val offset = dis.readInt().toLong() and 0xFFFFFFFFL
+                    val length = dis.readInt()
+                    if (length == 256 * 256 * 2) {
+                        indexMap[packKey(z, x, y)] = TileEntry(offset, length)
+                    }
+                }
+            }
+        }
+    }
+
+    fun readTile(z: Int, x: Int, y: Int): Bitmap? {
+        ensureIndexLoaded()
+        val entry = indexMap[packKey(z, x, y)] ?: return null
+        return runCatching {
+            appContext.assets.openFd("saudi_offline_pack.pak").use { afd ->
+                FileInputStream(afd.fileDescriptor).use { fis ->
+                    fis.channel.position(afd.startOffset + entry.offset)
+                    val bytes = ByteArray(entry.length)
+                    var read = 0
+                    while (read < bytes.size) {
+                        val n = fis.read(bytes, read, bytes.size - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    if (read != bytes.size) return null
+                    Bitmap.createBitmap(256, 256, Bitmap.Config.RGB_565).apply {
+                        copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+}
+

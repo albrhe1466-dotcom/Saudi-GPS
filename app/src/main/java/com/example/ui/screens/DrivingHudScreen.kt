@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.TileCacheManager
@@ -110,15 +111,21 @@ fun InlineDrivingHud(
         label = "speed_ring"
     )
 
-    Box(modifier = modifier.fillMaxSize().testTag("active_driving_hud")) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("active_driving_hud")) {
+        val isCarLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
+        val carButtonSize = if (isCarLandscape) 58.dp else 48.dp
+
         // Persistent single SaudiInteractiveMap stays mounted in HomeScreen underneath this HUD overlay
         // so tapping Start Navigation never destroys/recreates the map Canvas or drops a single frame!
 
         // 2. Sculpted Floating Royal Emerald Maneuver Card + Detached Compact "Then" Pill + Live Alert / Status Strips
+        //    In wide landscape car screens, docks cleanly to TopStart (max 360dp) so the driving horizon stays wide open!
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+                .align(if (isCarLandscape) Alignment.TopStart else Alignment.TopCenter)
+                .then(
+                    if (isCarLandscape) Modifier.widthIn(max = 360.dp) else Modifier.fillMaxWidth()
+                )
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -461,7 +468,7 @@ fun InlineDrivingHud(
                         border = BorderStroke(2.2.dp, speedBorderColor),
                         shadowElevation = 10.dp,
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(if (isCarLandscape) 76.dp else 68.dp)
                             .testTag("hud_speed_badge")
                     ) {
                         Column(
@@ -535,7 +542,7 @@ fun InlineDrivingHud(
                         shape = CircleShape,
                         border = BorderStroke(1.2.dp, if (uiState.is3DViewActive) NavWhite.copy(alpha = 0.35f) else CharcoalBorder),
                         shadowElevation = 8.dp,
-                        modifier = Modifier.size(48.dp).testTag("hud_2d_3d_toggle")
+                        modifier = Modifier.size(carButtonSize).testTag("hud_2d_3d_toggle")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
@@ -551,7 +558,8 @@ fun InlineDrivingHud(
                         contentDescription = "Toggle voice guidance",
                         tint = if (session.voiceMuted) AlertRed else RoyalEmerald,
                         onClick = onToggleVoiceMute,
-                        testTag = "hud_voice_toggle"
+                        testTag = "hud_voice_toggle",
+                        buttonSize = carButtonSize
                     )
                     Surface(
                         onClick = onRerouteNow,
@@ -559,7 +567,7 @@ fun InlineDrivingHud(
                         shape = CircleShape,
                         border = BorderStroke(1.dp, CharcoalBorder),
                         shadowElevation = 8.dp,
-                        modifier = Modifier.size(48.dp).testTag("hud_reroute_button")
+                        modifier = Modifier.size(carButtonSize).testTag("hud_reroute_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -567,7 +575,7 @@ fun InlineDrivingHud(
                                 contentDescription = if (isAr) "تغيير المسار" else "Reroute now",
                                 tint = RoyalEmerald,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(if (isCarLandscape) 26.dp else 22.dp)
                                     .then(if (session.isRerouting) Modifier.rotate(spinDeg) else Modifier)
                             )
                         }
@@ -577,12 +585,14 @@ fun InlineDrivingHud(
                         contentDescription = "Real Life Mode",
                         tint = SaudiGold,
                         onClick = onOpenRealLife,
-                        testTag = "hud_reallife_button"
+                        testTag = "hud_reallife_button",
+                        buttonSize = carButtonSize
                     )
                 }
             }
 
             // Row 2: Sleek Modern Floating Bottom ETA Island Card with Crisp Hierarchy & Spring Animations
+            //        In wide landscape car screens, docks compactly to the start edge (max 380dp)!
             val chevronRotation by animateFloatAsState(
                 targetValue = if (stepsExpanded) 180f else 0f,
                 animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium),
@@ -594,7 +604,13 @@ fun InlineDrivingHud(
                 border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.14f)),
                 shadowElevation = 18.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .then(
+                        if (isCarLandscape) {
+                            Modifier.align(Alignment.Start).widthIn(max = 380.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                    )
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.84f))
                     .testTag("hud_bottom_eta_sheet")
@@ -848,7 +864,8 @@ private fun HudCircleButton(
     contentDescription: String,
     tint: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    buttonSize: Dp = 48.dp
 ) {
     Surface(
         onClick = onClick,
@@ -856,10 +873,15 @@ private fun HudCircleButton(
         shape = CircleShape,
         border = BorderStroke(1.dp, CharcoalBorder),
         shadowElevation = 8.dp,
-        modifier = Modifier.size(48.dp).testTag(testTag)
+        modifier = Modifier.size(buttonSize).testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(if (buttonSize > 50.dp) 26.dp else 22.dp)
+            )
         }
     }
 }

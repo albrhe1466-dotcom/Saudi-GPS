@@ -781,6 +781,65 @@
       color: var(--ink-muted);
     }
 
+    /* Android Auto Customize Launcher Guide */
+    .auto-guide-card {
+      margin-top: 22px;
+      background: linear-gradient(135deg, rgba(11, 107, 79, 0.08), rgba(200, 162, 82, 0.14));
+      border: 1.5px solid rgba(11, 107, 79, 0.24);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .auto-guide-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .auto-guide-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--emerald-deep);
+      color: #F6DFA5;
+      font-size: 0.8rem;
+      font-weight: 800;
+    }
+
+    .auto-guide-card h3 {
+      font-size: 1.12rem;
+      font-weight: 900;
+      color: var(--emerald-deep);
+    }
+
+    .auto-steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 10px;
+    }
+
+    .auto-step {
+      background: rgba(255, 253, 248, 0.88);
+      border: 1px solid var(--beige-border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+    }
+
+    .auto-step strong {
+      display: block;
+      color: var(--emerald-deep);
+      font-size: 0.94rem;
+      margin-bottom: 4px;
+    }
+
     /* Footer */
     footer {
       margin-top: 32px;
@@ -827,7 +886,8 @@
         margin-inline: auto;
       }
       .features-grid,
-      .steps-grid {
+      .steps-grid,
+      .auto-steps {
         grid-template-columns: 1fr;
       }
       .hero-visual {
@@ -928,21 +988,21 @@
               <span class="spec-value" data-ar="512 ميجابايت أو أكثر" data-en="512 MB or more">512 ميجابايت أو أكثر</span>
             </div>
             <div class="spec-pill">
-              <span class="spec-label" data-ar="حجم ملف التحميل" data-en="APK Download Size">حجم ملف التحميل</span>
-              <span class="spec-value">~28 MB APK</span>
+              <span class="spec-label" data-ar="حجم ملف التحميل (خرائط مدمجة)" data-en="APK Size (Offline Map Pack)">حجم ملف التحميل (خرائط مدمجة)</span>
+              <span class="spec-value">~89 MB APK</span>
             </div>
             <div class="spec-pill">
-              <span class="spec-label" data-ar="نظام التشغيل" data-en="Android OS">نظام التشغيل</span>
-              <span class="spec-value">Android 7.0+</span>
+              <span class="spec-label" data-ar="الأندرويد والسيارة" data-en="Android & Car">الأندرويد والسيارة</span>
+              <span class="spec-value">Android 7.0+ • Auto</span>
             </div>
           </div>
 
           <div class="download-status" id="downloadStatus">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
             <span id="downloadStatusText"
-                  data-ar="تحميل مباشر فوري • يتطلب توفر مساحة تخزين 512 ميجابايت أو أكثر على جهاز الأندرويد."
-                  data-en="Instant direct APK download • Requires 512 MB or more free Android storage space.">
-              تحميل مباشر فوري • يتطلب توفر مساحة تخزين 512 ميجابايت أو أكثر على جهاز الأندرويد.
+                  data-ar="تحميل مباشر فوري (~89 MB مع حزمة خرائط السعودية) • يدعم Android Auto • يتطلب 512 ميجابايت أو أكثر."
+                  data-en="Instant direct APK (~89 MB with bundled Saudi offline map pack) • Android Auto ready • 512 MB+ storage.">
+              تحميل مباشر فوري (~89 MB مع حزمة خرائط السعودية) • يدعم Android Auto • يتطلب 512 ميجابايت أو أكثر.
             </span>
           </div>
         </div>
@@ -1103,6 +1163,33 @@
           <p data-ar="امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة." data-en="Grant GPS location permission and start navigating immediately across Saudi Arabia for free.">
             امنح التطبيق صلاحية الموقع GPS واستمتع بالملاحة الفورية مجاناً في كل أرجاء المملكة.
           </p>
+        </div>
+      </div>
+
+      <div class="auto-guide-card reveal" id="android-auto-guide">
+        <div class="auto-guide-head">
+          <span class="auto-guide-badge" data-ar="شاشة السيارة • Android Auto" data-en="Car Screen • Android Auto">شاشة السيارة • Android Auto</span>
+          <h3 data-ar="طريقة إظهار Saudi GPS في تخصيص المشغّل (Customize Launcher)" data-en="How to Show Saudi GPS in Android Auto Customize Launcher">طريقة إظهار Saudi GPS في تخصيص المشغّل (Customize Launcher)</h3>
+        </div>
+        <div class="auto-steps">
+          <div class="auto-step">
+            <strong data-ar="1. افتح وضع المطور في Android Auto" data-en="1. Unlock Developer Mode">1. افتح وضع المطور في Android Auto</strong>
+            <span data-ar="افتح إعدادات Android Auto في جوالك، انزل لآخر الصفحة واضغط على «الإصدار / Version» 10 مرات متتالية." data-en="Open Android Auto Settings on your phone, scroll to the bottom, and tap Version 10 times.">
+              افتح إعدادات Android Auto في جوالك، انزل لآخر الصفحة واضغط على «الإصدار / Version» 10 مرات متتالية.
+            </span>
+          </div>
+          <div class="auto-step">
+            <strong data-ar="2. فعّل المصادر غير المعروفة" data-en="2. Enable Unknown Sources">2. فعّل المصادر غير المعروفة</strong>
+            <span data-ar="اضغط النقاط الثلاث بالأعلى ← إعدادات المطور (Developer settings) ← فعّل «مصادر غير معروفة / Unknown sources»." data-en="Tap the top-right 3-dot menu → Developer settings → check Unknown sources.">
+              اضغط النقاط الثلاث بالأعلى ← إعدادات المطور (Developer settings) ← فعّل «مصادر غير معروفة / Unknown sources».
+            </span>
+          </div>
+          <div class="auto-step">
+            <strong data-ar="3. اختر Saudi GPS في المشغّل" data-en="3. Check Saudi GPS in Launcher">3. اختر Saudi GPS في المشغّل</strong>
+            <span data-ar="ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize launcher) ← ضع علامة صح على Saudi GPS وسيظهر بشاشة سيارتك!" data-en="Go back to Android Auto Settings → Customize launcher → check Saudi GPS and it will appear on your car display!">
+              ارجع لإعدادات Android Auto ← تخصيص المشغّل (Customize launcher) ← ضع علامة صح على Saudi GPS وسيظهر بشاشة سيارتك!
+            </span>
+          </div>
         </div>
       </div>
     </section>

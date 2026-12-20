@@ -197,12 +197,18 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Box(modifier = Modifier.fillMaxSize().testTag("home_screen")) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("home_screen")) {
+                val isCarLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
+                val carFabSize = if (isCarLandscape) 56.dp else 48.dp
+
         // 2. Top Floating Royal Emerald & Gold Search Pill, GPS Status & Offline Nearby Filter Strip
+        //    Docks cleanly to TopStart (max 380dp) on wide landscape car screens to keep the map unobstructed!
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+                .align(if (isCarLandscape) Alignment.TopStart else Alignment.TopCenter)
+                .then(
+                    if (isCarLandscape) Modifier.widthIn(max = 380.dp) else Modifier.fillMaxWidth()
+                )
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
@@ -569,8 +575,8 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .statusBarsPadding()
-                    .padding(top = 188.dp, end = 14.dp, bottom = bottomControlPad),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                    .padding(top = if (isCarLandscape) 16.dp else 188.dp, end = 14.dp, bottom = bottomControlPad),
+                verticalArrangement = Arrangement.spacedBy(if (isCarLandscape) 10.dp else 8.dp, Alignment.Bottom),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
@@ -579,7 +585,7 @@ fun HomeScreen(
                     shape = CircleShape,
                     border = BorderStroke(1.4.dp, if (uiState.is3DViewActive) SaudiGoldBright else SaudiGoldBorder),
                     shadowElevation = 6.dp,
-                    modifier = Modifier.size(48.dp).testTag("map_2d_3d_toggle")
+                    modifier = Modifier.size(carFabSize).testTag("map_2d_3d_toggle")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -596,14 +602,14 @@ fun HomeScreen(
                     shape = CircleShape,
                     border = BorderStroke(1.4.dp, if (uiState.showTransitOverlay) SaudiGoldBright else SaudiGoldBorder),
                     shadowElevation = 6.dp,
-                    modifier = Modifier.size(48.dp).testTag("map_transit_toggle")
+                    modifier = Modifier.size(carFabSize).testTag("map_transit_toggle")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.DirectionsSubway,
                             contentDescription = if (isAr) "خطوط مترو الرياض" else "Riyadh Metro Lines",
                             tint = if (uiState.showTransitOverlay) SaudiGoldBright else RoyalEmerald,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (isCarLandscape) 26.dp else 22.dp)
                         )
                     }
                 }
@@ -613,7 +619,8 @@ fun HomeScreen(
                         contentDescription = "Reset compass north",
                         tint = RoyalEmerald,
                         onClick = onResetCompass,
-                        testTag = "map_compass_button"
+                        testTag = "map_compass_button",
+                        fabSize = carFabSize
                     )
                 }
                 MapControlFab(
@@ -621,14 +628,16 @@ fun HomeScreen(
                     contentDescription = "Zoom in",
                     tint = TextPrimary,
                     onClick = { onZoomBy(1.1) },
-                    testTag = "map_zoom_in_button"
+                    testTag = "map_zoom_in_button",
+                    fabSize = carFabSize
                 )
                 MapControlFab(
                     icon = Icons.Default.Remove,
                     contentDescription = "Zoom out",
                     tint = TextPrimary,
                     onClick = { onZoomBy(-1.1) },
-                    testTag = "map_zoom_out_button"
+                    testTag = "map_zoom_out_button",
+                    fabSize = carFabSize
                 )
                 FloatingActionButton(
                     onClick = {
@@ -641,7 +650,7 @@ fun HomeScreen(
                     containerColor = if (uiState.camera.followGps && !uiState.isGpsOutsideSaudi) RoyalEmerald else CharcoalSurface,
                     contentColor = if (uiState.camera.followGps && !uiState.isGpsOutsideSaudi) SaudiGoldBright else RoyalEmerald,
                     shape = CircleShape,
-                    modifier = Modifier.size(52.dp).testTag("map_my_location_button")
+                    modifier = Modifier.size(if (isCarLandscape) 60.dp else 52.dp).testTag("map_my_location_button")
                 ) {
                     Icon(Icons.Default.MyLocation, contentDescription = "Current GPS location")
                 }
@@ -1372,7 +1381,8 @@ private fun MapControlFab(
     contentDescription: String,
     tint: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    fabSize: androidx.compose.ui.unit.Dp = 48.dp
 ) {
     Surface(
         onClick = onClick,
@@ -1380,10 +1390,15 @@ private fun MapControlFab(
         shape = CircleShape,
         border = BorderStroke(1.2.dp, CharcoalBorder),
         shadowElevation = 5.dp,
-        modifier = Modifier.size(48.dp).testTag(testTag)
+        modifier = Modifier.size(fabSize).testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(if (fabSize > 50.dp) 26.dp else 22.dp)
+            )
         }
     }
 }

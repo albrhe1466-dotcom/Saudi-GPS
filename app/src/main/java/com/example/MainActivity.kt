@@ -171,7 +171,7 @@ fun SaudiGpsRootApp(
                 .fillMaxSize()
                 .background(CharcoalVoid)
         ) {
-            val useNavigationRail = maxWidth >= 700.dp
+            val useNavigationRail = maxWidth >= 700.dp || (maxWidth > maxHeight && maxWidth >= 600.dp)
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useNavigationRail && !hideBottomChrome) {
