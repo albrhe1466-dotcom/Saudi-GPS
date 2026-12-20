@@ -335,12 +335,17 @@ fun SaudiInteractiveMap(
         }
     }
 
-    // Precompute highway shield number ONCE per route instead of compiling Regex 60-120x/sec!
+    // Precompute highway shield number ONLY for real intercity highways/expressways (NEVER coordinates like 24.8416 or residential streets!)
     val cachedHighwayShield = remember(activeRoute?.id) {
-        val regex = Regex("\\b(\\d{1,3})\\b")
-        activeRoute?.steps
-            ?.mapNotNull { regex.find(it.roadNameEn)?.groupValues?.getOrNull(1) }
-            ?.firstOrNull()
+        val route = activeRoute
+        if (route == null || !route.hasHighways || route.transportMode != TransportMode.DRIVING) {
+            null
+        } else {
+            val regex = Regex("(?i)\\b(?:Highway|Hwy|Expressway)\\s+(\\d{1,3})\\b")
+            route.steps
+                .mapNotNull { regex.find(it.roadNameEn)?.groupValues?.getOrNull(1) }
+                .firstOrNull()
+        }
     }
 
     val currentIsNavigating by rememberUpdatedState(isNavigating)
@@ -443,6 +448,7 @@ fun SaudiInteractiveMap(
             isNavigating = isNavigating,
             tileSizePx = hiDpiTileSizePx,
             activeLayer = activeLayer,
+            language = language,
             showSatelliteLabels = showSatelliteLabels,
             isOnline = isOnline,
             tileRevisionState = tileRevisionState,
@@ -614,37 +620,47 @@ fun SaudiInteractiveMap(
                 )
             }
 
-            // 5. Gray Alternative Routes + Tappable Time-Delta Callout Bubbles
-            alternativeRoutes.forEachIndexed { idx, alt ->
-                if (alt.id != activeRoute?.id) {
-                    drawSaudiRoutePolyline(
-                        projector = projector,
-                        points = alt.geometry,
-                        coreColor = Color(0xFF9AA3AD),
-                        casingColor = Color(0xFF5F6872),
-                        widthPx = 12f,
-                        dashPhase = 0f,
-                        animateArrows = false,
-                        reusablePath = drawBuffers.altRoutePath
-                    )
-                    if (activeRoute != null && !isNavigating) {
-                        val bubbleRect = drawAlternativeRouteBubble(
+            // 5. Gray Alternative Routes + Tappable Time-Delta Callout Bubbles (browse preview ONLY — hidden during active guidance!)
+            if (!isNavigating) {
+                alternativeRoutes.forEachIndexed { idx, alt ->
+                    if (alt.id != activeRoute?.id) {
+                        drawSaudiRoutePolyline(
                             projector = projector,
-                            altRoute = alt,
-                            primaryRoute = activeRoute,
-                            language = language,
-                            titlePaint = bubbleTitlePaint,
-                            subPaint = bubbleSubPaint
+                            points = alt.geometry,
+                            coreColor = Color(0xFF9AA3AD),
+                            casingColor = Color(0xFF5F6872),
+                            widthPx = 12f,
+                            dashPhase = 0f,
+                            animateArrows = false,
+                            reusablePath = drawBuffers.altRoutePath
                         )
-                        if (bubbleRect != null) {
-                            altBubbleTargets.add(AltBubbleHitTarget(idx, bubbleRect))
+                        if (activeRoute != null) {
+                            val bubbleRect = drawAlternativeRouteBubble(
+                                projector = projector,
+                                altRoute = alt,
+                                primaryRoute = activeRoute,
+                                language = language,
+                                titlePaint = bubbleTitlePaint,
+                                subPaint = bubbleSubPaint
+                            )
+                            if (bubbleRect != null) {
+                                altBubbleTargets.add(AltBubbleHitTarget(idx, bubbleRect))
+                            }
                         }
                     }
                 }
             }
 
             // 6. Active Navigation Route — Blue (Clear) / Yellow (Mild Traffic) / Red (Heavy Traffic)
+            //    During active guidance, trim passed segments behind the 3D arrow so the route starts right from the arrow!
             if (activeRoute != null) {
+                val navArrowGeo = if (isNavigating && hasArrowPt) {
+                    GeoPoint(renderArrowLat.doubleValue, renderArrowLon.doubleValue)
+                } else null
+                val startTrimSnap = if (navArrowGeo != null && activeRoute.geometry.size >= 2) {
+                    GeoMath.snapToPolyline(navArrowGeo, activeRoute.geometry)?.takeIf { it.distanceMeters <= 45.0 }
+                } else null
+
                 drawTrafficColoredActiveRoute(
                     projector = projector,
                     route = activeRoute,
@@ -652,7 +668,8 @@ fun SaudiInteractiveMap(
                     dashPhase = browseAnims.routeDashPhase.value,
                     animateFlowDashes = !isNavigating,
                     fullPath = drawBuffers.fullRoutePath,
-                    segPath = drawBuffers.segRoutePath
+                    segPath = drawBuffers.segRoutePath,
+                    trimFromSnap = startTrimSnap
                 )
                 if (cachedHighwayShield != null) {
                     drawRouteHighwayShields(
@@ -771,6 +788,7 @@ private fun MapBaseTileCanvas(
     isNavigating: Boolean,
     tileSizePx: Double,
     activeLayer: MapLayer,
+    language: AppLanguage,
     showSatelliteLabels: Boolean,
     isOnline: Boolean,
     tileRevisionState: State<Int>,
@@ -814,7 +832,7 @@ private fun MapBaseTileCanvas(
         //      Maxar imagery renders at crisp 1:1 HiDPI clarity instead of blurry 2x upscaling!
         //    - Always paint a fast cache-only coarse backdrop (z-2) underneath in BOTH browse and
         //      3D driving so the far-ahead horizon NEVER exposes blank beige squares while HD tiles load.
-        val baseProvider = tileCacheManager.providerForLayer(activeLayer)
+        val baseProvider = tileCacheManager.providerForLayer(activeLayer, language)
         val detailZ = if (activeLayer == MapLayer.SATELLITE) {
             ceil(projector.zoom + 0.65).toInt().coerceIn(5, baseProvider.maxZoom)
         } else {
@@ -1907,9 +1925,27 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
     dashPhase: Float,
     animateFlowDashes: Boolean,
     fullPath: Path,
-    segPath: Path
+    segPath: Path,
+    trimFromSnap: GeoMath.SnapResult? = null
 ) {
-    val points = route.geometry
+    val rawPoints = route.geometry
+    if (rawPoints.size < 2) return
+
+    // Trim passed route segments behind the active 3D navigation arrow while keeping indices cleanly aligned
+    val points: List<GeoPoint>
+    val trimOffsetIdx: Int
+    if (trimFromSnap != null && trimFromSnap.segmentIndex < rawPoints.lastIndex) {
+        val trimmed = ArrayList<GeoPoint>(rawPoints.size - trimFromSnap.segmentIndex)
+        trimmed.add(trimFromSnap.snappedPoint)
+        for (i in (trimFromSnap.segmentIndex + 1) until rawPoints.size) {
+            trimmed.add(rawPoints[i])
+        }
+        points = trimmed
+        trimOffsetIdx = trimFromSnap.segmentIndex
+    } else {
+        points = rawPoints
+        trimOffsetIdx = 0
+    }
     if (points.size < 2) return
 
     // Walking Mode: Sleek Google Maps–style royal-blue circular dots (● ● ● ● ●) with crisp white halo!
@@ -2003,8 +2039,10 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
         )
     } else {
         for (span in spans) {
-            val start = span.startIndex.coerceIn(0, points.lastIndex - 1)
-            val end = span.endIndex.coerceIn(start + 1, points.lastIndex)
+            val adjEnd = (span.endIndex - trimOffsetIdx)
+            if (adjEnd <= 0) continue
+            val start = (span.startIndex - trimOffsetIdx).coerceIn(0, points.lastIndex - 1)
+            val end = adjEnd.coerceIn(start + 1, points.lastIndex)
             if (!buildCulledRoutePath(projector, points, start, end, size.width, size.height, segPath)) {
                 continue
             }

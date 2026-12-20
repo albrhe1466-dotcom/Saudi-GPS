@@ -181,6 +181,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private var searchJob: Job? = null
     private var rerouteJob: Job? = null
     private var navProgressJob: Job? = null
+    private var arrivalCloseJob: Job? = null
     private val downloadJobs = HashMap<String, Job>()
     private var lastAutoRerouteMillis = 0L
     private var lastProcessedFixMillis = 0L
@@ -206,6 +207,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     init {
+        OfflineRouteCache.init(application)
         observeSettings()
         observeConnectivity()
         observeLocation()
@@ -371,6 +373,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         currentState.customStartPoint == null &&
                         (curCam.followGps || !hasCenteredOnFirstGpsFix)
 
+                    val wasFirstGpsFix = !hasCenteredOnFirstGpsFix
                     if (locInsideSaudi && !hasCenteredOnFirstGpsFix) {
                         hasCenteredOnFirstGpsFix = true
                     }
@@ -397,6 +400,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                     _uiState.update { state -> state.copy(gpsTelemetry = telemetry) }
+                    // Re-anchor any previewed route immediately to the first real GPS fix so origin/end never misalign
+                    if (wasFirstGpsFix && locInsideSaudi && currentState.destinationPlace != null &&
+                        currentState.activeSession == null && currentState.customStartPoint == null
+                    ) {
+                        calculateCurrentRoutes()
+                    }
                 }
             }
         }
@@ -710,7 +719,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val pinPlace = nearbyKnown ?: run {
             val nearestArea = SaudiAtlasData.allPlaces
                 .minByOrNull { GeoMath.distanceMeters(point, it.location) }
-            val coordLabel = String.format("%.5f, %.5f", point.latitude, point.longitude)
+            val coordLabel = String.format(java.util.Locale.US, "%.5f, %.5f", point.latitude, point.longitude)
             val areaEn = nearestArea?.regionEn ?: "Saudi Arabia"
             val areaAr = nearestArea?.regionAr ?: "السعودية"
             SaudiPlace(
@@ -1008,7 +1017,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     tileCacheManager.prefetchRouteCorridor(
                         points = primary.geometry,
                         layer = targetLayer,
-                        allowNetwork = state.isEffectivelyOnline
+                        allowNetwork = state.isEffectivelyOnline,
+                        language = state.settings.language
                     )
                 }
             } catch (e: Exception) {
@@ -1058,11 +1068,13 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val navLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
         val startZoom = if (route.transportMode == TransportMode.WALKING) 17.8 else 17.4
 
+        arrivalCloseJob?.cancel()
         // Pre-warm start & forward corridor tiles asynchronously on IO
         tileCacheManager.prefetchRouteCorridor(
             points = route.geometry,
             layer = navLayer,
-            allowNetwork = state.isEffectivelyOnline
+            allowNetwork = state.isEffectivelyOnline,
+            language = state.settings.language
         )
 
         // Balanced 42° 3D driving camera updated in dedicated cameraState flow
@@ -1126,6 +1138,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        // If live GPS moved > 55m away from previewed route start, silently re-anchor route to real GPS right away!
+        if (validGps != null && GeoMath.distanceMeters(validGps, route.geometry.first()) > 55.0) {
+            triggerReroute(validGps, route.destination, preferAlternateIfAvailable = false, isManual = false)
+        }
+
         if (state.settings.voiceGuidanceEnabled) {
             val firstInstruction = route.steps.firstOrNull()?.instruction(state.settings.language)
             if (firstInstruction != null) {
@@ -1148,6 +1165,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     fun stopNavigation() {
         rerouteJob?.cancel()
         navProgressJob?.cancel()
+        arrivalCloseJob?.cancel()
         announcedRadarIds.clear()
         locationEngine.setActiveNavigationMode(false)
         locationEngine.updateMapMatchingContext(emptyList(), _uiState.value.settings.mapMatchingEnabled)
@@ -1190,7 +1208,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         triggerReroute(
             from = origin,
             destination = session.activeRoute.destination,
-            preferAlternateIfAvailable = true
+            preferAlternateIfAvailable = true,
+            isManual = true
         )
     }
 
@@ -1367,21 +1386,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             // Run ALL polyline snapping, distance accumulation, forward heading, and radar scan on Dispatchers.Default!
             val computed = withContext(Dispatchers.Default) {
                 val distToDest = GeoMath.distanceMeters(currentLocation, route.destination.location)
-                if (distToDest <= 35.0) {
-                    return@withContext null // Signals arrival
-                }
-
                 val snap = GeoMath.snapToPolyline(currentLocation, route.geometry)
-                val offRoute = snap != null && snap.distanceMeters > 65.0
-
-                var stepIdx = session.currentStepIndex
-                while (stepIdx < route.steps.lastIndex) {
-                    val nextStepDist = GeoMath.distanceMeters(currentLocation, route.steps[stepIdx + 1].location)
-                    if (nextStepDist < 42.0) stepIdx++ else break
-                }
-                val distToStep = route.steps.getOrNull(stepIdx + 1)?.let {
-                    GeoMath.distanceMeters(currentLocation, it.location)
-                } ?: distToDest
 
                 var remDist = 0.0
                 if (snap != null && snap.segmentIndex < route.geometry.lastIndex) {
@@ -1392,6 +1397,20 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     remDist = distToDest
                 }
+
+                // Pinpoint arrival right at destination marker (18m direct, or 23m when remaining path <= 25m)
+                if (distToDest <= 18.0 || (distToDest <= 23.0 && remDist <= 25.0)) {
+                    return@withContext null // Signals pinpoint arrival
+                }
+
+                var stepIdx = session.currentStepIndex
+                while (stepIdx < route.steps.lastIndex) {
+                    val nextStepDist = GeoMath.distanceMeters(currentLocation, route.steps[stepIdx + 1].location)
+                    if (nextStepDist < 36.0) stepIdx++ else break
+                }
+                val distToStep = route.steps.getOrNull(stepIdx + 1)?.let {
+                    GeoMath.distanceMeters(currentLocation, it.location)
+                } ?: distToDest
 
                 val rawSpeed = if (route.totalDurationSeconds > 1.0) route.totalDistanceMeters / route.totalDurationSeconds else 14.0
                 val avgSpeedMps = if (rawSpeed.isFinite()) rawSpeed.coerceIn(1.2, 36.0) else 14.0
@@ -1404,6 +1423,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     telemetry = telemetry,
                     precomputedSnap = snap
                 )
+                val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null) {
+                    kotlin.math.abs(GeoMath.normalizeAngleDiff(forwardHeading, telemetry.gpsBearingDegrees))
+                } else 0f
+                // Tight left/right deviation detection: reroute promptly without loading banner
+                val offRoute = snap != null && (snap.distanceMeters > 28.0 || (snap.distanceMeters > 19.0 && headingDiff > 58f))
+
                 val onRouteAlerts = computeOnRouteAlerts(
                     route = route,
                     currentLocation = currentLocation,
@@ -1427,6 +1452,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             if (!isActive || _uiState.value.activeSession?.activeRoute?.id != route.id) return@launch
 
             if (computed == null) {
+                updateCamera { it.copy(center = route.destination.location, followGps = true) }
                 _uiState.update { s ->
                     val liveSession = s.activeSession ?: return@update s
                     s.copy(
@@ -1434,16 +1460,18 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                             hasArrived = true,
                             remainingDistanceMeters = 0.0,
                             remainingDurationSeconds = 0.0,
+                            distanceToNextStepMeters = 0.0,
                             onRouteAlerts = emptyList(),
                             activeRoadAlert = null
                         )
                     )
                 }
                 if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                    val destDisplay = route.destination.displayName(state.settings.language)
                     val msg = if (state.settings.language == AppLanguage.ARABIC) {
-                        "لقد وصلت إلى ${route.destination.nameAr}"
+                        "لقد وصلت بنجاح إلى $destDisplay"
                     } else {
-                        "You have arrived at ${route.destination.nameEn}"
+                        "You have arrived successfully at $destDisplay"
                     }
                     voiceEngine.speak(
                         message = msg,
@@ -1452,14 +1480,15 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         dedupeKey = "arrived_${route.id}"
                     )
                 }
+                completeArrivalAndCloseAfterDelay()
                 return@launch
             }
 
             if (computed.offRoute && state.settings.autoRerouteEnabled) {
                 val now = System.currentTimeMillis()
-                if (now - lastAutoRerouteMillis > 10_000L && rerouteJob?.isActive != true) {
+                if (now - lastAutoRerouteMillis > 3_000L && rerouteJob?.isActive != true) {
                     lastAutoRerouteMillis = now
-                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = false)
+                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = false, isManual = false)
                 }
             }
 
@@ -1535,35 +1564,63 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val onRouteAlerts: List<RouteBoundAlert>
     )
 
+    private fun completeArrivalAndCloseAfterDelay() {
+        arrivalCloseJob?.cancel()
+        arrivalCloseJob = viewModelScope.launch {
+            delay(2_300L)
+            if (!isActive) return@launch
+            if (_uiState.value.activeSession?.hasArrived != true) return@launch
+            rerouteJob?.cancel()
+            navProgressJob?.cancel()
+            announcedRadarIds.clear()
+            locationEngine.setActiveNavigationMode(false)
+            locationEngine.updateMapMatchingContext(emptyList(), _uiState.value.settings.mapMatchingEnabled)
+            val realistic = _uiState.value.settings.realisticModeEnabled
+            updateCamera {
+                it.copy(
+                    tiltDegrees = if (realistic) 42f else 0f,
+                    bearing = 0f,
+                    zoom = 15.8,
+                    followGps = false
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    activeSession = null,
+                    calculatedRoutes = emptyList(),
+                    destinationPlace = null,
+                    selectedPlace = null,
+                    activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD,
+                    show3DBuildings = it.settings.realisticModeEnabled
+                )
+            }
+            com.example.service.SaudiNavigationForegroundService.stop(getApplication())
+            com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), _uiState.value)
+        }
+    }
+
     private fun triggerReroute(
         from: GeoPoint,
         destination: SaudiPlace,
-        preferAlternateIfAvailable: Boolean
+        preferAlternateIfAvailable: Boolean,
+        isManual: Boolean = false
     ) {
         rerouteJob?.cancel()
         rerouteJob = viewModelScope.launch {
             val state = _uiState.value
             val session = state.activeSession ?: return@launch
             val isAr = state.settings.language == AppLanguage.ARABIC
-            _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = true)) }
 
-            if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
-                val msg = if (isAr) "جاري إعادة حساب أفضل مسار" else "Finding a better route"
-                voiceEngine.speak(
-                    message = msg,
-                    language = state.settings.language,
-                    isOnline = state.isEffectivelyOnline,
-                    dedupeKey = "reroute_$lastAutoRerouteMillis"
-                )
-            }
-
+            // Silent background GPS rerouting — ZERO loading spinner, ZERO "Rerouting..." banner, ZERO interruption!
             val newRoutes = try {
                 routingEngine.calculateRoutes(
                     origin = from,
                     originName = if (isAr) "موقعي الحالي" else "Live GPS",
                     destination = destination,
                     options = state.routeOptions,
-                    allowOnline = state.isEffectivelyOnline
+                    allowOnline = state.isEffectivelyOnline,
+                    activeRouteHint = session.activeRoute,
+                    driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -1606,14 +1663,21 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         )
                     )
                 }
-                val modeTag = if (chosen.source == RouteSource.OFFLINE_SAUDI_GRAPH) {
-                    if (isAr) " (دون إنترنت)" else " (Offline)"
-                } else ""
-                showSnackbar(
-                    if (isAr) "تم تحديث المسار$modeTag" else "Route updated$modeTag"
-                )
-            } else {
-                _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = false)) }
+                if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                    val nextTurn = chosen.steps.firstOrNull { it.maneuver != ManeuverType.ARRIVE }
+                        ?: chosen.steps.firstOrNull()
+                    if (nextTurn != null) {
+                        voiceEngine.speak(
+                            message = nextTurn.instruction(state.settings.language),
+                            language = state.settings.language,
+                            isOnline = state.isEffectivelyOnline,
+                            dedupeKey = "reroute_turn_${chosen.id}"
+                        )
+                    }
+                }
+                if (isManual) {
+                    showSnackbar(if (isAr) "تم تحديث المسار" else "Route updated")
+                }
             }
         }
     }
@@ -1637,7 +1701,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val now = System.currentTimeMillis()
         val expires = now + type.ttlMinutes * 60_000L
         val roadLabel = state.currentNavigationRoadName()
-            ?: String.format("%.4f, %.4f", point.latitude, point.longitude)
+            ?: String.format(java.util.Locale.US, "%.4f, %.4f", point.latitude, point.longitude)
 
         // Immediately play the exact alert sound (unique radar beep for Speed Camera, unified chime for other 4)
         voiceEngine.playHazardAlert(
@@ -1740,7 +1804,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         }
         val regionAr = nearestArea?.regionAr ?: "السعودية"
         val regionEn = nearestArea?.regionEn ?: "Saudi Arabia"
-        val coordLabel = String.format("%.4f, %.4f", location.latitude, location.longitude)
+        val coordLabel = String.format(java.util.Locale.US, "%.4f, %.4f", location.latitude, location.longitude)
         val stableId = when (tag.uppercase()) {
             "HOME" -> "saved_home_pin"
             "WORK" -> "saved_work_pin"

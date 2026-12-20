@@ -1,7 +1,10 @@
 package com.example.auto
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
+import com.example.R
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaDescriptionCompat
 import android.support.v4.media.MediaMetadataCompat
@@ -33,11 +36,15 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
 
     private lateinit var mediaSession: MediaSessionCompat
     private lateinit var voiceEngine: VoiceGuidanceEngine
+    private var appIconBitmap: Bitmap? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
         voiceEngine = VoiceGuidanceEngine(applicationContext)
+        appIconBitmap = runCatching {
+            BitmapFactory.decodeResource(resources, R.drawable.ic_saudi_gps_emblem)
+        }.getOrNull()
 
         mediaSession = MediaSessionCompat(this, "SaudiGpsCarAudioSession").apply {
             setFlags(
@@ -79,6 +86,7 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
     ): BrowserRoot {
         val extras = Bundle().apply {
             putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
+            putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
             putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1)
             putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)
         }
@@ -212,7 +220,8 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
                     val alert = snap.activeRoadAlert ?: snap.onRouteAlerts.firstOrNull()?.toProximityAlert()
                     val msg = if (alert != null) {
                         val dist = GeoMath.formatDistance(alert.distanceMeters, snap.distanceUnit, snap.language)
-                        if (isAr) "انتبه، ${alert.titleAr} بعد $dist" else "Caution, ${alert.titleEn} in $dist"
+                        val title = SaudiLanguagePurifier.purify(if (isAr) alert.titleAr else alert.titleEn, snap.language)
+                        if (isAr) "انتبه، $title بعد $dist" else "Caution, $title in $dist"
                     } else {
                         if (isAr) "لا توجد كاميرات ساهر أو حوادث قريبة حالياً" else "No speed cameras or hazards detected ahead"
                     }
@@ -223,8 +232,9 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
                     val target: SaudiPlace? = (snap.savedPlaces + SaudiAtlasData.allPlaces).firstOrNull { it.id == placeId }
                     if (target != null) {
                         SaudiNavigationBridge.requestStartNavigation(target)
+                        val pureDest = target.displayName(snap.language)
                         speakText(
-                            if (isAr) "بدء الملاحة إلى ${target.nameAr}" else "Starting navigation to ${target.nameEn}",
+                            if (isAr) "بدء الملاحة إلى $pureDest" else "Starting navigation to $pureDest",
                             snap.language
                         )
                     }
@@ -248,8 +258,9 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
             if (match != null) {
                 SaudiNavigationBridge.requestStartNavigation(match)
                 val isAr = snap.language == AppLanguage.ARABIC
+                val pureDest = match.displayName(snap.language)
                 speakText(
-                    if (isAr) "جاري التوجيه إلى ${match.nameAr}" else "Navigating to ${match.nameEn}",
+                    if (isAr) "جاري التوجيه إلى $pureDest" else "Navigating to $pureDest",
                     snap.language
                 )
             } else {
@@ -310,14 +321,16 @@ class SaudiCarAudioBrowserService : MediaBrowserServiceCompat() {
             snap.language
         )
 
-        mediaSession.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, ID_READ_STATUS)
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, if (isAr) "جي بي إس السعودي" else "Saudi GPS")
-                .build()
-        )
+        val metaBuilder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, ID_READ_STATUS)
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, if (isAr) "جي بي إس السعودي" else "Saudi GPS")
+        appIconBitmap?.let { bmp ->
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bmp)
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
+        }
+        mediaSession.setMetadata(metaBuilder.build())
         val playbackState = if (isSpeaking) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
         mediaSession.setPlaybackState(
             PlaybackStateCompat.Builder()

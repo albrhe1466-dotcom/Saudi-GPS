@@ -23,7 +23,9 @@ interface RoutingProvider {
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions,
-        allowOnline: Boolean
+        allowOnline: Boolean,
+        activeRouteHint: NavigationRoute? = null,
+        driverHeadingDeg: Float? = null
     ): List<NavigationRoute>
 }
 
@@ -51,7 +53,9 @@ class HybridRoutingEngine : RoutingProvider {
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions,
-        allowOnline: Boolean
+        allowOnline: Boolean,
+        activeRouteHint: NavigationRoute?,
+        driverHeadingDeg: Float?
     ): List<NavigationRoute> = withContext(Dispatchers.IO) {
         // 1. Dedicated 6-line Riyadh Metro & Multimodal Saudi Rail Transit Router (with real street-routed walk & bus legs!)
         if (options.transportMode == TransportMode.TRANSIT) {
@@ -74,11 +78,25 @@ class HybridRoutingEngine : RoutingProvider {
                 fetchProfileAwareOnlineRoutes(origin, originName, destination, options)
             }.getOrNull()
             if (!onlineRoutes.isNullOrEmpty()) {
+                OfflineRouteCache.recordOnlineRoutes(onlineRoutes)
                 return@withContext onlineRoutes
             }
         }
 
-        // 3. Offline Saudi Road Graph fallback (strictly distinct durations per mode!)
+        // 4. Offline cached real-street corridor reroute (keeps GPS navigation on REAL streets without Wi-Fi!)
+        val cachedCorridor = OfflineRouteCache.rerouteOfflineFromCachedCorridor(
+            origin = origin,
+            originName = originName,
+            destination = destination,
+            options = options,
+            activeRouteHint = activeRouteHint,
+            driverHeadingDeg = driverHeadingDeg
+        )
+        if (!cachedCorridor.isNullOrEmpty()) {
+            return@withContext cachedCorridor.map { calibrateRouteDurationAndTraffic(it) }
+        }
+
+        // 5. Offline Saudi Road Graph fallback (strictly orthogonal grid-aligned streets + distinct durations per mode!)
         SaudiRoadGraph.computeOfflineRoutes(origin, originName, destination, options)
             .map { calibrateRouteDurationAndTraffic(it) }
     }
@@ -131,12 +149,12 @@ class HybridRoutingEngine : RoutingProvider {
             val routes = runCatching {
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "SaudiGPS-Android/3.0")
+                    .header("User-Agent", "SaudiGPS-Android/4.5")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use emptyList()
                     val body = resp.body?.string() ?: return@use emptyList()
-                    parseOsrmJson(body, originName, destination, options)
+                    parseOsrmJson(body, origin, originName, destination, options)
                 }
             }.getOrNull()
             if (!routes.isNullOrEmpty()) return routes
@@ -146,6 +164,14 @@ class HybridRoutingEngine : RoutingProvider {
 
     internal fun parseOsrmJson(
         jsonString: String,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> = parseOsrmJson(jsonString, null, originName, destination, options)
+
+    internal fun parseOsrmJson(
+        jsonString: String,
+        originPoint: GeoPoint?,
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions
@@ -215,6 +241,23 @@ class HybridRoutingEngine : RoutingProvider {
             val cleanSteps = collapseRedundantSteps(rawSteps, destination)
 
             if (geometry.size >= 2) {
+                // Anchor route ends seamlessly to exact GPS origin & destination pinpoint (when close to curb)
+                if (originPoint != null) {
+                    val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
+                    if (startGap in 3.0..45.0) {
+                        geometry.add(0, originPoint)
+                    }
+                }
+                val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
+                if (endGap in 3.0..45.0) {
+                    geometry.add(destination.location)
+                }
+                val hasRealHighway = cleanSteps.any {
+                    it.roadNameEn.contains("Highway", ignoreCase = true) ||
+                        it.roadNameEn.contains("Expressway", ignoreCase = true) ||
+                        it.roadNameEn.contains("Ring Road", ignoreCase = true) ||
+                        it.roadNameEn.contains("Motorway", ignoreCase = true)
+                }
                 val baseRoute = NavigationRoute(
                     id = "route_${options.transportMode.id}_${i}_${System.currentTimeMillis()}",
                     originName = originName,
@@ -231,7 +274,7 @@ class HybridRoutingEngine : RoutingProvider {
                         RouteSource.ONLINE_OSRM
                     },
                     hasTolls = false,
-                    hasHighways = !options.avoidHighways && options.transportMode == TransportMode.DRIVING,
+                    hasHighways = !options.avoidHighways && options.transportMode == TransportMode.DRIVING && hasRealHighway,
                     labelEn = routeVariantLabel(options.transportMode, i, isAr = false),
                     labelAr = routeVariantLabel(options.transportMode, i, isAr = true),
                     trafficSpans = SaudiRoadGraph.classifyTrafficSpans(geometry, cleanSteps, emptyList())
@@ -362,20 +405,17 @@ class HybridRoutingEngine : RoutingProvider {
             }
         }
 
-        // Offline fallback: build urban grid-aligned street segments instead of diagonal cutting across blocks
+        // Offline fallback: build local-grid-aligned orthogonal street segments instead of diagonal cutting across blocks
         val fallbackPts = mutableListOf<GeoPoint>()
         for (i in 0 until waypoints.lastIndex) {
             val a = waypoints[i]
             val b = waypoints[i + 1]
-            if (fallbackPts.isEmpty()) fallbackPts.add(a)
-            val dLat = abs(b.latitude - a.latitude)
-            val dLon = abs(b.longitude - a.longitude)
-            if (dLat > 0.00025 && dLon > 0.00025) {
-                // Follow street-grid elbow rather than slicing diagonally through house blocks
-                val corner = GeoPoint(b.latitude, a.longitude)
-                fallbackPts.add(corner)
+            val leg = SaudiRoadGraph.buildOrthogonalGridPoints(a, b)
+            if (fallbackPts.isEmpty()) {
+                fallbackPts.addAll(leg)
+            } else {
+                fallbackPts.addAll(leg.drop(1))
             }
-            fallbackPts.add(b)
         }
         return StreetSubLeg(
             points = fallbackPts,

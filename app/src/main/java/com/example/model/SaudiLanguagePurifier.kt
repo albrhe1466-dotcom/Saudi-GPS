@@ -44,6 +44,34 @@ object SaudiLanguagePurifier {
         "fourth ring road" to "الطريق الدائري الرابع",
         "ring road" to "الطريق الدائري",
         "ring rd" to "الطريق الدائري",
+        "abu bakr as-siddiq" to "أبو بكر الصديق",
+        "abu bakr al-siddiq" to "أبو بكر الصديق",
+        "abi bakr as-siddiq" to "أبي بكر الصديق",
+        "abi bakr al-siddiq" to "أبي بكر الصديق",
+        "abu bakr as siddiq" to "أبو بكر الصديق",
+        "abi bakr as siddiq" to "أبي بكر الصديق",
+        "uthman ibn affan" to "عثمان بن عفان",
+        "othman bin affan" to "عثمان بن عفان",
+        "othman ibn affan" to "عثمان بن عفان",
+        "umar ibn al-khattab" to "عمر بن الخطاب",
+        "omar bin al-khattab" to "عمر بن الخطاب",
+        "umar ibn al khattab" to "عمر بن الخطاب",
+        "omar bin al khattab" to "عمر بن الخطاب",
+        "ali ibn abi talib" to "علي بن أبي طالب",
+        "ali bin abi talib" to "علي بن أبي طالب",
+        "khalid ibn al-walid" to "خالد بن الوليد",
+        "khalid bin al-walid" to "خالد بن الوليد",
+        "khalid bin al walid" to "خالد بن الوليد",
+        "anas ibn malik" to "أنس بن مالك",
+        "anas bin malik" to "أنس بن مالك",
+        "salah ad-din" to "صلاح الدين",
+        "salah al-din" to "صلاح الدين",
+        "salah ad din" to "صلاح الدين",
+        "saad ibn abi waqqas" to "سعد بن أبي وقاص",
+        "saad bin abi waqqas" to "سعد بن أبي وقاص",
+        "harun ar-rashid" to "هارون الرشيد",
+        "harun al-rashid" to "هارون الرشيد",
+        "madinah road" to "طريق المدينة المنورة",
         "king fahd" to "الملك فهد",
         "king fahad" to "الملك فهد",
         "king abdullah" to "الملك عبدالله",
@@ -67,12 +95,84 @@ object SaudiLanguagePurifier {
         "imam saud" to "الإمام سعود",
         "imam abdullah" to "الإمام عبدالله",
         "imam mohammed" to "الإمام محمد",
+        "al-thumamah" to "الثمامة",
+        "al thumamah" to "الثمامة",
+        "thumamah" to "الثمامة",
+        "al-takhassusi" to "التخصصي",
+        "al takhassusi" to "التخصصي",
+        "takhassusi" to "التخصصي",
+        "al-urubah" to "العروبة",
         "al urubah" to "العروبة",
         "al oroubah" to "العروبة",
+        "al-wailan" to "الوايلان",
+        "al wailan" to "الوايلان",
+        "wailan" to "الوايلان",
+        "al-narjis" to "النرجس",
+        "al narjis" to "النرجس",
+        "narjis" to "النرجس",
+        "al-yasmin" to "الياسمين",
+        "al yasmin" to "الياسمين",
+        "yasmin" to "الياسمين",
+        "al-malqa" to "الملقا",
+        "al malqa" to "الملقا",
+        "malqa" to "الملقا",
+        "al-aqiq" to "العقيق",
+        "al aqiq" to "العقيق",
+        "aqiq" to "العقيق",
+        "al-sahafah" to "الصحافة",
+        "al sahafah" to "الصحافة",
+        "sahafah" to "الصحافة",
+        "hittin" to "حطين",
+        "qurtubah" to "قرطبة",
+        "ghirnatah" to "غرناطة",
+        "al-nakheel" to "النخيل",
+        "al nakheel" to "النخيل",
+        "nakheel" to "النخيل",
+        "al-muruj" to "المروج",
+        "al muruj" to "المروج",
+        "muruj" to "المروج",
+        "al-rimal" to "الرمال",
+        "al rimal" to "الرمال",
+        "rimal" to "الرمال",
+        "al-rawdah" to "الروضة",
+        "al rawdah" to "الروضة",
+        "rawdah" to "الروضة",
+        "al-aziziyah" to "العزيزية",
+        "al aziziyah" to "العزيزية",
+        "aziziyah" to "العزيزية",
+        "al-hamra" to "الحمراء",
+        "al hamra" to "الحمراء",
+        "hamra" to "الحمراء",
+        "al-shati" to "الشاطئ",
+        "al shati" to "الشاطئ",
+        "shati" to "الشاطئ",
+        "al-nuzhah" to "النزهة",
+        "al nuzhah" to "النزهة",
+        "nuzhah" to "النزهة",
+        "al-sulimaniyah" to "السليمانية",
+        "al sulimaniyah" to "السليمانية",
+        "sulimaniyah" to "السليمانية",
+        "al-suwaidi" to "السويدي",
+        "al suwaidi" to "السويدي",
+        "suwaidi" to "السويدي",
+        "al-badi'ah" to "البديعة",
+        "al badi'ah" to "البديعة",
+        "tuwaiq" to "طويق",
+        "labn" to "لبن",
+        "irqah" to "عرقة",
+        "al-malaz" to "الملز",
+        "al malaz" to "الملز",
+        "malaz" to "الملز",
+        "al-batha" to "البطحاء",
+        "al batha" to "البطحاء",
+        "batha" to "البطحاء",
+        "obhur" to "أبحر",
+        "palestine" to "فلسطين",
+        "sari" to "صاري",
+        "hira" to "حراء",
         "al olaya" to "العليا",
         "olaya" to "العليا",
         "tahlia" to "التحلية",
-        "takhassusi" to "التخصصي",
         "khurais" to "خريص",
         "makkah al mukarramah" to "مكة المكرمة",
         "madinah al munawwarah" to "المدينة المنورة",
@@ -111,6 +211,13 @@ object SaudiLanguagePurifier {
         "corniche" to "الكورنيش",
         "service road" to "طريق الخدمة",
         "branch road" to "طريق فرعي",
+        "main road" to "الطريق الرئيسي",
+        "collector road" to "طريق فرعي",
+        "collector" to "فرعي",
+        "internal" to "الداخلي",
+        "branch" to "الفرعي",
+        "main" to "الرئيسي",
+        "corridor" to "محور",
         "expressway" to "طريق سريع",
         "motorway" to "طريق سريع",
         "freeway" to "طريق سريع",
@@ -118,11 +225,18 @@ object SaudiLanguagePurifier {
         "hwy" to "طريق سريع",
         "avenue" to "جادة",
         "ave" to "جادة",
+        "street no." to "شارع رقم",
+        "street no" to "شارع رقم",
+        "road no." to "طريق رقم",
+        "road no" to "طريق رقم",
         "street" to "شارع",
+        "st." to "شارع",
         "st" to "شارع",
         "road" to "طريق",
+        "rd." to "طريق",
         "rd" to "طريق",
         "route" to "طريق",
+        "alley" to "زقاق",
         "lane" to "ممر",
         "drive" to "طريق",
         "dr" to "طريق",
@@ -204,10 +318,22 @@ object SaudiLanguagePurifier {
         "الدائري الغربي" to "Western Ring",
         "الطريق الدائري" to "Ring Road",
         "طريق الخدمة" to "Service Road",
+        "طريق المدينة المنورة" to "Madinah Road",
+        "طريق المدينة" to "Madinah Road",
         "طريق سريع" to "Highway",
         "مطار الملك خالد الدولي" to "King Khalid International Airport",
         "مطار الملك عبدالعزيز الدولي" to "King Abdulaziz International Airport",
         "مطار الملك فهد الدولي" to "King Fahd International Airport",
+        "أبو بكر الصديق" to "Abu Bakr As-Siddiq",
+        "أبي بكر الصديق" to "Abi Bakr As-Siddiq",
+        "عثمان بن عفان" to "Uthman Ibn Affan",
+        "عمر بن الخطاب" to "Umar Ibn Al-Khattab",
+        "علي بن أبي طالب" to "Ali Ibn Abi Talib",
+        "خالد بن الوليد" to "Khalid Ibn Al-Walid",
+        "أنس بن مالك" to "Anas Ibn Malik",
+        "صلاح الدين" to "Salah Ad-Din",
+        "سعد بن أبي وقاص" to "Saad Ibn Abi Waqqas",
+        "هارون الرشيد" to "Harun Ar-Rashid",
         "الملك عبدالعزيز" to "King Abdulaziz",
         "الملك عبد العزيز" to "King Abdulaziz",
         "الملك عبدالله" to "King Abdullah",
@@ -248,14 +374,51 @@ object SaudiLanguagePurifier {
         "الدرعية" to "Diriyah",
         "العليا" to "Al Olaya",
         "التحلية" to "Tahlia",
-        "التخصصي" to "Takhassusi",
+        "التخصصي" to "Al-Takhassusi",
+        "الثمامة" to "Al-Thumamah",
         "خريص" to "Khurais",
-        "العروبة" to "Al Urubah",
+        "العروبة" to "Al-Urubah",
+        "الوايلان" to "Al-Wailan",
+        "النرجس" to "Al-Narjis",
+        "الياسمين" to "Al-Yasmin",
+        "الملقا" to "Al-Malqa",
+        "العقيق" to "Al-Aqiq",
+        "الصحافة" to "Al-Sahafah",
+        "حطين" to "Hittin",
+        "قرطبة" to "Qurtubah",
+        "غرناطة" to "Ghirnatah",
+        "النخيل" to "Al-Nakheel",
+        "المروج" to "Al-Muruj",
+        "الرمال" to "Al-Rimal",
+        "الروضة" to "Al-Rawdah",
+        "العزيزية" to "Al-Aziziyah",
+        "الحمراء" to "Al-Hamra",
+        "الشاطئ" to "Al-Shati",
+        "النزهة" to "Al-Nuzhah",
+        "السليمانية" to "Al-Sulimaniyah",
+        "السويدي" to "Al-Suwaidi",
+        "البديعة" to "Al-Badi'ah",
+        "طويق" to "Tuwaiq",
+        "لبن" to "Labn",
+        "عرقة" to "Irqah",
+        "الملز" to "Al-Malaz",
+        "البطحاء" to "Al-Batha",
+        "أبحر" to "Obhur",
+        "فلسطين" to "Palestine",
+        "صاري" to "Sari",
+        "حراء" to "Hira",
         "الكورنيش" to "Corniche",
         "بوليفارد" to "Boulevard",
         "شارع رقم" to "Street No.",
         "طريق رقم" to "Road No.",
         "مخرج رقم" to "Exit No.",
+        "الفرعي" to "Branch",
+        "فرعي" to "Branch",
+        "الرئيسي" to "Main",
+        "الداخلي" to "Internal",
+        "الدائري" to "Ring",
+        "محور" to "Corridor",
+        "زقاق" to "Alley",
         "طريق" to "Road",
         "شارع" to "Street",
         "جادة" to "Avenue",
@@ -312,6 +475,13 @@ object SaudiLanguagePurifier {
             return text.replace(multiSpaceRegex, " ").trim()
         }
 
+        // Step 0: Normalize common English numeric street patterns first ("492 Street", "Street 492", "St. 492")
+        text = text.replace(Regex("(?i)\\b(?:street|st\\.?)\\s*(?:no\\.?\\s*)?(\\d+)\\b"), "شارع رقم $1")
+        text = text.replace(Regex("(?i)\\b(\\d+)\\s+(?:street|st\\.?)\\b"), "شارع رقم $1")
+        text = text.replace(Regex("(?i)\\b(?:road|rd\\.?)\\s*(?:no\\.?\\s*)?(\\d+)\\b"), "طريق رقم $1")
+        text = text.replace(Regex("(?i)\\b(\\d+)\\s+(?:road|rd\\.?)\\b"), "طريق رقم $1")
+        text = text.replace(Regex("(?i)\\bno\\.?\\s*(\\d+)\\b"), "رقم $1")
+
         // Step 1: Dictionary replacement for known Saudi roads, cities, and navigation words
         for ((regex, arReplacement) in enToArPhrases) {
             if (regex.containsMatchIn(text)) {
@@ -351,6 +521,11 @@ object SaudiLanguagePurifier {
         // Strip Arabic diacritics (Tashkeel) and Tatweel
         text = text.replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
 
+        // Step 0: Handle numbered Arabic street/road/exit phrases cleanly BEFORE generic replacement
+        text = text.replace(Regex("شارع\\s+رقم\\s*(\\d+)"), "Street No. $1")
+        text = text.replace(Regex("طريق\\s+رقم\\s*(\\d+)"), "Road No. $1")
+        text = text.replace(Regex("مخرج\\s+رقم\\s*(\\d+)"), "Exit No. $1")
+
         // Step 1: Dictionary replacement for known Saudi roads, cities, and terms
         for ((arTerm, enReplacement) in arToEnPhrases) {
             if (text.contains(arTerm)) {
@@ -365,13 +540,43 @@ object SaudiLanguagePurifier {
             }
         }
 
-        // Step 3: Hard zero-Arabic guarantee
+        // Step 3: Clean punctuation & spacing, hard zero-Arabic guarantee
         text = text.replace(arabicRegex, "")
             .replace(Regex("\\(\\s*\\)"), "")
             .replace(Regex("\\s+([,.:])"), "$1")
             .replace(multiSpaceRegex, " ")
             .trim()
+
+        // Step 4: Reorder leading Arabic road-type prefixes into natural English word order:
+        // "Road King Fahd" -> "King Fahd Road", "Street Al-Wailan" -> "Al-Wailan Street",
+        // "Road King Salman Branch" -> "King Salman Branch Road", "District Al-Narjis" -> "Al-Narjis District"
+        // while preserving numbered labels like "Street No. 492" and "Road No. 65".
+        text = reorderEnglishRoadType(text)
         return text
+    }
+
+    private fun reorderEnglishRoadType(text: String): String {
+        val parts = text.split(Regex("(\\s*[•\\-|,]\\s*)")).toList()
+        if (parts.size > 1) {
+            val reorderedSegments = text.split(" • ").joinToString(" • ") { seg ->
+                reorderSingleEnglishRoadSegment(seg.trim())
+            }
+            return reorderedSegments
+        }
+        return reorderSingleEnglishRoadSegment(text)
+    }
+
+    private fun reorderSingleEnglishRoadSegment(seg: String): String {
+        val match = Regex("^(Road|Street|Avenue|Highway|Bridge|Tunnel|District)\\s+(?!No\\.|\\d)(.+)$")
+            .matchEntire(seg) ?: return seg
+        val typeWord = match.groupValues[1]
+        val rest = match.groupValues[2].trim()
+        if (rest.isBlank() || rest.endsWith(typeWord, ignoreCase = true)) return seg
+        // Avoid reordering whole sentences like "Road closed ahead" or "Street 417 ..."
+        if (rest.split(' ').size > 6) return seg
+        val lowerRest = rest.lowercase()
+        if (lowerRest.startsWith("closed") || lowerRest.startsWith("clear") || lowerRest.startsWith("work")) return seg
+        return "$rest $typeWord"
     }
 
     fun containsLatinLetters(text: String): Boolean = latinRegex.containsMatchIn(text)

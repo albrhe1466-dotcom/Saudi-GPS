@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.util.LruCache
+import com.example.model.AppLanguage
 import com.example.model.GeoMath
 import com.example.model.MapLayer
 import com.example.model.OfflineRegionPack
@@ -58,6 +59,22 @@ object OsmStandardStreetTileProvider : MapTileProvider {
         val sub = listOf("a", "b", "c")[(x + y).rem(3).let { if (it < 0) it + 3 else it }]
         return "https://$sub.tile.openstreetmap.fr/osmfr/$z/$x/$y.png"
     }
+}
+
+/**
+ * 100% Keyless English/Latin-transliterated OpenStreetMap Germany style tile provider
+ * so tourists and English-mode users see readable Latin street names instead of Arabic-only labels.
+ */
+object OsmEnglishStreetTileProvider : MapTileProvider {
+    override val id = "osm_english_street"
+    override val attribution = "© OpenStreetMap contributors • DE Style"
+    override val maxZoom = 19
+    override val isOpaque = true
+    override fun tileUrl(z: Int, x: Int, y: Int): String =
+        "https://tile.openstreetmap.de/$z/$x/$y.png"
+
+    override fun fallbackTileUrl(z: Int, x: Int, y: Int): String =
+        "https://tile.openstreetmap.org/$z/$x/$y.png"
 }
 
 object EsriSatelliteTileProvider : MapTileProvider {
@@ -181,10 +198,10 @@ class TileCacheManager(context: Context) {
         }
     }
 
-    fun providerForLayer(layer: MapLayer): MapTileProvider = when (layer) {
+    fun providerForLayer(layer: MapLayer, language: AppLanguage = AppLanguage.ARABIC): MapTileProvider = when (layer) {
         MapLayer.SATELLITE -> EsriSatelliteTileProvider
         MapLayer.TERRAIN -> OpenTopoTerrainProvider
-        else -> OsmStandardStreetTileProvider
+        else -> if (language == AppLanguage.ENGLISH) OsmEnglishStreetTileProvider else OsmStandardStreetTileProvider
     }
 
     fun getTileOrFetch(
@@ -264,10 +281,11 @@ class TileCacheManager(context: Context) {
     fun prefetchRouteCorridor(
         points: List<com.example.model.GeoPoint>,
         layer: MapLayer,
-        allowNetwork: Boolean
+        allowNetwork: Boolean,
+        language: AppLanguage = AppLanguage.ARABIC
     ) {
         if (points.isEmpty()) return
-        val provider = providerForLayer(layer)
+        val provider = providerForLayer(layer, language)
         scope.launch {
             val sampled = mutableListOf<com.example.model.GeoPoint>()
             sampled.add(points.first())

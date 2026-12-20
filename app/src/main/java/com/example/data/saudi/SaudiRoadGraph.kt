@@ -457,6 +457,171 @@ object SaudiRoadGraph {
         )
     }
 
+    /**
+     * Returns the regional urban street-grid bearing (in degrees [0, 90)) for major Saudi cities
+     * so offline street routing follows the real rotated street grid instead of raw North/East lines.
+     */
+    fun defaultGridBearingFor(point: GeoPoint): Float {
+        return when {
+            // North & East Riyadh residential blocks are tilted ~24°–28° West of North (~66° mod 90°)
+            point.latitude in 24.74..25.05 && point.longitude in 46.55..46.90 -> 66f
+            // Central & West Riyadh street grid (~19° West of North)
+            point.latitude in 24.48..24.74 && point.longitude in 46.45..46.95 -> 71f
+            // Jeddah coastal grid (~12° West of North)
+            point.latitude in 21.30..21.85 && point.longitude in 39.00..39.35 -> 78f
+            // Dammam / Khobar / Dhahran grid (~15° West of North)
+            point.latitude in 26.10..26.55 && point.longitude in 49.90..50.30 -> 75f
+            else -> 0f
+        }
+    }
+
+    /**
+     * Builds a strictly orthogonal 90° street-grid polyline aligned to [gridBearingDeg]
+     * (with zero diagonal "chess bishop" shortcuts or house-cutting corner chamfers!).
+     */
+    fun buildOrthogonalGridPoints(
+        from: GeoPoint,
+        to: GeoPoint,
+        gridBearingDeg: Float = com.example.engine.OfflineRouteCache.inferLocalStreetBearingDeg(from)
+            ?: defaultGridBearingFor(from),
+        preferredStartHeadingDeg: Float? = null,
+        preferSecondLegFirst: Boolean = false
+    ): List<GeoPoint> {
+        val directDist = GeoMath.distanceMeters(from, to)
+        if (directDist < 8.0) return listOf(from, to)
+
+        val latRad = Math.toRadians((from.latitude + to.latitude) * 0.5)
+        val metersPerDegLat = 111_132.92
+        val metersPerDegLon = 111_412.84 * kotlin.math.cos(latRad).coerceAtLeast(0.1)
+
+        // Displacement in local East/North meters
+        val dxEast = (to.longitude - from.longitude) * metersPerDegLon
+        val dyNorth = (to.latitude - from.latitude) * metersPerDegLat
+
+        // Unit axes u (gridBearingDeg) and v (gridBearingDeg + 90°)
+        val radU = Math.toRadians(gridBearingDeg.toDouble())
+        val ux = kotlin.math.sin(radU)
+        val uy = kotlin.math.cos(radU)
+        val vx = kotlin.math.cos(radU)
+        val vy = -kotlin.math.sin(radU)
+
+        val projU = dxEast * ux + dyNorth * uy
+        val projV = dxEast * vx + dyNorth * vy
+
+        if (abs(projU) < 6.0 || abs(projV) < 6.0) {
+            return listOf(from) + interpolatePoints(from, to, (directDist / 35.0).toInt().coerceIn(1, 6))
+        }
+
+        // Corner A: travel along U first, then V
+        val cornerA = GeoPoint(
+            from.latitude + (projU * uy) / metersPerDegLat,
+            from.longitude + (projU * ux) / metersPerDegLon
+        )
+        // Corner B: travel along V first, then U
+        val cornerB = GeoPoint(
+            from.latitude + (projV * vy) / metersPerDegLat,
+            from.longitude + (projV * vx) / metersPerDegLon
+        )
+
+        val corner = when {
+            preferredStartHeadingDeg != null -> {
+                val bA = GeoMath.bearingDegrees(from, cornerA)
+                val bB = GeoMath.bearingDegrees(from, cornerB)
+                val diffA = abs(GeoMath.normalizeAngleDiff(bA, preferredStartHeadingDeg))
+                val diffB = abs(GeoMath.normalizeAngleDiff(bB, preferredStartHeadingDeg))
+                if (diffA <= diffB) cornerA else cornerB
+            }
+            preferSecondLegFirst -> cornerB
+            else -> cornerA
+        }
+
+        val leg1Steps = (GeoMath.distanceMeters(from, corner) / 40.0).toInt().coerceIn(1, 6)
+        val leg2Steps = (GeoMath.distanceMeters(corner, to) / 40.0).toInt().coerceIn(1, 6)
+        val pts = mutableListOf<GeoPoint>()
+        pts.add(from)
+        pts.addAll(interpolatePoints(from, corner, leg1Steps))
+        pts.addAll(interpolatePoints(corner, to, leg2Steps))
+        return pts
+    }
+
+    /**
+     * Generates clean bilingual left/right turn [RouteStep]s for an orthogonal street-grid connector.
+     * NEVER puts raw lat/lon coordinates into roadNameEn/roadNameAr.
+     */
+    fun buildStepsForOrthogonalConnector(
+        connector: List<GeoPoint>,
+        speedMps: Double,
+        rejoinRoadEn: String? = null,
+        rejoinRoadAr: String? = null
+    ): List<RouteStep> {
+        if (connector.size < 2) return emptyList()
+        val firstPt = connector.first()
+        val lastPt = connector.last()
+
+        // Detect the sharpest 90° corner vertex (if any)
+        var cornerIdx = -1
+        var maxTurn = 0f
+        for (i in 1 until connector.lastIndex) {
+            val b1 = GeoMath.bearingDegrees(connector[i - 1], connector[i])
+            val b2 = GeoMath.bearingDegrees(connector[i], connector[i + 1])
+            val turnAbs = abs(GeoMath.normalizeAngleDiff(b2, b1))
+            if (turnAbs > maxTurn && turnAbs >= 28f) {
+                maxTurn = turnAbs
+                cornerIdx = i
+            }
+        }
+
+        val cleanRejoinEn = rejoinRoadEn?.takeIf { it.isNotBlank() && !it.contains("•") } ?: "Local Street"
+        val cleanRejoinAr = rejoinRoadAr?.takeIf { it.isNotBlank() && !it.contains("•") } ?: "الشارع المحلي"
+
+        if (cornerIdx == -1) {
+            val dist = GeoMath.polylineLengthMeters(connector)
+            return listOf(
+                RouteStep(
+                    instructionEn = "Continue straight to $cleanRejoinEn",
+                    instructionAr = "استمر للأمام نحو $cleanRejoinAr",
+                    roadNameEn = "Local Street",
+                    roadNameAr = "الشارع المحلي",
+                    maneuver = ManeuverType.DEPART,
+                    distanceMeters = dist,
+                    durationSeconds = (dist / speedMps).coerceAtLeast(5.0),
+                    location = firstPt
+                )
+            )
+        }
+
+        val cornerPt = connector[cornerIdx]
+        val leg1Dist = GeoMath.distanceMeters(firstPt, cornerPt)
+        val leg2Dist = GeoMath.distanceMeters(cornerPt, lastPt)
+        val b1 = GeoMath.bearingDegrees(firstPt, cornerPt)
+        val b2 = GeoMath.bearingDegrees(cornerPt, lastPt)
+        val turn = classifyTurn(b1, b2, RoadClass.ARTERIAL)
+        val (enTurn, arTurn) = maneuverText(turn)
+
+        return listOf(
+            RouteStep(
+                instructionEn = "Continue along the local street",
+                instructionAr = "استمر على الشارع المحلي",
+                roadNameEn = "Local Street",
+                roadNameAr = "الشارع المحلي",
+                maneuver = ManeuverType.DEPART,
+                distanceMeters = leg1Dist,
+                durationSeconds = (leg1Dist / speedMps).coerceAtLeast(5.0),
+                location = firstPt
+            ),
+            RouteStep(
+                instructionEn = "$enTurn onto $cleanRejoinEn",
+                instructionAr = "$arTurn إلى $cleanRejoinAr",
+                roadNameEn = cleanRejoinEn,
+                roadNameAr = cleanRejoinAr,
+                maneuver = turn,
+                distanceMeters = leg2Dist,
+                durationSeconds = (leg2Dist / speedMps).coerceAtLeast(5.0),
+                location = cornerPt
+            )
+        )
+    }
+
     private fun buildLocalUrbanRoute(
         origin: GeoPoint,
         originName: String,
@@ -464,74 +629,40 @@ object SaudiRoadGraph {
         options: RouteOptions,
         variant: Int
     ): NavigationRoute {
-        // Creates an orthogonal urban street-grid corridor (never a single diagonal line)
-        val corner = if (variant == 0) {
-            GeoPoint(destination.location.latitude, origin.longitude)
-        } else {
-            GeoPoint(origin.latitude, destination.location.longitude)
-        }
-        val pts = mutableListOf<GeoPoint>()
-        pts.add(origin)
-        // Smooth curved corner instead of a harsh 90-degree zigzag
-        val preCorner = GeoPoint(
-            origin.latitude + (corner.latitude - origin.latitude) * 0.86,
-            origin.longitude + (corner.longitude - origin.longitude) * 0.86
-        )
-        val postCorner = GeoPoint(
-            corner.latitude + (destination.location.latitude - corner.latitude) * 0.14,
-            corner.longitude + (destination.location.longitude - corner.longitude) * 0.14
-        )
-        val curveMid = GeoPoint(
-            (preCorner.latitude + corner.latitude * 2.0 + postCorner.latitude) / 4.0,
-            (preCorner.longitude + corner.longitude * 2.0 + postCorner.longitude) / 4.0
-        )
-        pts.addAll(interpolatePoints(origin, preCorner, 5))
-        pts.add(curveMid)
-        pts.addAll(interpolatePoints(curveMid, postCorner, 2))
-        pts.addAll(interpolatePoints(postCorner, destination.location, 5))
+        // Strictly orthogonal street-grid corridor aligned to the real local road orientation
+        // (zero diagonal "bishop" shortcuts, zero corner-cutting chamfers over houses!).
+        val gridBearing = com.example.engine.OfflineRouteCache.inferLocalStreetBearingDeg(origin)
+            ?: com.example.engine.OfflineRouteCache.inferLocalStreetBearingDeg(destination.location)
+            ?: defaultGridBearingFor(origin)
 
-        val leg1 = GeoMath.distanceMeters(origin, corner)
-        val leg2 = GeoMath.distanceMeters(corner, destination.location)
-        val totalDist = (leg1 + leg2).coerceAtLeast(120.0)
-        val speedMps = speedMetersPerSec(options.transportMode, if (variant == 0) 58.0 else 46.0)
+        val pts = buildOrthogonalGridPoints(
+            from = origin,
+            to = destination.location,
+            gridBearingDeg = gridBearing,
+            preferSecondLegFirst = variant != 0
+        )
+
+        val totalDist = GeoMath.polylineLengthMeters(pts).coerceAtLeast(60.0)
+        val speedMps = speedMetersPerSec(options.transportMode, if (variant == 0) 48.0 else 40.0)
         val totalDur = totalDist / speedMps
 
-        val b1 = GeoMath.bearingDegrees(origin, corner)
-        val b2 = GeoMath.bearingDegrees(corner, destination.location)
-        val turn = classifyTurn(b1, b2, RoadClass.ARTERIAL)
-        val (enTurn, arTurn) = maneuverText(turn)
-
-        val steps = listOf(
-            RouteStep(
-                instructionEn = "Continue along main arterial road",
-                instructionAr = "استمر على الطريق الرئيسي",
-                roadNameEn = if (variant == 0) "Main Arterial Corridor" else "District Connector Rd",
-                roadNameAr = if (variant == 0) "المحور الرئيسي للمدينة" else "طريق الربط المحلي",
-                maneuver = ManeuverType.DEPART,
-                distanceMeters = leg1,
-                durationSeconds = leg1 / speedMps,
-                location = origin
-            ),
-            RouteStep(
-                instructionEn = "$enTurn toward ${destination.nameEn}",
-                instructionAr = "$arTurn باتجاه ${destination.nameAr}",
-                roadNameEn = destination.subtitleEn,
-                roadNameAr = destination.subtitleAr,
-                maneuver = turn,
-                distanceMeters = leg2,
-                durationSeconds = leg2 / speedMps,
-                location = corner
-            ),
-            RouteStep(
-                instructionEn = "Arrive at ${destination.nameEn}",
-                instructionAr = "وصلت إلى ${destination.nameAr}",
-                roadNameEn = destination.nameEn,
-                roadNameAr = destination.nameAr,
-                maneuver = ManeuverType.ARRIVE,
-                distanceMeters = 0.0,
-                durationSeconds = 0.0,
-                location = destination.location
-            )
+        val connectorSteps = buildStepsForOrthogonalConnector(
+            connector = pts,
+            speedMps = speedMps,
+            rejoinRoadEn = if (variant == 0) "Local Street" else "Neighborhood Collector Road",
+            rejoinRoadAr = if (variant == 0) "الشارع المحلي" else "طريق الحي الفرعي"
+        )
+        val destEn = SaudiLanguagePurifier.toPureEnglish(destination.nameEn)
+        val destAr = SaudiLanguagePurifier.toPureArabic(destination.nameAr)
+        val steps = connectorSteps + RouteStep(
+            instructionEn = "Arrive at $destEn",
+            instructionAr = "وصلت إلى $destAr",
+            roadNameEn = destEn,
+            roadNameAr = destAr,
+            maneuver = ManeuverType.ARRIVE,
+            distanceMeters = 0.0,
+            durationSeconds = 0.0,
+            location = destination.location
         )
 
         return NavigationRoute(
@@ -546,7 +677,7 @@ object SaudiRoadGraph {
             preference = options.preference,
             source = RouteSource.OFFLINE_SAUDI_GRAPH,
             hasHighways = false,
-            labelEn = if (variant == 0) "Primary Urban Route" else "Alternative Street Route",
+            labelEn = if (variant == 0) "Primary Street Route" else "Alternative Street Route",
             labelAr = if (variant == 0) "المسار الحضري الرئيسي" else "مسار شوارع بديل",
             trafficSpans = classifyTrafficSpans(pts, steps, emptyList())
         )

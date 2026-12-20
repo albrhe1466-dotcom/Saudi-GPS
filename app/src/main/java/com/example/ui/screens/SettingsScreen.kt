@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 4.0" else "Settings & GPS Diagnostics • Version 4.0",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 4.5" else "Settings & GPS Diagnostics • Version 4.5",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -528,6 +528,22 @@ fun SettingsScreen(
                         Text(if (isAr) "مسح الكاش" else "Clear Cache", color = AlertRed)
                     }
                 }
+            }
+        }
+
+        // 6. Android Auto Status & Quick Setup Card
+        item {
+            SettingsCard(
+                title = if (isAr) "شاشة السيارة (Android Auto)" else "Car Display (Android Auto)"
+            ) {
+                ProviderStatusRow(
+                    name = if (isAr) "خدمة الصوت والملاحة لشاشة السيارة نشطة" else "Car Companion Media & Voice Service Ready",
+                    status = if (isAr) {
+                        "1. افتح وضع المطور في Android Auto (اضغط الإصدار 10 مرات).\n2. فعّل «مصادر غير معروفة» واضبط «وضع التطبيق» على «مطوّر».\n3. افتح جي بي إس السعودي مرة واحدة ثم اختره في تخصيص المشغّل."
+                    } else {
+                        "1. Unlock Developer Mode in Android Auto (tap Version 10 times).\n2. Enable Unknown sources AND set Application Mode to Developer.\n3. Open Saudi GPS once, then check it in Customize Launcher."
+                    }
+                )
             }
         }
     }

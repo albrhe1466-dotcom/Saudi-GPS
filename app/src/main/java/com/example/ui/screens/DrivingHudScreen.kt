@@ -80,18 +80,6 @@ fun InlineDrivingHud(
         GeoMath.formatArrivalLabel(session.remainingDurationSeconds, uiState.settings.language)
     }
 
-    val spinDeg = if (session.isRerouting) {
-        val rerouteSpin = rememberInfiniteTransition(label = "reroute_spin")
-        rerouteSpin.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-            label = "reroute_rotation"
-        ).value
-    } else {
-        0f
-    }
-
     val speedRaw = uiState.gpsTelemetry.speedKmh
     val displaySpeedTarget = if (speedRaw != null) {
         val converted = if (uiState.settings.distanceUnit == DistanceUnit.KILOMETERS) speedRaw else speedRaw * 0.621371f
@@ -470,56 +458,9 @@ fun InlineDrivingHud(
                 }
             }
 
-            // Live Rerouting / Offline Reroute / Arrival Banner
-            AnimatedVisibility(
-                visible = session.isRerouting || session.hasArrived || !uiState.isEffectivelyOnline,
-                enter = fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.85f)),
-                exit = fadeOut(tween(150)) + shrinkVertically(tween(160))
-            ) {
-                val bgColor = when {
-                    session.hasArrived -> RoyalEmeraldDeep
-                    session.isRerouting -> SaudiGold
-                    else -> NavWhite.copy(alpha = 0.96f)
-                }
-                val fgColor = if (session.hasArrived || session.isRerouting) NavWhite else RoyalEmeraldDeep
-                Surface(
-                    color = bgColor,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, if (session.hasArrived || session.isRerouting) NavWhite.copy(alpha = 0.25f) else RoyalEmerald.copy(alpha = 0.22f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                session.hasArrived -> Icons.Default.CheckCircle
-                                session.isRerouting -> Icons.Default.Sync
-                                else -> Icons.Default.OfflinePin
-                            },
-                            contentDescription = null,
-                            tint = fgColor,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .then(if (session.isRerouting) Modifier.rotate(spinDeg) else Modifier)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                session.hasArrived -> if (isAr) "وصلت إلى وجهتك بحمد الله!" else "You Have Arrived!"
-                                session.isRerouting -> if (isAr) "جاري إعادة حساب أفضل مسار…" else "Rerouting to best path…"
-                                else -> if (isAr) "ملاحة أوفلاين نشطة — إعادة التوجيه تعمل دون إنترنت" else "Offline Navigation Active — Offline Rerouting Ready"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = fgColor,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+            // NOTE: Zero middle/upper loading spinner, reroute banner, or arrival banner!
+            // Rerouting happens silently via GPS & offline street corridor cache, and arrival is
+            // announced cleanly inside the bottom ETA minutes card before auto-closing.
         }
 
         // 3. Bottom-Anchored Container: Floating Speedometer + Action Stack cleanly ABOVE Sleek Floating ETA Island
@@ -721,7 +662,7 @@ fun InlineDrivingHud(
                             }
                         }
 
-                        // Crisp Hierarchical ETA Duration + Tinted Arrival Pill
+                        // Crisp Hierarchical ETA Duration OR Pinpoint Arrival Message in Bottom Minutes Card
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -729,36 +670,47 @@ fun InlineDrivingHud(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val durationLabel = GeoMath.formatDuration(
-                                session.remainingDurationSeconds,
-                                uiState.settings.language
-                            )
+                            val primaryBottomText = if (session.hasArrived) {
+                                if (isAr) "لقد وصلت بنجاح" else "You have arrived"
+                            } else {
+                                GeoMath.formatDuration(
+                                    session.remainingDurationSeconds,
+                                    uiState.settings.language
+                                )
+                            }
                             AnimatedContent(
-                                targetState = durationLabel,
+                                targetState = primaryBottomText,
                                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                                 label = "eta_duration_anim"
                             ) { label ->
                                 Text(
                                     text = label,
-                                    fontSize = 26.sp,
-                                    lineHeight = 30.sp,
+                                    fontSize = if (session.hasArrived) 21.sp else 26.sp,
+                                    lineHeight = if (session.hasArrived) 26.sp else 30.sp,
                                     color = RoyalEmerald,
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            val distText = GeoMath.formatDistance(
-                                session.remainingDistanceMeters,
-                                uiState.settings.distanceUnit,
-                                uiState.settings.language
-                            )
+                            val subPillText = if (session.hasArrived) {
+                                val destName = session.activeRoute.destination.displayName(uiState.settings.language)
+                                if (isAr) "وصلت إلى $destName" else "Arrived at $destName"
+                            } else {
+                                val distText = GeoMath.formatDistance(
+                                    session.remainingDistanceMeters,
+                                    uiState.settings.distanceUnit,
+                                    uiState.settings.language
+                                )
+                                "$distText  •  $arrivalLabel"
+                            }
                             Surface(
                                 color = RoyalEmeraldGlow,
                                 shape = RoundedCornerShape(50),
                                 border = BorderStroke(0.8.dp, RoyalEmerald.copy(alpha = 0.16f))
                             ) {
                                 Text(
-                                    text = "$distText  •  $arrivalLabel",
+                                    text = subPillText,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = RoyalEmeraldDeep,
                                     fontWeight = FontWeight.Bold,

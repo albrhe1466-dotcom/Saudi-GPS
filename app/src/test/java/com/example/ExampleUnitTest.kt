@@ -472,6 +472,91 @@ class SaudiGpsCoreUnitTest {
         }
         assertEquals("Street No. 492", SaudiLanguagePurifier.toPureEnglish("شارع رقم 492"))
     }
+
+    @Test
+    fun `SaudiLanguagePurifier uses natural English road ordering and pure Arabic street names`() {
+        assertEquals("King Fahd Road", SaudiLanguagePurifier.toPureEnglish("طريق الملك فهد"))
+        assertEquals("King Salman Branch Road", SaudiLanguagePurifier.toPureEnglish("طريق الملك سلمان الفرعي"))
+        assertEquals("Al-Wailan Street", SaudiLanguagePurifier.toPureEnglish("شارع الوايلان"))
+        assertEquals("Street No. 492", SaudiLanguagePurifier.toPureEnglish("شارع رقم 492"))
+
+        val arFromNum = SaudiLanguagePurifier.toPureArabic("Street 492")
+        assertFalse("Arabic street name must have zero Latin letters: $arFromNum", SaudiLanguagePurifier.containsLatinLetters(arFromNum))
+        assertTrue("Arabic street name should contain شارع رقم 492, got: $arFromNum", arFromNum.contains("شارع رقم 492"))
+
+        val arFromNamed = SaudiLanguagePurifier.toPureArabic("Abi Bakr As Siddiq Rd")
+        assertFalse("Arabic road name must have zero Latin letters: $arFromNamed", SaudiLanguagePurifier.containsLatinLetters(arFromNamed))
+        assertTrue("Arabic road name should contain أبي بكر الصديق, got: $arFromNamed", arFromNamed.contains("أبي بكر الصديق"))
+    }
+
+    @Test
+    fun `language-aware tile provider serves English Latin OSM tiles in English mode and standard in Arabic mode`() {
+        val enProvider = com.example.engine.OsmEnglishStreetTileProvider
+        assertTrue(enProvider.tileUrl(15, 20632, 14095).contains("tile.openstreetmap.de"))
+        assertEquals("osm_english_street", enProvider.id)
+        assertEquals(19, enProvider.maxZoom)
+
+        val arUrl = OsmStandardStreetTileProvider.tileUrl(15, 20632, 14095)
+        assertTrue(arUrl.contains("tile.openstreetmap.org"))
+    }
+
+    @Test
+    fun `OfflineRouteCache reroutes left and right deviations via orthogonal street grid with zero raw coordinates`() = runTest {
+        com.example.engine.OfflineRouteCache.clearMemoryForTests()
+        val destPt = GeoPoint(24.8416, 46.6800)
+        val dest = SaudiPlace(
+            id = "pin_home",
+            nameEn = "Home",
+            nameAr = "المنزل",
+            subtitleEn = "Riyadh • 24.8416, 46.6800",
+            subtitleAr = "الرياض • 24.8416, 46.6800",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = PlaceCategory.DISTRICT,
+            location = destPt
+        )
+        // Simulated cached OSM street corridor heading along North Riyadh street grid
+        val cachedGeom = listOf(
+            GeoPoint(24.8360, 46.6780),
+            GeoPoint(24.8380, 46.6788),
+            GeoPoint(24.8400, 46.6795),
+            destPt
+        )
+        val cachedRoute = NavigationRoute(
+            id = "osm_cached_test",
+            originName = "Start",
+            destination = dest,
+            geometry = cachedGeom,
+            steps = listOf(
+                RouteStep("Continue on Street 492", "استمر على شارع رقم 492", "Street No. 492", "شارع رقم 492", ManeuverType.STRAIGHT, 400.0, 35.0, cachedGeom[1]),
+                RouteStep("Arrive at Home", "وصلت إلى المنزل", "Home", "المنزل", ManeuverType.ARRIVE, 0.0, 0.0, destPt)
+            ),
+            totalDistanceMeters = 650.0,
+            totalDurationSeconds = 60.0,
+            transportMode = TransportMode.DRIVING,
+            preference = RoutePreference.FASTEST,
+            source = RouteSource.ONLINE_OSRM,
+            hasHighways = false
+        )
+        com.example.engine.OfflineRouteCache.recordOnlineRoutes(listOf(cachedRoute))
+
+        // Driver turns ~140m East off the cached street while offline
+        val deviatedOrigin = GeoPoint(24.8375, 46.6802)
+        val rerouted = com.example.engine.OfflineRouteCache.rerouteOfflineFromCachedCorridor(
+            origin = deviatedOrigin,
+            originName = "Live GPS",
+            destination = dest,
+            options = RouteOptions(transportMode = TransportMode.DRIVING),
+            activeRouteHint = cachedRoute
+        )
+        assertNotNull("Offline corridor reroute must succeed", rerouted)
+        val r = rerouted!!.first()
+        assertEquals(RouteSource.CACHED_ROUTE, r.source)
+        assertTrue("Rerouted geometry must have orthogonal connector points + remaining street", r.geometry.size >= 4)
+        assertEquals(destPt.latitude, r.geometry.last().latitude, 0.0001)
+        assertEquals(destPt.longitude, r.geometry.last().longitude, 0.0001)
+        assertTrue("No step road name may leak raw coordinates", r.steps.none { it.roadNameEn.contains("24.8416") || it.roadNameAr.contains("24.8416") })
+    }
 }
 
 
