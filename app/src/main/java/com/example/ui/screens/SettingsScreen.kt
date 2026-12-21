@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.2" else "Settings & GPS Diagnostics • Version 6.0.2",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.3" else "Settings & GPS Diagnostics • Version 6.0.3",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -490,11 +490,11 @@ fun SettingsScreen(
                 title = if (isAr) "شاشة السيارة (Android Auto)" else "Car Display (Android Auto)"
             ) {
                 ProviderStatusRow(
-                    name = if (isAr) "خرائط ملاحة حقيقية متوافقة مع Android Auto" else "Play-Compliant Android Auto Navigation App",
+                    name = if (isAr) "خدمة شاشة السيارة المجانية نشطة (Unknown sources)" else "Free Android Auto Car Companion Ready",
                     status = if (isAr) {
-                        "• سياسة جوجل في Android Auto تسمح بتشغيل تطبيقات «الصوتيات» فقط عبر المصادر غير المعروفة، بينما تحجب أي تطبيق خرائط ملاحة (CarAppService) مثبّت مباشرة من المتصفح على شاشة السيارة الحقيقية.\n• لظهور خريطة الملاحة الحقيقية والبحث الصوتي على شاشة السيارة فوراً (دون انتظار مراجعة عامة)، ارفع ملف saudi-gps.apk على Google Play Internal App Sharing أو Internal Testing وثبّته من متجر Google Play.\n• الوضع الواقعي بالأقمار الصناعية متاح على شاشة الهاتف فقط."
+                        "1. افتح وضع المطور في Android Auto (اضغط الإصدار 10 مرات).\n2. فعّل «مصادر غير معروفة» واضبط «وضع التطبيق» على «مطوّر».\n3. افتح جي بي إس السعودي مرة واحدة ثم اختره في تخصيص المشغّل — مجاني 100% دون الحاجة لحساب Google Play مدفوع."
                     } else {
-                        "• Google's Android Auto policy only allows Media/Audio apps via Unknown sources; all Navigation Map apps (CarAppService) sideloaded directly from GitHub/browser are hidden on real car head units.\n• To display the real Navigation Map & Voice Search on your car screen immediately (no public review wait), upload saudi-gps.apk to Google Play Internal App Sharing or Internal Testing and install it via Google Play.\n• Realistic satellite mode stays strictly in phone settings."
+                        "1. Unlock Developer Mode in Android Auto (tap Version 10 times).\n2. Enable Unknown sources AND set Application Mode to Developer.\n3. Open Saudi GPS once, then check it in Customize Launcher — 100% free with zero Play Console fee."
                     }
                 )
             }

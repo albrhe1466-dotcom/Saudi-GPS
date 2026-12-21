@@ -1,8 +1,8 @@
 {
-  "versionCode": 10,
-  "versionName": "6.0.2",
+  "versionCode": 11,
+  "versionName": "6.0.3",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إصلاح تعارض صلاحيات Android Auto (إزالة MAP_TEMPLATES مع NAVIGATION_TEMPLATES) وتفعيل قائمة المضيفين الرسمية من جوجل للنشر عبر Google Play Internal App Sharing أو الاختبار الداخلي حتى تظهر خريطة الملاحة الحقيقية على شاشة السيارة.",
-  "notesEn": "Fixed Android Auto navigation manifest conflict (removed MAP_TEMPLATES alongside NAVIGATION_TEMPLATES), added Google's official Car App host allowlist validator, and updated setup instructions for Google Play Internal App Sharing / Internal Testing."
+  "notesAr": "إعادة تفعيل خدمة شاشة السيارة المجانية (تظهر في Android Auto عبر المصادر غير المعروفة مجاناً 100%) مع جميع تحسينات التوجيه 60 FPS ومترو الرياض الـ 85 والمقابر والأيقونة الجديدة.",
+  "notesEn": "Restored the free Android Auto Car Companion (shows up via Unknown sources at $0) alongside all 60 FPS routing, 85-station Riyadh Metro, Cemeteries, and adaptive icon improvements."
 }

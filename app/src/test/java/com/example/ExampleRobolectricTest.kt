@@ -646,41 +646,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `AndroidManifest registers real Android Auto navigation service and removes podcast media player`() {
+    fun `AndroidManifest registers free Android Auto MediaBrowserService for Unknown sources`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
         val pkgName = context.packageName
-
-        val navIntent = android.content.Intent("androidx.car.app.CarAppService").apply {
-            addCategory("androidx.car.app.category.NAVIGATION")
-            setPackage(pkgName)
-        }
-        val navServices = pm.queryIntentServices(navIntent, android.content.pm.PackageManager.GET_RESOLVED_FILTER)
-        assertTrue(
-            "AndroidManifest must register SaudiCarAppService with CarAppService + NAVIGATION category",
-            navServices.any { it.serviceInfo.name.endsWith("SaudiCarAppService") }
-        )
 
         val mediaIntent = android.content.Intent("android.media.browse.MediaBrowserService").apply {
             setPackage(pkgName)
         }
         val mediaServices = pm.queryIntentServices(mediaIntent, 0)
         assertTrue(
-            "Podcast MediaBrowserService must be removed so Android Auto launches real navigation map",
-            mediaServices.isEmpty()
+            "AndroidManifest must register SaudiCarAudioBrowserService so Unknown sources shows Saudi GPS for free",
+            mediaServices.any { it.serviceInfo.name.endsWith("SaudiCarAudioBrowserService") }
         )
-
-        val pkgInfo = pm.getPackageInfo(pkgName, android.content.pm.PackageManager.GET_PERMISSIONS)
-        val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
-        assertTrue(perms.contains("androidx.car.app.NAVIGATION_TEMPLATES"))
-        assertTrue(perms.contains("androidx.car.app.ACCESS_SURFACE"))
-        assertFalse(
-            "Navigation apps must NOT mix MAP_TEMPLATES with NAVIGATION_TEMPLATES",
-            perms.contains("androidx.car.app.MAP_TEMPLATES")
-        )
-
-        val carService = com.example.auto.SaudiCarAppService()
-        assertNotNull(carService.createHostValidator())
     }
 
     @Test
