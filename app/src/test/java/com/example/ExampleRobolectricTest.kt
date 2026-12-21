@@ -684,6 +684,78 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `Android Auto NavigationTemplate passes ActionsConstraints strictly in both idle and active navigation states`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val idleSnap = com.example.auto.CarNavigationSnapshot(
+            language = com.example.model.AppLanguage.ARABIC,
+            isNavigating = false
+        )
+        val idleTemplate = com.example.auto.buildNavigationTemplate(
+            context = context,
+            carAppApiLevel = 7,
+            snap = idleSnap,
+            onSearch = {},
+            onSaved = {},
+            onToggleMute = {},
+            onStop = {},
+            onZoomIn = {},
+            onZoomOut = {},
+            onRecenter = {}
+        )
+        assertNotNull(idleTemplate.actionStrip)
+        assertNotNull(idleTemplate.mapActionStrip)
+
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val route = com.example.model.NavigationRoute(
+            id = "car_test_route",
+            originName = "Start",
+            destination = dest,
+            geometry = listOf(com.example.model.GeoPoint(24.7136, 46.6753), dest.location),
+            steps = listOf(
+                com.example.model.RouteStep(
+                    instructionEn = "Continue straight",
+                    instructionAr = "استمر للأمام",
+                    roadNameEn = "King Fahd Rd",
+                    roadNameAr = "طريق الملك فهد",
+                    maneuver = com.example.model.ManeuverType.STRAIGHT,
+                    distanceMeters = 500.0,
+                    durationSeconds = 40.0,
+                    location = com.example.model.GeoPoint(24.7136, 46.6753)
+                )
+            ),
+            totalDistanceMeters = 500.0,
+            totalDurationSeconds = 40.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.OFFLINE_SAUDI_GRAPH
+        )
+        val activeSnap = idleSnap.copy(
+            isNavigating = true,
+            activeRoute = route,
+            currentStepIndex = 0,
+            remainingDistanceMeters = 500.0,
+            remainingDurationSeconds = 40.0,
+            distanceToNextStepMeters = 250.0
+        )
+        val activeTemplate = com.example.auto.buildNavigationTemplate(
+            context = context,
+            carAppApiLevel = 7,
+            snap = activeSnap,
+            onSearch = {},
+            onSaved = {},
+            onToggleMute = {},
+            onStop = {},
+            onZoomIn = {},
+            onZoomOut = {},
+            onRecenter = {}
+        )
+        assertNotNull(activeTemplate.navigationInfo)
+        assertNotNull(activeTemplate.destinationTravelEstimate)
+        assertEquals(4, activeTemplate.actionStrip!!.actions.size)
+        assertEquals(4, activeTemplate.mapActionStrip!!.actions.size)
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

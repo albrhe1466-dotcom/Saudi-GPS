@@ -1,5 +1,6 @@
 package com.example.auto
 
+import android.content.Context
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.*
@@ -8,9 +9,11 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.Step
 import androidx.car.app.navigation.model.TravelEstimate
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.example.R
 import com.example.data.saudi.SaudiAtlasData
 import com.example.model.*
 import kotlinx.coroutines.Job
@@ -22,9 +25,11 @@ import kotlin.math.roundToLong
 /**
  * Main Android Auto Navigation Screen using `NavigationTemplate` over the live street map Surface.
  *
- * - Provides live turn-by-turn guidance, ETA, distance, Voice Search (Google Assistant/car mic),
- *   Saved/Nearby quick places, Mute/Unmute, Reroute, Stop, Zoom +/-, Pan, and Recenter.
- * - Realistic Satellite mode is intentionally omitted on the car display (phone-only setting).
+ * Strictly obeys `ActionsConstraints`:
+ * - `ActionStrip`: up to 4 actions with crisp vector icons + optional short titles; background color
+ *   is restricted strictly to `FLAG_PRIMARY` actions.
+ * - `MapActionStrip`: strictly ICON-ONLY actions (zero `.setTitle(...)` -> satisfies
+ *   `ACTIONS_CONSTRAINTS_MAP` `maxCustomTitles = 0`).
  */
 class SaudiCarNavigationScreen(
     carContext: CarContext,
@@ -50,130 +55,156 @@ class SaudiCarNavigationScreen(
     }
 
     override fun onGetTemplate(): Template {
-        val snap = controller.state.value
-        val isAr = snap.language == AppLanguage.ARABIC
-        val actionStripBuilder = ActionStrip.Builder()
-            .addAction(
-                Action.Builder()
-                    .setTitle(if (isAr) "بحث صوتي" else "Voice")
-                    .setOnClickListener {
-                        screenManager.push(SaudiCarSearchScreen(carContext, controller))
-                    }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setTitle(if (isAr) "المحفوظة" else "Saved")
-                    .setOnClickListener {
-                        screenManager.push(SaudiCarQuickPlacesScreen(carContext, controller))
-                    }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setTitle(
-                        if (snap.isVoiceMuted) {
-                            if (isAr) "تشغيل الصوت" else "Unmute"
-                        } else {
-                            if (isAr) "كتم" else "Mute"
-                        }
-                    )
-                    .setOnClickListener { controller.toggleVoiceMute() }
-                    .build()
-            )
-
-        if (snap.isNavigating) {
-            actionStripBuilder.addAction(
-                Action.Builder()
-                    .setTitle(if (isAr) "إيقاف" else "Stop")
-                    .setBackgroundColor(CarColor.RED)
-                    .setOnClickListener { controller.stopNavigation() }
-                    .build()
-            )
-        }
-
-        val builder = NavigationTemplate.Builder()
-            .setActionStrip(actionStripBuilder.build())
-
-        if (carContext.carAppApiLevel >= 2) {
-            val mapStrip = ActionStrip.Builder()
-                .addAction(Action.PAN)
-                .addAction(
-                    Action.Builder()
-                        .setTitle("+")
-                        .setOnClickListener { controller.mapRenderer.zoomBy(0.8) }
-                        .build()
-                )
-                .addAction(
-                    Action.Builder()
-                        .setTitle("-")
-                        .setOnClickListener { controller.mapRenderer.zoomBy(-0.8) }
-                        .build()
-                )
-                .addAction(
-                    Action.Builder()
-                        .setTitle(if (isAr) "توسيط" else "GPS")
-                        .setOnClickListener { controller.mapRenderer.recenter() }
-                        .build()
-                )
-                .build()
-            builder.setMapActionStrip(mapStrip)
-        }
-
-        if (snap.isNavigating && snap.activeRoute != null) {
-            val route = snap.activeRoute
-            val currentStepData = route.steps.getOrNull(snap.currentStepIndex)
-            val nextStepData = route.steps.getOrNull(snap.currentStepIndex + 1)
-
-            val carCurrentStep = Step.Builder(
-                currentStepData?.instruction(snap.language)
-                    ?: route.destination.displayName(snap.language)
-            )
-                .setManeuver(mapManeuver(currentStepData?.maneuver ?: ManeuverType.STRAIGHT))
-                .apply {
-                    currentStepData?.roadName(snap.language)?.takeIf { it.isNotBlank() }?.let {
-                        setRoad(it)
-                    }
-                }
-                .build()
-
-            val routingInfo = RoutingInfo.Builder()
-                .setCurrentStep(carCurrentStep, toCarDistance(snap.distanceToNextStepMeters, snap.distanceUnit))
-                .apply {
-                    if (nextStepData != null) {
-                        setNextStep(
-                            Step.Builder(nextStepData.instruction(snap.language))
-                                .setManeuver(mapManeuver(nextStepData.maneuver))
-                                .build()
-                        )
-                    }
-                }
-                .build()
-
-            val nowMs = System.currentTimeMillis()
-            val etaSeconds = snap.remainingDurationSeconds.coerceAtLeast(30.0).roundToLong()
-            val arrivalMs = nowMs + etaSeconds * 1000L
-            val tz = TimeZone.getDefault()
-            val estimate = TravelEstimate.Builder(
-                toCarDistance(snap.remainingDistanceMeters, snap.distanceUnit),
-                DateTimeWithZone.create(arrivalMs, tz)
-            )
-                .setRemainingTimeSeconds(etaSeconds)
-                .setRemainingTimeColor(CarColor.GREEN)
-                .build()
-
-            builder.setNavigationInfo(routingInfo)
-                .setDestinationTravelEstimate(estimate)
-        }
-
-        return builder.build()
+        return buildNavigationTemplate(
+            context = carContext,
+            carAppApiLevel = carContext.carAppApiLevel,
+            snap = controller.state.value,
+            onSearch = { screenManager.push(SaudiCarSearchScreen(carContext, controller)) },
+            onSaved = { screenManager.push(SaudiCarQuickPlacesScreen(carContext, controller)) },
+            onToggleMute = { controller.toggleVoiceMute() },
+            onStop = { controller.stopNavigation() },
+            onZoomIn = { controller.mapRenderer.zoomBy(0.8) },
+            onZoomOut = { controller.mapRenderer.zoomBy(-0.8) },
+            onRecenter = { controller.mapRenderer.recenter() }
+        )
     }
 }
 
+internal fun buildNavigationTemplate(
+    context: Context,
+    carAppApiLevel: Int,
+    snap: CarNavigationSnapshot,
+    onSearch: () -> Unit,
+    onSaved: () -> Unit,
+    onToggleMute: () -> Unit,
+    onStop: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onRecenter: () -> Unit
+): NavigationTemplate {
+    val isAr = snap.language == AppLanguage.ARABIC
+    val actionStripBuilder = ActionStrip.Builder()
+        .addAction(
+            Action.Builder()
+                .setIcon(carIcon(context, R.drawable.ic_car_search))
+                .setTitle(if (isAr) "بحث" else "Search")
+                .setOnClickListener { onSearch() }
+                .build()
+        )
+        .addAction(
+            Action.Builder()
+                .setIcon(carIcon(context, R.drawable.ic_car_saved))
+                .setTitle(if (isAr) "المحفوظة" else "Saved")
+                .setOnClickListener { onSaved() }
+                .build()
+        )
+        .addAction(
+            Action.Builder()
+                .setIcon(
+                    carIcon(
+                        context,
+                        if (snap.isVoiceMuted) R.drawable.ic_car_volume_off else R.drawable.ic_car_volume_on
+                    )
+                )
+                .setOnClickListener { onToggleMute() }
+                .build()
+        )
+
+    if (snap.isNavigating) {
+        actionStripBuilder.addAction(
+            Action.Builder()
+                .setIcon(carIcon(context, R.drawable.ic_car_stop))
+                .setTitle(if (isAr) "إيقاف" else "Stop")
+                .setFlags(Action.FLAG_PRIMARY)
+                .setBackgroundColor(CarColor.RED)
+                .setOnClickListener { onStop() }
+                .build()
+        )
+    }
+
+    val builder = NavigationTemplate.Builder()
+        .setActionStrip(actionStripBuilder.build())
+
+    // ACTIONS_CONSTRAINTS_MAP allows ZERO custom titles -> strictly ICON-ONLY buttons!
+    if (carAppApiLevel >= 2) {
+        val mapStrip = ActionStrip.Builder()
+            .addAction(Action.PAN)
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_zoom_in))
+                    .setOnClickListener { onZoomIn() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_zoom_out))
+                    .setOnClickListener { onZoomOut() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
+                    .setOnClickListener { onRecenter() }
+                    .build()
+            )
+            .build()
+        builder.setMapActionStrip(mapStrip)
+    }
+
+    if (snap.isNavigating && snap.activeRoute != null) {
+        val route = snap.activeRoute
+        val currentStepData = route.steps.getOrNull(snap.currentStepIndex)
+        val nextStepData = route.steps.getOrNull(snap.currentStepIndex + 1)
+
+        val carCurrentStep = Step.Builder(
+            currentStepData?.instruction(snap.language)
+                ?: route.destination.displayName(snap.language)
+        )
+            .setManeuver(mapManeuver(currentStepData?.maneuver ?: ManeuverType.STRAIGHT))
+            .apply {
+                currentStepData?.roadName(snap.language)?.takeIf { it.isNotBlank() }?.let {
+                    setRoad(it)
+                }
+            }
+            .build()
+
+        val routingInfo = RoutingInfo.Builder()
+            .setCurrentStep(carCurrentStep, toCarDistance(snap.distanceToNextStepMeters, snap.distanceUnit))
+            .apply {
+                if (nextStepData != null) {
+                    setNextStep(
+                        Step.Builder(nextStepData.instruction(snap.language))
+                            .setManeuver(mapManeuver(nextStepData.maneuver))
+                            .build()
+                    )
+                }
+            }
+            .build()
+
+        val nowMs = System.currentTimeMillis()
+        val etaSeconds = snap.remainingDurationSeconds.coerceAtLeast(30.0).roundToLong()
+        val arrivalMs = nowMs + etaSeconds * 1000L
+        val tz = TimeZone.getDefault()
+        val estimate = TravelEstimate.Builder(
+            toCarDistance(snap.remainingDistanceMeters, snap.distanceUnit),
+            DateTimeWithZone.create(arrivalMs, tz)
+        )
+            .setRemainingTimeSeconds(etaSeconds)
+            .setRemainingTimeColor(CarColor.GREEN)
+            .build()
+
+        builder.setNavigationInfo(routingInfo)
+            .setDestinationTravelEstimate(estimate)
+    }
+
+    return builder.build()
+}
+
+private fun carIcon(context: Context, resId: Int): CarIcon =
+    CarIcon.Builder(IconCompat.createWithResource(context, resId)).build()
+
 /**
  * Android Auto Voice-First Search Screen (`SearchTemplate`).
- * Tapping the microphone or speaking activates Google's native voice input on the car screen
- * so drivers never need to type while driving.
  */
 class SaudiCarSearchScreen(
     carContext: CarContext,
@@ -337,6 +368,7 @@ class SaudiCarPlacePreviewScreen(
             .addAction(
                 Action.Builder()
                     .setTitle(if (isAr) "بدء الملاحة" else "Start Navigation")
+                    .setFlags(Action.FLAG_PRIMARY)
                     .setBackgroundColor(CarColor.GREEN)
                     .setOnClickListener {
                         controller.startNavigationTo(place)

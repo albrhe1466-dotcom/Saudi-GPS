@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "6.0.4",
+  "versionCode": 13,
+  "versionName": "6.0.5",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إزالة مشغّل الوسائط نهائياً واستعادة تطبيق خرائط الملاحة الحقيقي لـ Android Auto (SaudiCarAppService) مع خريطة الشوارع المباشرة والبحث الصوتي وتوافق كامل مع Google Play.",
-  "notesEn": "Permanently removed the Media/Podcast player and restored the real Google Play–compliant Android Auto Navigation Map app (SaudiCarAppService) with live street map, turn-by-turn guidance, and Google Voice Search."
+  "notesAr": "إصلاح تعطل شاشة خرائط Android Auto (أزرار MapActionStrip بأيقونات فقط مع أيقونات احترافية واضحة وتوافق كامل مع قيود Google Car App Library).",
+  "notesEn": "Fixed Android Auto NavigationTemplate crash caught live in DHU (icon-only MapActionStrip with crisp 24dp vector icons and FLAG_PRIMARY background color compliance)."
 }

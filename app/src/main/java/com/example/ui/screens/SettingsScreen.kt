@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.4" else "Settings & GPS Diagnostics • Version 6.0.4",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.5" else "Settings & GPS Diagnostics • Version 6.0.5",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
