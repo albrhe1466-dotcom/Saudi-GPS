@@ -659,6 +659,9 @@ class SaudiGpsCoreUnitTest {
             ("University" to "جامعة الملك سعود") to PlaceCategory.UNIVERSITY,
             ("School" to "مدرسة") to PlaceCategory.SCHOOL,
             ("Hospital" to "مستشفى الحبيب") to PlaceCategory.HOSPITAL,
+            ("Clinic" to "عيادة أسنان") to PlaceCategory.HOSPITAL,
+            ("Pharmacy" to "صيدلية النهدي") to PlaceCategory.PHARMACY,
+            ("Drugstore" to "صيدلية الدواء") to PlaceCategory.PHARMACY,
             ("Hotel" to "فندق") to PlaceCategory.HOTEL,
             ("Airport" to "King Khalid Airport") to PlaceCategory.AIRPORT,
             ("Metro Station" to "KAFD Metro") to PlaceCategory.RAILWAY,
@@ -668,6 +671,94 @@ class SaudiGpsCoreUnitTest {
             val actual = com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory(input.first, input.second)
             assertEquals("Mismatch for (${input.first}, ${input.second})", expected, actual)
         }
+    }
+
+    @Test
+    fun `LocalStreetGraph offline A-star routes along real street intersections and never cuts diagonally across blocks`() {
+        val g = com.example.engine.LocalStreetGraph
+        g.clearForTests()
+        try {
+            // Simple real street T-junction grid in Al Narjis (two perpendicular streets meeting at intersection)
+            val corner = GeoPoint(24.8420, 46.6800)
+            val streetA = com.example.engine.LocalStreetGraph.StreetWay(
+                highway = "residential",
+                nameAr = "شارع رقم 492",
+                nameEn = "Street 492",
+                oneWay = false,
+                points = listOf(
+                    GeoPoint(24.8400, 46.6800),
+                    GeoPoint(24.8410, 46.6800),
+                    corner
+                )
+            )
+            val streetB = com.example.engine.LocalStreetGraph.StreetWay(
+                highway = "residential",
+                nameAr = "شارع رقم 417",
+                nameEn = "Street 417",
+                oneWay = false,
+                points = listOf(
+                    corner,
+                    GeoPoint(24.8420, 46.6812),
+                    GeoPoint(24.8420, 46.6824)
+                )
+            )
+            g.ingestWaysForTests("test_narjis", listOf(streetA, streetB))
+
+            val dest = SaudiPlace(
+                id = "test_dest_417",
+                nameEn = "Al Narjis Grocery",
+                nameAr = "تموينات النرجس",
+                subtitleEn = "Riyadh",
+                subtitleAr = "الرياض",
+                regionEn = "Riyadh",
+                regionAr = "الرياض",
+                category = PlaceCategory.GROCERY,
+                location = GeoPoint(24.8423, 46.6823) // Slightly inside building ~34m off Street 417
+            )
+            val route = g.computeOfflineStreetRoute(
+                origin = GeoPoint(24.8402, 46.6797), // Slightly inside house ~30m off Street 492
+                originName = "Home",
+                destination = dest,
+                options = RouteOptions(transportMode = TransportMode.DRIVING)
+            )
+            assertNotNull("LocalStreetGraph must find connected offline street route", route)
+            route!!
+            assertEquals(RouteSource.CACHED_ROUTE, route.source)
+            // Verify path actually bends through the real intersection corner rather than cutting diagonally!
+            val passesCorner = route.geometry.any { GeoMath.distanceMeters(it, corner) < 12.0 }
+            assertTrue("Offline route MUST follow the real street intersection corner, never cut across roofs", passesCorner)
+            assertTrue("Route should contain turn step onto Street 417", route.steps.any { it.roadNameEn.contains("417") })
+        } finally {
+            g.clearForTests()
+        }
+    }
+
+    @Test
+    fun `SaudiRoadGraph uses real arterial Dijkstra for intra-city Riyadh trips over 1800m`() {
+        val origin = GeoPoint(24.8350, 46.6635) // Al Narjis (King Salman Rd)
+        val dest = SaudiPlace(
+            id = "test_olaya_6km",
+            nameEn = "King Fahd Rd Olaya",
+            nameAr = "طريق الملك فهد العليا",
+            subtitleEn = "Riyadh",
+            subtitleAr = "الرياض",
+            regionEn = "Riyadh",
+            regionAr = "الرياض",
+            category = PlaceCategory.DISTRICT,
+            location = GeoPoint(24.7365, 46.6695) // ~11 km south along arterial corridors
+        )
+        val routes = com.example.data.saudi.SaudiRoadGraph.computeOfflineRoutes(
+            origin = origin,
+            originName = "Al Narjis",
+            destination = dest,
+            options = RouteOptions(transportMode = TransportMode.DRIVING)
+        )
+        assertTrue(routes.isNotEmpty())
+        val primary = routes.first()
+        assertTrue(
+            "Intra-city 11km Riyadh trip must route along arterial road junctions, not a bare 2-leg L-line",
+            primary.steps.size >= 3
+        )
     }
 }
 

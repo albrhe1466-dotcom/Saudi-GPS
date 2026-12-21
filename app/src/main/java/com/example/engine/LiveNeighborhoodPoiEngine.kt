@@ -142,7 +142,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/5.0.0 (Android)")
+            .header("User-Agent", "SaudiGPS/5.0.5 (Android)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -308,9 +308,14 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 t.contains("park") || t.contains("garden") || t.contains("playground") ||
                     n.contains("park") || n.contains("حديقة") || n.contains("منتزه") || n.contains("ممشي") || n.contains("ممشى") ->
                     PlaceCategory.PARK
-                t.contains("hospital") || t.contains("clinic") || t.contains("medical") || t.contains("pharmacy") || t.contains("dentist") ||
+                t.contains("pharmacy") || t.contains("drugstore") || t.contains("chemist") ||
+                    n.contains("pharmacy") || n.contains("صيدلية") || n.contains("صيدليه") || n.contains("صيدليات") ||
+                    n.contains("النهدي") || n.contains("nahdi") || n.contains("الدواء") || n.contains("aldawaa") ||
+                    n.contains("al dawaa") || n.contains("وايتس") || n.contains("whites") || n.contains("آدم") ->
+                    PlaceCategory.PHARMACY
+                t.contains("hospital") || t.contains("clinic") || t.contains("medical") || t.contains("dentist") ||
                     n.contains("hospital") || n.contains("clinic") || n.contains("مستشفى") || n.contains("مستوصف") ||
-                    n.contains("عيادة") || n.contains("طبي") || n.contains("صيدلية") || n.contains("physio") ->
+                    n.contains("عيادة") || n.contains("عيادات") || n.contains("طبي") || n.contains("physio") ->
                     PlaceCategory.HOSPITAL
                 t.contains("hotel") || t.contains("resort") || t.contains("motel") || t.contains("lodging") ||
                     n.contains("hotel") || n.contains("فندق") || n.contains("أجنحة") || n.contains("منتجع") ->

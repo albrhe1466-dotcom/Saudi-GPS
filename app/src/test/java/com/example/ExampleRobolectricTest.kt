@@ -130,12 +130,17 @@ class ExampleRobolectricTest {
             composeRule.onAllNodesWithTag("nav_tab_real_life").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // 5. Real Life tab -> Mode A 3D & Mode B Satellite
+        // 5. Real Life tab -> Mode A 3D & Mode B Satellite (3D Satellite with Up/Down tilt controls!)
         composeRule.onNodeWithTag("nav_tab_real_life").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("real_life_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("reallife_mode_satellite").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reallife_tilt_up").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reallife_tilt_down").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reallife_tilt_slider").assertIsDisplayed()
 
         // 6. Saved & Offline Regions tab: 4 quick slots + bottom-right '+' Pin-on-Map modal
         composeRule.onNodeWithTag("nav_tab_saved").performClick()
@@ -560,5 +565,62 @@ class ExampleRobolectricTest {
             )
         )
         assertTrue("Stale fix without satellites may mark recovering", engine.shouldMarkRecovering(now, isAvailable = false))
+    }
+
+    @Test
+    fun `tile provider exposes fast Esri street CDN failover without any Carto API key URLs`() {
+        val fallbacks = com.example.engine.OsmStandardStreetTileProvider.fallbackTileUrls(17, 82529, 56256)
+        assertTrue(
+            "Fallback chain must include fast keyless Esri World Street Map CDN",
+            fallbacks.any { it.contains("server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map") }
+        )
+        assertTrue(
+            "Fallback chain must retain OSM France backup",
+            fallbacks.any { it.contains("tile.openstreetmap.fr/osmfr") }
+        )
+        assertTrue(
+            "Zero Carto API-key watermark URLs may exist in fallback chain",
+            fallbacks.none { it.contains("cartocdn") }
+        )
+    }
+
+    @Test
+    fun `walking mode tracks slow walking speed and uses tight map-matching snap radius`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = SaudiLocationEngine(context)
+        engine.setWalkingMode(true)
+        val route = listOf(
+            com.example.model.GeoPoint(24.8400, 46.6800),
+            com.example.model.GeoPoint(24.8440, 46.6800)
+        )
+        engine.updateMapMatchingContext(route, enabled = true)
+
+        val fix1 = Location("gps").apply {
+            latitude = 24.8410
+            longitude = 46.6800
+            accuracy = 4f
+            time = 200_000L
+        }
+        val fix2 = Location("gps").apply {
+            latitude = 24.841018 // ~2.0m north in 2s -> ~1.0 m/s (~3.6 km/h walking!)
+            longitude = 46.6800
+            accuracy = 4f
+            time = 202_000L
+        }
+        engine.handleRealLocation(fix1)
+        engine.handleRealLocation(fix2)
+        val tWalk = engine.telemetry.value
+        assertTrue("Walking at ~1 m/s must mark isMoving = true", tWalk.isMoving)
+        assertTrue("Walking speed should be > 2 km/h, was ${tWalk.speedKmh}", (tWalk.speedKmh ?: 0f) > 2.0f)
+
+        // Move 28m east onto parallel sidewalk/street -> MUST NOT glue arrow to old route!
+        val fixOff = Location("gps").apply {
+            latitude = 24.841018
+            longitude = 46.68028
+            accuracy = 4f
+            time = 205_000L
+        }
+        engine.handleRealLocation(fixOff)
+        assertFalse("Walking 28m off-route must release map-matching snap", engine.telemetry.value.isMapMatched)
     }
 }

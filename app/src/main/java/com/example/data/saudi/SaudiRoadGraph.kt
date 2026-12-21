@@ -43,10 +43,16 @@ object SaudiRoadGraph {
         RoadNode("riyadh_center", "Riyadh (King Fahd Rd)", "الرياض (طريق الملك فهد)", GeoPoint(24.7136, 46.6753)),
         RoadNode("riyadh_north", "Riyadh Northern Ring", "الدائري الشمالي الرياض", GeoPoint(24.7650, 46.6410)),
         RoadNode("riyadh_narjis_salman", "King Salman Rd (Al Narjis)", "طريق الملك سلمان (النرجس)", GeoPoint(24.8350, 46.6635)),
+        RoadNode("riyadh_narjis_faisal", "King Faisal / Al-Qassim Corridor", "طريق الملك فيصل (شمال الرياض)", GeoPoint(24.8510, 46.6780)),
+        RoadNode("riyadh_malqa_salman", "King Salman Rd (Al Malqa)", "طريق الملك سلمان (الملقا)", GeoPoint(24.8195, 46.6095)),
         RoadNode("riyadh_narjis_anas", "Anas Ibn Malik Rd (Al Narjis)", "طريق أنس بن مالك (النرجس)", GeoPoint(24.8255, 46.6675)),
         RoadNode("riyadh_yasmin_thumamah", "Al Thumamah Rd (Al Yasmin)", "طريق الثمامة (الياسمين)", GeoPoint(24.8125, 46.6600)),
+        RoadNode("riyadh_imam_saud_kingfahd", "Imam Saud Rd (King Fahd)", "طريق الإمام سعود (الملك فهد)", GeoPoint(24.7560, 46.6525)),
+        RoadNode("riyadh_imam_saud_uthman", "Imam Saud Rd (Uthman)", "طريق الإمام سعود (عثمان بن عفان)", GeoPoint(24.7735, 46.7010)),
+        RoadNode("riyadh_kingabdulaziz_nring", "King Abdulaziz (Northern Ring)", "طريق الملك عبدالعزيز (الدائري الشمالي)", GeoPoint(24.7745, 46.6800)),
         RoadNode("riyadh_uthman_nring", "Uthman Ibn Affan (Northern Ring)", "عثمان بن عفان (الدائري الشمالي)", GeoPoint(24.7820, 46.6875)),
         RoadNode("riyadh_abubakr_nring", "Abu Bakr As-Siddiq (Northern Ring)", "أبو بكر الصديق (الدائري الشمالي)", GeoPoint(24.7765, 46.6730)),
+        RoadNode("riyadh_western_ring", "Western Ring Rd", "الطريق الدائري الغربي", GeoPoint(24.6750, 46.5780)),
         RoadNode("riyadh_olaya_kingabdullah", "King Abdullah Rd (Olaya)", "طريق الملك عبدالله (العليا)", GeoPoint(24.7365, 46.6695)),
         RoadNode("riyadh_kafd_kingfahd", "King Fahd Rd (KAFD)", "طريق الملك فهد (كافد)", GeoPoint(24.7652, 46.6415)),
         RoadNode("riyadh_batha_center", "Al Batha Center", "وسط البطحاء", GeoPoint(24.6340, 46.7162)),
@@ -101,11 +107,23 @@ object SaudiRoadGraph {
     val edges: List<RoadEdge> = listOf(
         // Riyadh Urban Arterial, Elevated Bridges & Tunnels (dense junctions -> real avenues, no diagonal chords)
         RoadEdge("riyadh_narjis_salman", "riyadh_airport", "King Salman Rd to Airport", "طريق الملك سلمان نحو المطار", RoadClass.HIGHWAY, 120.0, waypoints = listOf(GeoPoint(24.8590, 46.6850), GeoPoint(24.9060, 46.6960))),
+        RoadEdge("riyadh_narjis_salman", "riyadh_narjis_faisal", "Othman Bin Affan Rd North", "طريق عثمان بن عفان شمالاً", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_narjis_faisal", "riyadh_airport", "Airport Corridor North", "محور المطار شمالاً", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_narjis_salman", "riyadh_malqa_salman", "King Salman Rd West", "طريق الملك سلمان غرباً", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_malqa_salman", "riyadh_kafd_kingfahd", "King Fahd Rd North", "طريق الملك فهد شمالاً", RoadClass.HIGHWAY, 110.0),
         RoadEdge("riyadh_narjis_salman", "riyadh_narjis_anas", "Abu Bakr As-Siddiq Rd", "طريق أبو بكر الصديق", RoadClass.ARTERIAL, 90.0),
         RoadEdge("riyadh_narjis_anas", "riyadh_yasmin_thumamah", "Al Thumamah / Abu Bakr Rd", "طريق الثمامة / أبو بكر الصديق", RoadClass.ARTERIAL, 90.0),
         RoadEdge("riyadh_yasmin_thumamah", "riyadh_abubakr_nring", "Abu Bakr As-Siddiq Rd South", "طريق أبو بكر الصديق جنوباً", RoadClass.ARTERIAL, 90.0),
         RoadEdge("riyadh_narjis_anas", "riyadh_uthman_nring", "Uthman Ibn Affan Rd", "طريق عثمان بن عفان", RoadClass.ARTERIAL, 90.0),
-        RoadEdge("riyadh_uthman_nring", "riyadh_abubakr_nring", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_uthman_nring", "riyadh_kingabdulaziz_nring", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_kingabdulaziz_nring", "riyadh_abubakr_nring", "Northern Ring Rd", "الطريق الدائري الشمالي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_uthman_nring", "riyadh_imam_saud_uthman", "Uthman Ibn Affan Rd South", "طريق عثمان بن عفان جنوباً", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_imam_saud_uthman", "riyadh_imam_saud_kingfahd", "Imam Saud Bin Abdulaziz Rd", "طريق الإمام سعود بن عبدالعزيز", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_imam_saud_kingfahd", "riyadh_olaya_kingabdullah", "King Fahd Rd", "طريق الملك فهد", RoadClass.HIGHWAY, 100.0),
+        RoadEdge("riyadh_imam_saud_kingfahd", "riyadh_north", "King Fahd Rd North", "طريق الملك فهد شمالاً", RoadClass.HIGHWAY, 100.0),
+        RoadEdge("riyadh_imam_saud_uthman", "riyadh_exit9_ering", "Imam Saud Rd East", "طريق الإمام سعود شرقاً", RoadClass.ARTERIAL, 90.0),
+        RoadEdge("riyadh_diriyah", "riyadh_western_ring", "Western Ring Rd", "الطريق الدائري الغربي", RoadClass.HIGHWAY, 110.0),
+        RoadEdge("riyadh_western_ring", "riyadh_south", "Western Ring Rd South", "الدائري الغربي جنوباً", RoadClass.HIGHWAY, 110.0),
         RoadEdge("riyadh_abubakr_nring", "riyadh_kafd_kingfahd", "Northern Ring Rd West", "الطريق الدائري الشمالي غرباً", RoadClass.HIGHWAY, 110.0),
         RoadEdge("riyadh_kafd_kingfahd", "riyadh_north", "King Fahd Rd (KAFD Interchange)", "طريق الملك فهد (تقاطع كافد)", RoadClass.HIGHWAY, 100.0),
         RoadEdge("riyadh_uthman_nring", "riyadh_exit9_ering", "Northern Ring Rd East", "الطريق الدائري الشمالي شرقاً", RoadClass.HIGHWAY, 110.0),
@@ -238,10 +256,10 @@ object SaudiRoadGraph {
         val startNode = findNearestNode(origin)
         val endNode = findNearestNode(destination.location)
 
-        // For any street-level or metro-area trip (< 35 km or same metro hub), route directly along
-        // local arterial/street corridors with realistic urban driving/walking speeds instead of detouring
-        // through distant intercity highway junctions.
-        if (startNode.id == endNode.id || directDist < 35_000.0) {
+        // Only use the simple 2-leg street-grid fallback for very short neighborhood hops (< 1.8 km)
+        // or when origin & destination share the same nearest arterial junction.
+        // All intra-city Riyadh/Jeddah/Dammam trips >= 1.8 km route via real arterial junctions via Dijkstra!
+        if (startNode.id == endNode.id || directDist < 1_800.0) {
             val primary = buildLocalUrbanRoute(origin, originName, destination, options, variant = 0)
             val alt = buildLocalUrbanRoute(origin, originName, destination, options, variant = 1)
             return listOf(primary, alt)
@@ -250,27 +268,34 @@ object SaudiRoadGraph {
         val primaryEdgePath = runDijkstra(startNode.id, endNode.id, options, penalizedEdges = emptySet())
             ?: return listOf(buildLocalUrbanRoute(origin, originName, destination, options, variant = 0))
 
-        val routes = mutableListOf<NavigationRoute>()
-        routes.add(
-            assembleRoute(
-                id = "offline_primary_${System.currentTimeMillis()}",
-                origin = origin,
-                originName = originName,
-                destination = destination,
-                edgePath = primaryEdgePath,
-                options = options,
-                labelEn = when (options.preference) {
-                    RoutePreference.FASTEST -> "Fastest Offline Route"
-                    RoutePreference.SHORTEST -> "Shortest Offline Route"
-                    RoutePreference.SIMPLER -> "Simpler Highway Route"
-                },
-                labelAr = when (options.preference) {
-                    RoutePreference.FASTEST -> "أسرع مسار دون إنترنت"
-                    RoutePreference.SHORTEST -> "أقصر مسار دون إنترنت"
-                    RoutePreference.SIMPLER -> "أبسط مسار دون إنترنت"
-                }
-            )
+        val assembledPrimary = assembleRoute(
+            id = "offline_primary_${System.currentTimeMillis()}",
+            origin = origin,
+            originName = originName,
+            destination = destination,
+            edgePath = primaryEdgePath,
+            options = options,
+            labelEn = when (options.preference) {
+                RoutePreference.FASTEST -> "Fastest Offline Route"
+                RoutePreference.SHORTEST -> "Shortest Offline Route"
+                RoutePreference.SIMPLER -> "Simpler Highway Route"
+            },
+            labelAr = when (options.preference) {
+                RoutePreference.FASTEST -> "أسرع مسار دون إنترنت"
+                RoutePreference.SHORTEST -> "أقصر مسار دون إنترنت"
+                RoutePreference.SIMPLER -> "أبسط مسار دون إنترنت"
+            }
         )
+
+        // Sanity guard: if arterial Dijkstra detours wildly (> 2.4x + 2.5 km), fall back to grid-aligned urban route
+        if (assembledPrimary.totalDistanceMeters > directDist * 2.4 + 2_500.0) {
+            val primary = buildLocalUrbanRoute(origin, originName, destination, options, variant = 0)
+            val alt = buildLocalUrbanRoute(origin, originName, destination, options, variant = 1)
+            return listOf(primary, alt)
+        }
+
+        val routes = mutableListOf<NavigationRoute>()
+        routes.add(assembledPrimary)
 
         // Attempt an alternative path by penalizing middle edges of the primary path
         val penalized = primaryEdgePath.map { edgeKey(it.first, it.second) }.toSet()

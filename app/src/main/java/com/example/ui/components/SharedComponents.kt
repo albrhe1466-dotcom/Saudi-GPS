@@ -38,6 +38,7 @@ fun iconForCategory(category: PlaceCategory): ImageVector = when (category) {
     PlaceCategory.RAILWAY -> Icons.Default.Train
     PlaceCategory.BUS_STOP -> Icons.Default.DirectionsBus
     PlaceCategory.HOSPITAL -> Icons.Default.LocalHospital
+    PlaceCategory.PHARMACY -> Icons.Default.Medication
     PlaceCategory.SCHOOL -> Icons.Default.School
     PlaceCategory.UNIVERSITY -> Icons.Default.School
     PlaceCategory.MOSQUE -> Icons.Default.Mosque

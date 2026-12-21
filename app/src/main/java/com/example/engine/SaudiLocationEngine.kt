@@ -53,6 +53,7 @@ class SaudiLocationEngine(private val context: Context) {
 
     private var activeRouteGeometry: List<GeoPoint> = emptyList()
     private var mapMatchingEnabled: Boolean = true
+    @Volatile private var isWalkingMode: Boolean = false
     @Volatile private var activeNavigationMode: Boolean = false
     @Volatile private var pitchTrackingEnabled: Boolean = false
     @Volatile private var lastGnssEmitMs: Long = 0L
@@ -248,6 +249,13 @@ class SaudiLocationEngine(private val context: Context) {
     }
 
     /**
+     * Switches map-matching snap radius and walking movement responsiveness when walking vs driving.
+     */
+    fun setWalkingMode(walking: Boolean) {
+        isWalkingMode = walking
+    }
+
+    /**
      * Pauses magnetometer/compass UI updates while active turn-by-turn navigation is running
      * (driving uses route forward tangent + GPS course, never noisy stationary compass ticks).
      */
@@ -411,19 +419,24 @@ class SaudiLocationEngine(private val context: Context) {
 
         val prevPt = lastSpeedFixPoint
         val prevTime = lastSpeedFixTimeMs
+        var recentDistMeters = 0.0
+        var recentDtSec = 0.0
         if (prevPt != null && prevTime > 0L) {
             val dtSec = (nowMs - prevTime) / 1000.0
             if (dtSec in 0.4..12.0) {
                 val distMeters = GeoMath.distanceMeters(prevPt, raw)
+                recentDistMeters = distMeters
+                recentDtSec = dtSec
                 if (instantSpeedMps == null && accuracy <= 50f) {
-                    // Reject GPS jitter smaller than half the accuracy radius when stationary
-                    val effectiveDist = if (distMeters < (accuracy * 0.45).coerceIn(2.2, 12.0)) 0.0 else distMeters
+                    // Reject GPS jitter smaller than a fraction of the accuracy radius when stationary
+                    val minJitter = if (isWalkingMode) (accuracy * 0.25).coerceIn(1.2, 5.0) else (accuracy * 0.40).coerceIn(1.8, 9.0)
+                    val effectiveDist = if (distMeters < minJitter) 0.0 else distMeters
                     val calcSpeed = (effectiveDist / dtSec).toFloat()
                     if (calcSpeed in 0f..55f) {
                         instantSpeedMps = calcSpeed
                     }
                 }
-                if (distMeters >= 4.0) {
+                if (distMeters >= 2.0) {
                     derivedBearing = GeoMath.bearingDegrees(prevPt, raw)
                 }
             }
@@ -431,10 +444,10 @@ class SaudiLocationEngine(private val context: Context) {
         lastSpeedFixPoint = raw
         lastSpeedFixTimeMs = nowMs
 
-        // 2. Exponential low-pass smoothing + stationary deadband (< 1.8 km/h -> crisp 0 km/h)
+        // 2. Exponential low-pass smoothing + responsive walking deadband (< 0.9 km/h -> 0 km/h)
         val hasReliableSpeed = instantSpeedMps != null
         val speedMps: Float? = if (instantSpeedMps != null) {
-            val clamped = if (instantSpeedMps < 0.50f) 0f else instantSpeedMps.coerceAtMost(60f)
+            val clamped = if (instantSpeedMps < 0.25f) 0f else instantSpeedMps.coerceAtMost(60f)
             val prev = smoothedSpeedMps
             val smoothed = when {
                 clamped == 0f -> 0f
@@ -448,7 +461,7 @@ class SaudiLocationEngine(private val context: Context) {
             smoothedSpeedMps
         }
 
-        val moving = (speedMps ?: 0f) > 0.75f
+        val moving = (speedMps ?: 0f) > 0.35f || (recentDtSec in 0.4..6.0 && recentDistMeters >= 2.2)
         val bearing = when {
             location.hasBearing() && (moving || location.bearing != 0f) -> location.bearing
             moving && derivedBearing != null -> derivedBearing
@@ -456,11 +469,13 @@ class SaudiLocationEngine(private val context: Context) {
         }
         val altitude = if (location.hasAltitude()) location.altitude else null
 
+        // Tight snap radius so walking/turning onto a side street NEVER glues the arrow onto the old route!
+        val maxSnapMeters = if (isWalkingMode) 8.0 else 14.0
         var matched: GeoPoint? = null
         var isMatched = false
         if (mapMatchingEnabled && activeRouteGeometry.size >= 2) {
             val snap = GeoMath.snapToPolyline(raw, activeRouteGeometry)
-            if (snap != null && snap.distanceMeters <= 45.0) {
+            if (snap != null && snap.distanceMeters <= maxSnapMeters) {
                 matched = snap.snappedPoint
                 isMatched = true
             }

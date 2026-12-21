@@ -79,6 +79,7 @@ fun RealLifeScreen(
                         alternativeRoutes = uiState.calculatedRoutes,
                         selectedPlace = uiState.selectedPlace,
                         communityReports = uiState.communityReports,
+                        liveNeighborhoodPois = uiState.liveNeighborhoodPois,
                         onCameraGesture = onCameraGesture,
                         onMapTapped = onMapTapped,
                         modifier = Modifier.fillMaxSize()
@@ -89,7 +90,7 @@ fun RealLifeScreen(
                         camera = uiState.camera,
                         cameraFlow = cameraState,
                         activeLayer = MapLayer.SATELLITE,
-                        show3DBuildings = false,
+                        show3DBuildings = true,
                         showTransitLayer = false,
                         showSatelliteLabels = uiState.showSatelliteLabels,
                         isOnline = uiState.isEffectivelyOnline,
@@ -100,6 +101,7 @@ fun RealLifeScreen(
                         alternativeRoutes = uiState.calculatedRoutes,
                         selectedPlace = uiState.selectedPlace,
                         communityReports = uiState.communityReports,
+                        liveNeighborhoodPois = uiState.liveNeighborhoodPois,
                         onCameraGesture = onCameraGesture,
                         onMapTapped = onMapTapped,
                         modifier = Modifier.fillMaxSize()
@@ -222,48 +224,67 @@ fun RealLifeScreen(
                     border = BorderStroke(1.dp, CharcoalBorder),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        if (uiState.realLifeMode == RealLifeMode.REALISTIC_3D) {
-                            val liveCam by cameraState.collectAsStateWithLifecycle()
-                            Text(
-                                text = if (isAr) "زاوية الكاميرا ثلاثية الأبعاد (${liveCam.tiltDegrees.toInt()}°)"
-                                else "3D Street Tilt (${liveCam.tiltDegrees.toInt()}°)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ElectricCyan
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        val liveCam by cameraState.collectAsStateWithLifecycle()
+                        val isSat = uiState.realLifeMode == RealLifeMode.SATELLITE_REALITY
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSat) Icons.Default.SatelliteAlt else Icons.Default.LocationCity,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(16.dp)
                             )
+                            Text(
+                                text = when {
+                                    isSat && isAr -> "قمر صناعي ثلاثي الأبعاد (${liveCam.tiltDegrees.toInt()}°)"
+                                    isSat -> "3D Satellite & Towers (${liveCam.tiltDegrees.toInt()}°)"
+                                    isAr -> "زاوية الكاميرا ثلاثية الأبعاد (${liveCam.tiltDegrees.toInt()}°)"
+                                    else -> "3D Street Tilt (${liveCam.tiltDegrees.toInt()}°)"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricCyan,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onSetTilt((liveCam.tiltDegrees - 8f).coerceIn(0f, 58f)) },
+                                modifier = Modifier.size(48.dp).testTag("reallife_tilt_down")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (isAr) "خفض المنظور" else "Tilt down",
+                                    tint = TextPrimary
+                                )
+                            }
                             Slider(
-                                value = liveCam.tiltDegrees.coerceIn(25f, 55f),
+                                value = liveCam.tiltDegrees.coerceIn(0f, 58f),
                                 onValueChange = onSetTilt,
-                                valueRange = 25f..55f,
+                                valueRange = 0f..58f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = ElectricCyan,
                                     activeTrackColor = ElectricCyan
-                                )
+                                ),
+                                modifier = Modifier.weight(1f).testTag("reallife_tilt_slider")
                             )
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            IconButton(
+                                onClick = { onSetTilt((liveCam.tiltDegrees + 8f).coerceIn(0f, 58f)) },
+                                modifier = Modifier.size(48.dp).testTag("reallife_tilt_up")
                             ) {
-                                Icon(Icons.Default.SatelliteAlt, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = if (isAr) "صور أقمار صناعية فائقة الدقة" else "HD Satellite Imagery",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = TextPrimary
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = if (isAr) "رفع المنظور ثلاثي الأبعاد" else "Tilt up 3D",
+                                    tint = ElectricCyan
                                 )
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = if (isAr) {
-                                    if (uiState.isEffectivelyOnline) "صور جوية محدثة دورياً — اضغط على أي مكان لتحديد وجهة."
-                                    else "وضع عدم الاتصال: يتم عرض البلاطات المحفوظة محلياً."
-                                } else {
-                                    if (uiState.isEffectivelyOnline) "Periodic aerial satellite imagery — tap anywhere to drop a pin."
-                                    else "Offline: showing locally cached satellite & street overlays."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
                         }
                     }
                 }

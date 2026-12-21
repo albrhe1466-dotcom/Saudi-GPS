@@ -222,6 +222,18 @@ object SaudiAtlasData {
         SaudiPlace("hosp_johns_dhahran", "Johns Hopkins Aramco Healthcare", "مركز جونز هوبكنز أرامكو الطبي", "Dhahran • Eastern Province", "الظهران • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOSPITAL, GeoPoint(26.3106, 50.1304), "EJHA3131", listOf("aramco hospital")),
         SaudiPlace("hosp_kfsh_dammam", "King Fahad Specialist Hospital Dammam", "مستشفى الملك فهد التخصصي الدمام", "Al Muraikabat • Dammam", "حي المريكبات • الدمام", "Eastern Province", "المنطقة الشرقية", PlaceCategory.HOSPITAL, GeoPoint(26.4090, 50.0955), "EKFD3225", listOf("dammam hospital")),
         SaudiPlace("hosp_asir_abha", "Asir Central Hospital", "مستشفى عسير المركزي", "Abha • Asir Region", "أبها • منطقة عسير", "Asir", "عسير", PlaceCategory.HOSPITAL, GeoPoint(18.2212, 42.5175), "AACH6252", listOf("asir hospital")),
+        SaudiPlace("clinic_narjis_med", "Al Narjis Medical Clinic", "عيادات النرجس الطبية", "Al Narjis • North Riyadh", "حي النرجس • شمال الرياض", "Riyadh", "الرياض", PlaceCategory.HOSPITAL, GeoPoint(24.8390, 46.6710), "RNMC1332", listOf("clinic", "عيادة", "مستوصف", "النرجس")),
+        SaudiPlace("clinic_olaya_poly", "Olaya Medical Polyclinic", "مجمع عيادات العليا الطبي", "Al Olaya • Central Riyadh", "حي العليا • وسط الرياض", "Riyadh", "الرياض", PlaceCategory.HOSPITAL, GeoPoint(24.6962, 46.6805), "ROMC1221", listOf("polyclinic", "clinic", "عيادات العليا")),
+
+        // === PHARMACIES (2D Pill Logo) ===
+        SaudiPlace("pharm_nahdi_narjis", "Nahdi Pharmacy — Al Narjis", "صيدلية النهدي — النرجس", "Abu Bakr As-Siddiq Rd • Riyadh", "طريق أبو بكر الصديق • الرياض", "Riyadh", "الرياض", PlaceCategory.PHARMACY, GeoPoint(24.8365, 46.6740), "RPHN1332", listOf("nahdi", "النهدي", "صيدلية", "pharmacy")),
+        SaudiPlace("pharm_dawaa_narjis", "Al-Dawaa Pharmacy — Al Narjis", "صيدلية الدواء — النرجس", "Anas Ibn Malik Rd • Riyadh", "طريق أنس بن مالك • الرياض", "Riyadh", "الرياض", PlaceCategory.PHARMACY, GeoPoint(24.8268, 46.6660), "RPHD1332", listOf("aldawaa", "الدواء", "صيدلية", "pharmacy")),
+        SaudiPlace("pharm_nahdi_olaya", "Nahdi Pharmacy — Olaya", "صيدلية النهدي — العليا", "Tahlia St • Al Olaya, Riyadh", "شارع التحلية • العليا، الرياض", "Riyadh", "الرياض", PlaceCategory.PHARMACY, GeoPoint(24.6995, 46.6822), "RPHO1221", listOf("nahdi olaya", "النهدي العليا", "صيدلية")),
+        SaudiPlace("pharm_dawaa_yasmin", "Al-Dawaa Pharmacy — Al Yasmin", "صيدلية الدواء — الياسمين", "Al Thumamah Rd • Riyadh", "طريق الثمامة • الرياض", "Riyadh", "الرياض", PlaceCategory.PHARMACY, GeoPoint(24.8155, 46.6525), "RPHY1332", listOf("aldawaa yasmin", "الدواء الياسمين", "صيدلية")),
+        SaudiPlace("pharm_nahdi_jeddah", "Nahdi Pharmacy — Tahlia Jeddah", "صيدلية النهدي — التحلية جدة", "Prince Mohammed Rd • Jeddah", "طريق الأمير محمد • جدة", "Makkah", "مكة المكرمة", PlaceCategory.PHARMACY, GeoPoint(21.5592, 39.1560), "JPHN2343", listOf("nahdi jeddah", "النهدي جدة", "صيدلية")),
+        SaudiPlace("pharm_dawaa_khobar", "Al-Dawaa Pharmacy — Al Khobar", "صيدلية الدواء — الخبر", "King Faisal Rd • Al Khobar", "طريق الملك فيصل • الخبر", "Eastern Province", "المنطقة الشرقية", PlaceCategory.PHARMACY, GeoPoint(26.2860, 50.1885), "EPHD3444", listOf("aldawaa khobar", "الدواء الخبر", "صيدلية")),
+        SaudiPlace("pharm_nahdi_makkah", "Nahdi Pharmacy — Makkah", "صيدلية النهدي — مكة", "Al Aziziyah • Makkah", "حي العزيزية • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.PHARMACY, GeoPoint(21.4062, 39.8745), "MPHN2424", listOf("nahdi makkah", "النهدي مكة", "صيدلية")),
+        SaudiPlace("pharm_nahdi_madinah", "Nahdi Pharmacy — Madinah", "صيدلية النهدي — المدينة", "Sultana Rd • Madinah", "طريق سلطانة • المدينة المنورة", "Madinah", "المدينة المنورة", PlaceCategory.PHARMACY, GeoPoint(24.4820, 39.5890), "DPHN4231", listOf("nahdi madinah", "النهدي المدينة", "صيدلية")),
 
         // === FUEL STATIONS ===
         SaudiPlace("fuel_aldrees_olaya", "Aldrees Fuel & EV — Olaya Riyadh", "محطة الدريس — العليا الرياض", "King Fahd Rd • 24/7 Fuel & Coffee", "طريق الملك فهد • وقود 24 ساعة", "Riyadh", "الرياض", PlaceCategory.FUEL, GeoPoint(24.7168, 46.6718), "RALD1222", listOf("aldrees", "fuel", "بنزين")),
@@ -360,6 +372,7 @@ object SaudiAtlasData {
         PlaceCategory.HOTEL,
         PlaceCategory.MOSQUE,
         PlaceCategory.HOSPITAL,
+        PlaceCategory.PHARMACY,
         PlaceCategory.SCHOOL,
         PlaceCategory.UNIVERSITY,
         PlaceCategory.FUEL,
@@ -389,6 +402,18 @@ object SaudiAtlasData {
         BuildingFootprint3D("b_madinah_haram", "Prophet's Mosque Complex", "المسجد النبوي الشريف", GeoPoint(24.4672, 39.6112), 180.0, 150.0, 85.0, 0xFF0B6B4F),
         BuildingFootprint3D("b_ithra", "Ithra Cultural Center", "مركز إثراء", GeoPoint(26.3358, 50.1211), 90.0, 70.0, 90.0, 0xFF0B6B4F),
         BuildingFootprint3D("b_khobar_water", "Khobar Waterfront Towers", "أبراج واجهة الخبر", GeoPoint(26.2905, 50.2190), 55.0, 45.0, 145.0, 0xFFC59632),
-        BuildingFootprint3D("b_maraya", "Maraya Mirrored Hall", "قاعة مرايا", GeoPoint(26.6876, 37.9682), 97.0, 97.0, 26.0, 0xFFC59632)
+        BuildingFootprint3D("b_maraya", "Maraya Mirrored Hall", "قاعة مرايا", GeoPoint(26.6876, 37.9682), 97.0, 97.0, 26.0, 0xFFC59632),
+        BuildingFootprint3D("b_tamkeen", "Tamkeen Tower", "برج تمكين", GeoPoint(24.8102, 46.6388), 54.0, 50.0, 258.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_rafal", "Burj Rafal", "برج رافال", GeoPoint(24.7924, 46.6316), 56.0, 52.0, 308.0, 0xFFC59632),
+        BuildingFootprint3D("b_nakheel_tower", "Al Nakheel Tower", "برج النخيل", GeoPoint(24.7695, 46.6212), 52.0, 48.0, 200.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_kafd_wtc", "KAFD World Trade Center", "مركز التجارة العالمي كافد", GeoPoint(24.7662, 46.6422), 54.0, 52.0, 304.0, 0xFFC59632),
+        BuildingFootprint3D("b_kafd_tadawul", "KAFD Tadawul Tower", "برج تداول كافد", GeoPoint(24.7640, 46.6398), 52.0, 48.0, 219.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_riyadh_tv", "Riyadh TV Tower", "برج تلفزيون الرياض", GeoPoint(24.6447, 46.6968), 32.0, 32.0, 170.0, 0xFFC59632),
+        BuildingFootprint3D("b_hamad_tower", "Hamad Tower", "برج حمد", GeoPoint(24.6962, 46.6876), 48.0, 46.0, 170.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_jed_kings_road", "King's Road Tower", "برج طريق الملك", GeoPoint(21.5646, 39.1180), 56.0, 50.0, 165.0, 0xFF0B6B4F),
+        BuildingFootprint3D("b_jed_lamar", "Lamar Towers Jeddah", "أبراج لمار جدة", GeoPoint(21.6001, 39.1088), 58.0, 52.0, 300.0, 0xFFC59632),
+        BuildingFootprint3D("b_makkah_safa", "Abraj Al Bait Safa Tower", "برج الصفا أبراج البيت", GeoPoint(21.4193, 39.8276), 54.0, 50.0, 260.0, 0xFFC59632),
+        BuildingFootprint3D("b_makkah_marwa", "Abraj Al Bait Marwa Tower", "برج المروة أبراج البيت", GeoPoint(21.4191, 39.8245), 54.0, 50.0, 260.0, 0xFFC59632),
+        BuildingFootprint3D("b_khobar_alturki", "Al Turki Business Park", "برج التركي للأعمال", GeoPoint(26.3162, 50.1945), 52.0, 48.0, 125.0, 0xFF0B6B4F)
     )
 }

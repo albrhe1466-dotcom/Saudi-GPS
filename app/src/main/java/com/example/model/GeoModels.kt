@@ -71,7 +71,8 @@ enum class PlaceCategory(val labelEn: String, val labelAr: String) {
     AIRPORT("Airports", "مطارات"),
     RAILWAY("Metro & Rail", "المترو والقطار"),
     BUS_STOP("Bus Stops", "محطات الحافلات"),
-    HOSPITAL("Hospitals", "مستشفيات"),
+    HOSPITAL("Hospitals & Clinics", "مستشفيات وعيادات"),
+    PHARMACY("Pharmacies", "صيدليات"),
     SCHOOL("Schools", "مدارس"),
     UNIVERSITY("Universities", "جامعات"),
     MOSQUE("Mosques", "مساجد"),
@@ -443,5 +444,7 @@ data class ActiveNavigationSession(
     val voiceMuted: Boolean = false,
     val activeRoadAlert: ProximityRoadAlert? = null,
     val onRouteAlerts: List<RouteBoundAlert> = emptyList(),
-    val cachedHeadingDeg: Float = 0f
+    val cachedHeadingDeg: Float = 0f,
+    val snappedSegmentIndex: Int = 0,
+    val snappedArrowPoint: GeoPoint? = null
 )

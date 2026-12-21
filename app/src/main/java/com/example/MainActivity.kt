@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Rational
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             isInPipModeFlow.value = isInPictureInPictureMode
         }
+        lockHighRefreshRate(isNavigating = false)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -115,11 +117,54 @@ class MainActivity : ComponentActivity() {
 
     private fun updateNavigationPipState(isNavigating: Boolean) {
         canAutoEnterPip = isNavigating
+        lockHighRefreshRate(isNavigating = isNavigating)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         ) {
             runCatching {
                 setPictureInPictureParams(buildNavigationPipParams(autoEnter = isNavigating))
+            }
+        }
+    }
+
+    /**
+     * Forces hardware display refresh rate >= 60 Hz (up to 120 Hz on adaptive LTPO screens)
+     * so active turn-by-turn navigation NEVER drops into 10-30 Hz power-saving stutter.
+     */
+    private fun lockHighRefreshRate(isNavigating: Boolean) {
+        runCatching {
+            if (isNavigating) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            if (currentDisplay != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val curMode = currentDisplay.mode
+                val bestMode = currentDisplay.supportedModes
+                    ?.filter { it.physicalWidth == curMode.physicalWidth && it.physicalHeight == curMode.physicalHeight && it.refreshRate >= 59.5f }
+                    ?.maxByOrNull { it.refreshRate }
+                val lp = window.attributes
+                if (bestMode != null) {
+                    lp.preferredDisplayModeId = bestMode.modeId
+                    lp.preferredRefreshRate = bestMode.refreshRate
+                } else {
+                    lp.preferredRefreshRate = 60f
+                }
+                window.attributes = lp
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.decorView.post {
+                    runCatching {
+                        val method = window.javaClass.getMethod("setFrameRate", Float::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        method.invoke(window, 60f, 0)
+                    }
+                }
             }
         }
     }

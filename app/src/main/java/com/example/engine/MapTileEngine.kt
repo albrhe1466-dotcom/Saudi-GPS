@@ -39,17 +39,17 @@ interface MapTileProvider {
     val isOpaque: Boolean get() = true
     fun tileUrl(z: Int, x: Int, y: Int): String
     fun fallbackTileUrl(z: Int, x: Int, y: Int): String? = null
+    fun fallbackTileUrls(z: Int, x: Int, y: Int): List<String> = listOfNotNull(fallbackTileUrl(z, x, y))
 }
 
 /**
  * 100% Keyless, Watermark-Free Bright Daylight Street Map (OpenStreetMap Standard) with
- * automatic keyless OpenStreetMap France failover — ZERO API keys ever!
- * Renders EVERY Saudi street, numbered road, residential alley, mosque, mall, park,
- * and native bilingual Arabic/English labels up to zoom 19 using fast 256px RGB_565 tiles.
+ * automatic keyless Esri World Street Map CDN (90ms, zero rate-limit!) + OSM France failovers —
+ * ZERO API keys ever!
  */
 object OsmStandardStreetTileProvider : MapTileProvider {
     override val id = "osm_standard_street"
-    override val attribution = "© OpenStreetMap contributors"
+    override val attribution = "© OpenStreetMap contributors • Esri"
     override val maxZoom = 19
     override val isOpaque = true
     override fun tileUrl(z: Int, x: Int, y: Int): String =
@@ -59,11 +59,16 @@ object OsmStandardStreetTileProvider : MapTileProvider {
         val sub = listOf("a", "b", "c")[(x + y).rem(3).let { if (it < 0) it + 3 else it }]
         return "https://$sub.tile.openstreetmap.fr/osmfr/$z/$x/$y.png"
     }
+
+    override fun fallbackTileUrls(z: Int, x: Int, y: Int): List<String> = listOf(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+        fallbackTileUrl(z, x, y)
+    )
 }
 
 /**
  * 100% Keyless English/Latin-transliterated OpenStreetMap Germany style tile provider
- * so tourists and English-mode users see readable Latin street names instead of Arabic-only labels.
+ * with fast Esri World Street Map CDN failover so English-mode users never see blank grids.
  */
 object OsmEnglishStreetTileProvider : MapTileProvider {
     override val id = "osm_english_street"
@@ -75,6 +80,11 @@ object OsmEnglishStreetTileProvider : MapTileProvider {
 
     override fun fallbackTileUrl(z: Int, x: Int, y: Int): String =
         "https://tile.openstreetmap.org/$z/$x/$y.png"
+
+    override fun fallbackTileUrls(z: Int, x: Int, y: Int): List<String> = listOf(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x",
+        fallbackTileUrl(z, x, y)
+    )
 }
 
 object EsriSatelliteTileProvider : MapTileProvider {
@@ -152,19 +162,19 @@ class TileCacheManager(context: Context) {
     private val bundledSaudiPack = OfflineSaudiTilePackReader(appContext)
 
     private val dispatcher = Dispatcher().apply {
-        maxRequests = 10
-        maxRequestsPerHost = 4
+        maxRequests = 14
+        maxRequestsPerHost = 6
     }
 
     private val client = OkHttpClient.Builder()
         .dispatcher(dispatcher)
-        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS/5.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
-                .header("Accept", "image/png,image/webp,image/*;q=0.9,*/*;q=0.5")
+                .header("User-Agent", "SaudiGPS/5.0.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .header("Accept", "image/png,image/webp,image/jpeg,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)
         }
@@ -177,7 +187,8 @@ class TileCacheManager(context: Context) {
 
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val failedRecent = ConcurrentHashMap<String, Long>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(4))
+    private val warmedBackdropCells = ConcurrentHashMap.newKeySet<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(5))
 
     private val _tileLoadedEvents = MutableSharedFlow<String>(extraBufferCapacity = 256)
     val tileLoadedEvents: SharedFlow<String> = _tileLoadedEvents.asSharedFlow()
@@ -189,10 +200,15 @@ class TileCacheManager(context: Context) {
     init {
         scope.launch {
             runCatching {
-                // Purge legacy dark, blank beige Esri, and API-key-watermarked CARTO tile caches
-                listOf("carto_dark", "esri_street_light", "carto_voyager_hd").forEach { stale ->
-                    val dir = File(tilesRootDir, stale)
-                    if (dir.exists()) dir.deleteRecursively()
+                // Purge legacy dark, blank beige Esri, and ANY API-key-watermarked CARTO tile caches
+                tilesRootDir.listFiles()?.forEach { dir ->
+                    if (dir.isDirectory && (
+                            dir.name.startsWith("carto") ||
+                                dir.name == "esri_street_light"
+                            )
+                    ) {
+                        dir.deleteRecursively()
+                    }
                 }
             }
         }
@@ -268,8 +284,45 @@ class TileCacheManager(context: Context) {
     }
 
     /**
-     * Lightweight corridor warm-up (max 8 immediate tiles: z=15 2x2 + z=17 2x2) so Wi-Fi never
-     * gets choked by 50+ simultaneous requests when tapping Directions or Start Navigation.
+     * Silently pre-warms a tiny 3x3 z=15 backdrop grid around live GPS for both Standard and Satellite
+     * layers (deduplicated per 0.02° cell) so switching modes or going offline shows loaded maps immediately.
+     */
+    fun warmLocalBackdrop(
+        center: com.example.model.GeoPoint,
+        allowNetwork: Boolean,
+        language: AppLanguage = AppLanguage.ARABIC
+    ) {
+        if (!allowNetwork) return
+        val cellLat = kotlin.math.floor(center.latitude / 0.02).toInt()
+        val cellLon = kotlin.math.floor(center.longitude / 0.02).toInt()
+        val cellKey = "${cellLat}_${cellLon}_${language.code}"
+        if (!warmedBackdropCells.add(cellKey)) return
+
+        val streetProvider = providerForLayer(MapLayer.STANDARD, language)
+        scope.launch {
+            val z = 15
+            val maxT = (1 shl z) - 1
+            val cx = kotlin.math.floor(GeoMath.lonToWorldX(center.longitude, z.toDouble())).toInt()
+            val cy = kotlin.math.floor(GeoMath.latToWorldY(center.latitude, z.toDouble())).toInt()
+            for (provider in listOf(EsriSatelliteTileProvider, streetProvider)) {
+                for (dx in -1..1) {
+                    for (dy in -1..1) {
+                        enqueueFetch(
+                            provider = provider,
+                            z = z,
+                            x = (cx + dx).coerceIn(0, maxT),
+                            y = (cy + dy).coerceIn(0, maxT),
+                            allowNetwork = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Corridor & 3D horizon warm-up: warms z=15 (3x3 around origin, midpoint & destination so the
+     * entire 3D tilted horizon is pre-loaded!) + z=17 (3x3 at origin) + z=18 (2x2 for HD Satellite).
      */
     fun prefetchRouteCorridor(
         points: List<com.example.model.GeoPoint>,
@@ -281,20 +334,39 @@ class TileCacheManager(context: Context) {
         val provider = providerForLayer(layer, language)
         scope.launch {
             val origin = points.first()
-            for (warmZ in listOf(15, 17)) {
-                val z = warmZ.coerceAtMost(provider.maxZoom)
+            val mid = points[points.size / 2]
+            val dest = points.last()
+            val horizonAnchors = listOf(origin, mid, dest).distinctBy {
+                "${(it.latitude * 100).toInt()}_${(it.longitude * 100).toInt()}"
+            }
+            for (anchor in horizonAnchors) {
+                val z = 15.coerceAtMost(provider.maxZoom)
                 val maxT = (1 shl z) - 1
-                val cx = kotlin.math.floor(GeoMath.lonToWorldX(origin.longitude, z.toDouble())).toInt()
-                val cy = kotlin.math.floor(GeoMath.latToWorldY(origin.latitude, z.toDouble())).toInt()
+                val cx = kotlin.math.floor(GeoMath.lonToWorldX(anchor.longitude, z.toDouble())).toInt()
+                val cy = kotlin.math.floor(GeoMath.latToWorldY(anchor.latitude, z.toDouble())).toInt()
+                for (dx in -1..1) {
+                    for (dy in -1..1) {
+                        enqueueFetch(provider, z, (cx + dx).coerceIn(0, maxT), (cy + dy).coerceIn(0, maxT), allowNetwork)
+                    }
+                }
+            }
+            val z17 = 17.coerceAtMost(provider.maxZoom)
+            val max17 = (1 shl z17) - 1
+            val cx17 = kotlin.math.floor(GeoMath.lonToWorldX(origin.longitude, z17.toDouble())).toInt()
+            val cy17 = kotlin.math.floor(GeoMath.latToWorldY(origin.latitude, z17.toDouble())).toInt()
+            for (dx in -1..1) {
+                for (dy in -1..1) {
+                    enqueueFetch(provider, z17, (cx17 + dx).coerceIn(0, max17), (cy17 + dy).coerceIn(0, max17), allowNetwork)
+                }
+            }
+            if (layer == MapLayer.SATELLITE) {
+                val z18 = 18.coerceAtMost(provider.maxZoom)
+                val max18 = (1 shl z18) - 1
+                val cx18 = kotlin.math.floor(GeoMath.lonToWorldX(origin.longitude, z18.toDouble())).toInt()
+                val cy18 = kotlin.math.floor(GeoMath.latToWorldY(origin.latitude, z18.toDouble())).toInt()
                 for (dx in 0..1) {
                     for (dy in 0..1) {
-                        enqueueFetch(
-                            provider = provider,
-                            z = z,
-                            x = (cx + dx).coerceIn(0, maxT),
-                            y = (cy + dy).coerceIn(0, maxT),
-                            allowNetwork = allowNetwork
-                        )
+                        enqueueFetch(provider, z18, (cx18 + dx).coerceIn(0, max18), (cy18 + dy).coerceIn(0, max18), allowNetwork)
                     }
                 }
             }
@@ -310,11 +382,11 @@ class TileCacheManager(context: Context) {
     ) {
         val key = tileKey(provider.id, z, x, y)
         if (memoryCache.get(key) != null) return
-        if (allowNetwork && inFlight.size >= 16) return
+        if (allowNetwork && inFlight.size >= 24) return
         if (inFlight.putIfAbsent(key, true) != null) return
 
         val lastFail = failedRecent[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 15_000L && allowNetwork) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 4_000L && allowNetwork) {
             inFlight.remove(key)
             return
         }
@@ -347,24 +419,29 @@ class TileCacheManager(context: Context) {
                     }
                     return@launch
                 }
-                var bytes = runCatching { downloadBytes(provider.tileUrl(z, x, y)) }.getOrNull()
-                if (bytes == null || bytes.size <= 100) {
-                    val fallbackUrl = provider.fallbackTileUrl(z, x, y)
-                    if (fallbackUrl != null) {
-                        bytes = runCatching { downloadBytes(fallbackUrl) }.getOrNull()
+                val candidateUrls = listOf(provider.tileUrl(z, x, y)) + provider.fallbackTileUrls(z, x, y)
+                var loadedBmp: Bitmap? = null
+                var loadedBytes: ByteArray? = null
+                for ((idx, url) in candidateUrls.withIndex()) {
+                    val fetched = runCatching { downloadBytes(url) }.getOrNull() ?: continue
+                    if (fetched.size <= 300) continue
+                    // Skip suspicious tiny error/placeholder PNGs on opaque street providers if a CDN failover remains
+                    if (provider.isOpaque && idx < candidateUrls.lastIndex && fetched.size < 1800) continue
+                    val decoded = BitmapFactory.decodeByteArray(fetched, 0, fetched.size, decodeOpts)
+                    if (decoded != null) {
+                        loadedBmp = decoded
+                        loadedBytes = fetched
+                        break
                     }
                 }
-                if (bytes != null && bytes.size > 100) {
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
-                    if (bmp != null) {
-                        memoryCache.put(key, bmp)
-                        failedRecent.remove(key)
-                        notifyTileLoaded(key)
-                        // Write to disk without blocking canvas refresh
-                        runCatching {
-                            diskFile.parentFile?.mkdirs()
-                            FileOutputStream(diskFile).use { it.write(bytes) }
-                        }
+                if (loadedBmp != null && loadedBytes != null) {
+                    memoryCache.put(key, loadedBmp)
+                    failedRecent.remove(key)
+                    notifyTileLoaded(key)
+                    // Write to disk without blocking canvas refresh
+                    runCatching {
+                        diskFile.parentFile?.mkdirs()
+                        FileOutputStream(diskFile).use { it.write(loadedBytes) }
                     }
                 } else {
                     if (provider.id == OsmStandardStreetTileProvider.id) {

@@ -67,6 +67,7 @@ val PoiParkColor = Color(0xFF1B9E4B)         // Lush Green for Parks
 val PoiHotelColor = Color(0xFF6D28D9)        // Royal Plum for Hotels
 val PoiMosqueColor = Color(0xFF0B6B4F)       // Royal Saudi Emerald for Mosques
 val PoiHospitalColor = Color(0xFFDC2626)     // Medical Crimson for Hospitals & Clinics
+val PoiPharmacyColor = Color(0xFF0D9488)     // Medical Teal for Pharmacies (Pill Icon)
 val PoiSchoolColor = Color(0xFF4A55B8)       // Academic Indigo for Universities & Schools
 val PoiFuelColor = Color(0xFF0369A1)         // Petrol Azure for Fuel Stations
 val PoiAirportColor = Color(0xFF0284C7)      // Aviation Sky Blue for Airports

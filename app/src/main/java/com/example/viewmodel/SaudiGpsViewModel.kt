@@ -212,6 +212,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
     init {
         OfflineRouteCache.init(application)
+        LocalStreetGraph.init(application)
         observeSettings()
         observeConnectivity()
         observeLocation()
@@ -413,8 +414,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                     _uiState.update { state -> state.copy(gpsTelemetry = telemetry) }
-                    if (locInsideSaudi && loc != null && curCam.zoom >= 13.4) {
-                        livePoiEngine.requestPoisAround(loc, currentState.settings.language, currentState.isEffectivelyOnline)
+                    if (locInsideSaudi && loc != null) {
+                        if (curCam.zoom >= 13.4) {
+                            livePoiEngine.requestPoisAround(loc, currentState.settings.language, currentState.isEffectivelyOnline)
+                        }
+                        if (!isNavigating) {
+                            LocalStreetGraph.warmAreaAround(loc, currentState.isEffectivelyOnline)
+                            tileCacheManager.warmLocalBackdrop(loc, currentState.isEffectivelyOnline, currentState.settings.language)
+                        }
                     }
                     // Re-anchor any previewed route immediately to the first real GPS fix so origin/end never misalign
                     if (wasFirstGpsFix && locInsideSaudi && currentState.destinationPlace != null &&
@@ -518,10 +525,13 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 MainSection.REAL_LIFE -> {
                     when (state.realLifeMode) {
                         RealLifeMode.REALISTIC_3D -> cam.copy(
-                            tiltDegrees = 42f,
-                            zoom = max(cam.zoom, 15.0)
+                            tiltDegrees = max(cam.tiltDegrees, 42f).coerceIn(25f, 55f),
+                            zoom = max(cam.zoom, 15.2)
                         )
-                        RealLifeMode.SATELLITE_REALITY -> cam.copy(tiltDegrees = 0f)
+                        RealLifeMode.SATELLITE_REALITY -> cam.copy(
+                            tiltDegrees = max(cam.tiltDegrees, 42f).coerceIn(25f, 55f),
+                            zoom = max(cam.zoom, 15.2)
+                        )
                         RealLifeMode.AR_WALKING -> cam
                     }
                 }
@@ -539,7 +549,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             } else {
                 s.activeLayer
             }
-            s.copy(currentSection = section, activeLayer = updatedLayer)
+            val updated3D = if (section == MainSection.REAL_LIFE && s.realLifeMode != RealLifeMode.AR_WALKING) {
+                true
+            } else {
+                s.show3DBuildings
+            }
+            s.copy(currentSection = section, activeLayer = updatedLayer, show3DBuildings = updated3D)
         }
         val latest = _uiState.value
         locationEngine.setPitchTrackingEnabled(
@@ -575,9 +590,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setTilt(tiltDegrees: Float) {
-        val clamped = tiltDegrees.coerceIn(0f, 55f)
+        val clamped = tiltDegrees.coerceIn(0f, 58f)
         updateCamera { it.copy(tiltDegrees = clamped) }
-        _uiState.update { it.copy(show3DBuildings = clamped > 15f) }
+        val inRealLife3D = _uiState.value.currentSection == MainSection.REAL_LIFE &&
+            _uiState.value.realLifeMode != RealLifeMode.AR_WALKING
+        _uiState.update { it.copy(show3DBuildings = inRealLife3D || clamped > 10f) }
     }
 
     fun toggle2D3DMode() {
@@ -845,7 +862,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     fun selectRealLifeMode(mode: RealLifeMode) {
         when (mode) {
             RealLifeMode.REALISTIC_3D -> updateCamera { it.copy(tiltDegrees = 42f, zoom = max(it.zoom, 15.2)) }
-            RealLifeMode.SATELLITE_REALITY -> updateCamera { it.copy(tiltDegrees = 0f, zoom = max(it.zoom, 15.0)) }
+            RealLifeMode.SATELLITE_REALITY -> updateCamera { it.copy(tiltDegrees = 42f, zoom = max(it.zoom, 15.2)) }
             RealLifeMode.AR_WALKING -> Unit
         }
         _uiState.update { state ->
@@ -857,7 +874,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 )
                 RealLifeMode.SATELLITE_REALITY -> state.copy(
                     realLifeMode = mode,
-                    activeLayer = MapLayer.SATELLITE
+                    activeLayer = MapLayer.SATELLITE,
+                    show3DBuildings = true
                 )
                 RealLifeMode.AR_WALKING -> state.copy(realLifeMode = mode)
             }
@@ -951,6 +969,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     fun updateRouteOptions(transform: (RouteOptions) -> RouteOptions) {
         _uiState.update { state ->
             val updated = transform(state.routeOptions)
+            locationEngine.setWalkingMode(updated.transportMode == TransportMode.WALKING)
             state.copy(
                 routeOptions = updated,
                 showTransitOverlay = if (updated.transportMode == TransportMode.TRANSIT) true else state.showTransitOverlay
@@ -1083,6 +1102,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             cachedHeadingDeg = fastHeading
         )
         locationEngine.setActiveNavigationMode(true)
+        locationEngine.setWalkingMode(route.transportMode == TransportMode.WALKING)
         locationEngine.updateMapMatchingContext(route.geometry, state.settings.mapMatchingEnabled)
         voiceEngine.resetDedupe()
         announcedRadarIds.clear()
@@ -1406,14 +1426,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val reportsSnapshot = state.communityReports
 
             // Run ALL polyline snapping, distance accumulation, forward heading, and radar scan on Dispatchers.Default!
+            val rawPos = telemetry.rawLocation ?: currentLocation
+            val isWalking = route.transportMode == TransportMode.WALKING
             val computed = withContext(Dispatchers.Default) {
-                val distToDest = GeoMath.distanceMeters(currentLocation, route.destination.location)
-                val snap = GeoMath.snapToPolyline(currentLocation, route.geometry)
+                val distToDest = GeoMath.distanceMeters(rawPos, route.destination.location)
+                val rawSnap = GeoMath.snapToPolyline(rawPos, route.geometry)
 
                 var remDist = 0.0
-                if (snap != null && snap.segmentIndex < route.geometry.lastIndex) {
-                    remDist += GeoMath.distanceMeters(snap.snappedPoint, route.geometry[snap.segmentIndex + 1])
-                    for (i in (snap.segmentIndex + 1) until route.geometry.lastIndex) {
+                if (rawSnap != null && rawSnap.segmentIndex < route.geometry.lastIndex) {
+                    remDist += GeoMath.distanceMeters(rawSnap.snappedPoint, route.geometry[rawSnap.segmentIndex + 1])
+                    for (i in (rawSnap.segmentIndex + 1) until route.geometry.lastIndex) {
                         remDist += GeoMath.distanceMeters(route.geometry[i], route.geometry[i + 1])
                     }
                 } else {
@@ -1427,11 +1449,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
                 var stepIdx = session.currentStepIndex
                 while (stepIdx < route.steps.lastIndex) {
-                    val nextStepDist = GeoMath.distanceMeters(currentLocation, route.steps[stepIdx + 1].location)
+                    val nextStepDist = GeoMath.distanceMeters(rawPos, route.steps[stepIdx + 1].location)
                     if (nextStepDist < 36.0) stepIdx++ else break
                 }
                 val distToStep = route.steps.getOrNull(stepIdx + 1)?.let {
-                    GeoMath.distanceMeters(currentLocation, it.location)
+                    GeoMath.distanceMeters(rawPos, it.location)
                 } ?: distToDest
 
                 val rawSpeed = if (route.totalDurationSeconds > 1.0) route.totalDistanceMeters / route.totalDurationSeconds else 14.0
@@ -1440,21 +1462,25 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
                 val forwardHeading = computeRouteForwardHeading(
                     route = route,
-                    currentPos = currentLocation,
+                    currentPos = rawPos,
                     currentStepIndex = stepIdx,
                     telemetry = telemetry,
-                    precomputedSnap = snap
+                    precomputedSnap = rawSnap
                 )
                 val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null) {
                     kotlin.math.abs(GeoMath.normalizeAngleDiff(forwardHeading, telemetry.gpsBearingDegrees))
                 } else 0f
-                // Tight left/right deviation detection: reroute promptly without loading banner
-                val offRoute = snap != null && (snap.distanceMeters > 28.0 || (snap.distanceMeters > 19.0 && headingDiff > 58f))
+                // Measure RAW GPS (never pre-snapped!) for instant off-route left/right rerouting
+                val offRouteDist = if (isWalking) 18.0 else 22.0
+                val offRoute = rawSnap != null && (
+                    rawSnap.distanceMeters > offRouteDist ||
+                        (!isWalking && rawSnap.distanceMeters > 15.0 && headingDiff > 55f)
+                    )
 
                 val onRouteAlerts = computeOnRouteAlerts(
                     route = route,
-                    currentLocation = currentLocation,
-                    currentSnap = snap,
+                    currentLocation = rawPos,
+                    currentSnap = rawSnap,
                     reports = reportsSnapshot,
                     maxForwardMeters = 600.0
                 )
@@ -1467,7 +1493,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     offRoute = offRoute,
                     forwardHeading = forwardHeading,
                     nearbyAlert = nearbyAlert,
-                    onRouteAlerts = onRouteAlerts
+                    onRouteAlerts = onRouteAlerts,
+                    snappedSegmentIndex = rawSnap?.segmentIndex ?: 0,
+                    snappedArrowPoint = if (rawSnap != null && rawSnap.distanceMeters <= 22.0) rawSnap.snappedPoint else null
                 )
             }
 
@@ -1568,7 +1596,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         isOffRoute = computed.offRoute,
                         activeRoadAlert = nearbyAlert,
                         onRouteAlerts = computed.onRouteAlerts,
-                        cachedHeadingDeg = computed.forwardHeading
+                        cachedHeadingDeg = computed.forwardHeading,
+                        snappedSegmentIndex = computed.snappedSegmentIndex,
+                        snappedArrowPoint = computed.snappedArrowPoint
                     )
                 )
             }
@@ -1583,7 +1613,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val offRoute: Boolean,
         val forwardHeading: Float,
         val nearbyAlert: ProximityRoadAlert?,
-        val onRouteAlerts: List<RouteBoundAlert>
+        val onRouteAlerts: List<RouteBoundAlert>,
+        val snappedSegmentIndex: Int,
+        val snappedArrowPoint: GeoPoint?
     )
 
     private fun completeArrivalAndCloseAfterDelay() {
@@ -1848,6 +1880,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         )
         viewModelScope.launch {
             database.savedPlaceDao().upsert(entity)
+            LocalStreetGraph.warmAreaAround(location, _uiState.value.isEffectivelyOnline)
             showSnackbar(
                 if (isAr) "تم حفظ الموقع: $trimmed" else "Saved location: $trimmed"
             )

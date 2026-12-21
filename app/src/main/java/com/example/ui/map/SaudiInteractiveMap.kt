@@ -127,10 +127,23 @@ private class MapDrawBuffers {
     val arrowChevronPath = Path()
     val arrowSheenPath = Path()
     val offlineOutlinePath = Path()
+    val poiTailOuterPath = Path()
+    val poiTailInnerPath = Path()
+    val pinTeardropPath = Path()
+    val buildingShadowPath = Path()
+    val buildingLeftPath = Path()
+    val buildingRightPath = Path()
+    val buildingRoofPath = Path()
+    val gpsConePath = Path()
+    val alertTailPath = Path()
+    val alertTailShadowPath = Path()
     val tileWorldMatrix = android.graphics.Matrix()
     val perspMatrix = android.graphics.Matrix()
     val matrixValues = FloatArray(9)
     val tileDstRect = RectF()
+    val tileXs = IntArray(256)
+    val tileYs = IntArray(256)
+    val tileDists = IntArray(256)
 }
 
 /**
@@ -171,7 +184,9 @@ fun SaudiInteractiveMap(
     liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     onPoiMarkerTapped: ((SaudiPlace) -> Unit)? = null,
     onAlternativeRouteTapped: ((Int) -> Unit)? = null,
-    onRouteAlerts: List<RouteBoundAlert> = emptyList()
+    onRouteAlerts: List<RouteBoundAlert> = emptyList(),
+    activeRouteTrimIndex: Int = 0,
+    activeRouteTrimPoint: GeoPoint? = null
 ) {
     val density = LocalDensity.current
     // HiDPI tile scaling (~468px on xxhdpi phones): 4x fewer tiles to load, faster rendering, crisper streets!
@@ -179,12 +194,12 @@ fun SaudiInteractiveMap(
         (156f * density.density).toDouble().coerceIn(320.0, 520.0)
     }
 
-    // Event-driven coalesced tile revision state (smooth 160ms/240ms batching -> zero Wi-Fi jitter!)
+    // Event-driven coalesced tile revision state (smooth 120ms/180ms batching -> crisp horizon & zero Wi-Fi jitter!)
     val tileRevisionState = remember(tileCacheManager) {
         mutableIntStateOf(tileCacheManager.tileVersion.value)
     }
     LaunchedEffect(tileCacheManager, isNavigating) {
-        val batchDelayMs = if (isNavigating) 240L else 160L
+        val batchDelayMs = if (isNavigating) 180L else 120L
         tileCacheManager.tileVersion.collect { latest ->
             if (tileRevisionState.intValue != latest) {
                 tileRevisionState.intValue = latest
@@ -256,6 +271,7 @@ fun SaudiInteractiveMap(
     val coroutineScope = rememberCoroutineScope()
     val cameraGlideJob = remember { mutableStateOf<Job?>(null) }
     val lastLocalGestureUptimeMs = remember { mutableLongStateOf(0L) }
+    val currentIsNavigating by rememberUpdatedState(isNavigating)
 
     fun applyIncomingCamera(incoming: MapCameraState) {
         val sinceGestureMs = SystemClock.uptimeMillis() - lastLocalGestureUptimeMs.longValue
@@ -294,24 +310,34 @@ fun SaudiInteractiveMap(
             return
         }
 
-        cameraGlideJob.value?.cancel()
         val isMajorTransition = abs(dTilt) >= 2f || abs(dZoom) >= 0.25f ||
             abs(dLat) > 0.015 || abs(dLon) > 0.015 || abs(dBearing) > 12f
-        val durationMs = if (isMajorTransition) 240 else 160
+        val isContinuousGpsStep = currentIsNavigating && !isMajorTransition &&
+            abs(dLat) < 0.002 && abs(dLon) < 0.002 && abs(dTilt) < 1f && abs(dZoom) < 0.25f
+        val durationMs = when {
+            isContinuousGpsStep -> 850
+            isMajorTransition -> 240
+            else -> 160
+        }
 
+        cameraGlideJob.value?.cancel()
         cameraGlideJob.value = coroutineScope.launch {
             val progress = Animatable(0f)
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = durationMs,
-                    easing = if (isMajorTransition) FastOutSlowInEasing else LinearOutSlowInEasing
+                    easing = when {
+                        isContinuousGpsStep -> LinearEasing
+                        isMajorTransition -> FastOutSlowInEasing
+                        else -> LinearOutSlowInEasing
+                    }
                 )
             ) {
                 val t = value
                 renderCenterLat.doubleValue = startLat + dLat * t
                 renderCenterLon.doubleValue = startLon + dLon * t
-                renderZoom.floatValue = (startZoom + dZoom * t).coerceIn(5.0f, 18.0f)
+                renderZoom.floatValue = (startZoom + dZoom * t).coerceIn(5.0f, 19.0f)
                 renderBearing.floatValue = (((startBearing + dBearing * t) % 360f) + 360f) % 360f
                 renderTilt.floatValue = (startTilt + dTilt * t).coerceIn(0f, 65f)
             }
@@ -354,10 +380,14 @@ fun SaudiInteractiveMap(
             renderArrowLon.doubleValue = targetPt.longitude
             renderArrowHeading.floatValue = ((navigationArrowHeadingDeg % 360f) + 360f) % 360f
         } else {
+            val glideMs = if (currentIsNavigating && abs(dLat) < 0.002 && abs(dLon) < 0.002) 850 else 320
             val progress = Animatable(0f)
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = LinearOutSlowInEasing)
+                animationSpec = tween(
+                    durationMillis = glideMs,
+                    easing = if (glideMs == 850) LinearEasing else LinearOutSlowInEasing
+                )
             ) {
                 val t = value
                 renderArrowLat.doubleValue = startLat + dLat * t
@@ -380,7 +410,6 @@ fun SaudiInteractiveMap(
         }
     }
 
-    val currentIsNavigating by rememberUpdatedState(isNavigating)
     val currentOnCameraGesture by rememberUpdatedState(onCameraGesture)
     val currentOnMapTapped by rememberUpdatedState(onMapTapped)
     val currentOnPoiTapped by rememberUpdatedState(onPoiMarkerTapped)
@@ -554,6 +583,11 @@ fun SaudiInteractiveMap(
                         }
                         if (effectiveSize.width <= 0f || effectiveSize.height <= 0f) return@detectTransformGestures
 
+                        // Ignore tiny accidental finger micro-jitter so followGps stays locked during driving!
+                        if (pan.getDistance() < 6f && abs(zoom - 1f) < 0.015f && abs(rotation) < 0.5f) {
+                            return@detectTransformGestures
+                        }
+
                         // Cancel any ongoing programmatic glide the instant user touches the map!
                         cameraGlideJob.value?.cancel()
                         lastLocalGestureUptimeMs.longValue = SystemClock.uptimeMillis()
@@ -684,15 +718,8 @@ fun SaudiInteractiveMap(
             }
 
             // 6. Active Navigation Route — Blue (Clear) / Yellow (Mild Traffic) / Red (Heavy Traffic)
-            //    During active guidance, trim passed segments behind the 3D arrow so the route starts right from the arrow!
+            //    Zero-allocation trim using precomputed ViewModel snappedSegmentIndex/snappedArrowPoint!
             if (activeRoute != null) {
-                val navArrowGeo = if (isNavigating && hasArrowPt) {
-                    GeoPoint(renderArrowLat.doubleValue, renderArrowLon.doubleValue)
-                } else null
-                val startTrimSnap = if (navArrowGeo != null && activeRoute.geometry.size >= 2) {
-                    GeoMath.snapToPolyline(navArrowGeo, activeRoute.geometry)?.takeIf { it.distanceMeters <= 45.0 }
-                } else null
-
                 drawTrafficColoredActiveRoute(
                     projector = projector,
                     route = activeRoute,
@@ -701,7 +728,8 @@ fun SaudiInteractiveMap(
                     animateFlowDashes = !isNavigating,
                     fullPath = drawBuffers.fullRoutePath,
                     segPath = drawBuffers.segRoutePath,
-                    trimFromSnap = startTrimSnap,
+                    trimStartIndex = if (isNavigating) activeRouteTrimIndex else 0,
+                    trimFirstPoint = if (isNavigating) activeRouteTrimPoint else null,
                     revealFraction = routeRevealProgress.value
                 )
                 if (cachedHighwayShield != null) {
@@ -714,18 +742,19 @@ fun SaudiInteractiveMap(
                 }
             }
 
-            // 7. Genuine Saudi 3D Landmarks ONLY (Zero fake cubes; kept lean while driving fast)
-            if (!isNavigating && (show3DBuildings || activeLayer == MapLayer.BUILDINGS_3D || animTilt > 22f)) {
+            // 7. Genuine Saudi 3D Landmarks & Towers (on BOTH 3D Street AND 3D Satellite Reality!)
+            if (!isNavigating && (show3DBuildings || activeLayer == MapLayer.BUILDINGS_3D || animTilt > 12f)) {
                 drawRealSaudi3DLandmarks(
                     projector = projector,
-                    tiltDeg = animTilt.coerceAtLeast(38f),
+                    tiltDeg = animTilt.coerceAtLeast(12f),
                     zoom = animZoom.toDouble(),
                     language = language,
-                    labelPaint = landmarkLabelPaint
+                    labelPaint = landmarkLabelPaint,
+                    buffers = drawBuffers
                 )
             }
 
-            // 8. Interactive Tappable Saudi Vector Pinpoints (14 custom logos — zero emojis — including real live neighborhood places!)
+            // 8. Interactive Tappable Saudi Vector Pinpoints (15 custom logos — zero emojis — including real live neighborhood places!)
             if (!isNavigating) {
                 drawSaudiMapPois(
                     projector = projector,
@@ -735,7 +764,8 @@ fun SaudiInteractiveMap(
                     labelPaint = poiLabelPaint,
                     hitTargets = poiHitTargets,
                     liveNeighborhoodPois = liveNeighborhoodPois,
-                    popScale = poiPopScale.value
+                    popScale = poiPopScale.value,
+                    buffers = drawBuffers
                 )
             }
 
@@ -747,7 +777,8 @@ fun SaudiInteractiveMap(
                 reports = communityReports,
                 pulse = browseAnims.hazardPulse.value,
                 isNavigating = isNavigating,
-                onRouteAlerts = onRouteAlerts
+                onRouteAlerts = onRouteAlerts,
+                buffers = drawBuffers
             )
 
             // 10. Custom Saudi Start Point Pin (when not in active 3D arrow driving HUD)
@@ -769,7 +800,8 @@ fun SaudiInteractiveMap(
                     language = language,
                     dropBounce = pinDropBounce.value,
                     rippleFraction = browseAnims.pinRipple.value,
-                    labelPaint = pinLabelPaint
+                    labelPaint = pinLabelPaint,
+                    buffers = drawBuffers
                 )
             }
 
@@ -797,7 +829,8 @@ fun SaudiInteractiveMap(
                         accuracyMeters = gpsTelemetry.accuracyMeters ?: 14f,
                         headingDeg = gpsTelemetry.effectiveHeading - animBearing,
                         pulseFraction = browseAnims.gpsPulse.value,
-                        is3D = animTilt > 15f
+                        is3D = animTilt > 15f,
+                        buffers = drawBuffers
                     )
                 }
             }
@@ -862,32 +895,30 @@ private fun MapBaseTileCanvas(
             drawOfflineDaylightBase(projector, buffers.offlineOutlinePath)
         }
 
-        // 3. Hardware-GPU Slippy Tile Pass (Ultra-Sharp HD Realistic + Zero Dark-Beige Gaps):
-        //    - For Satellite (Realistic Mode), boost detail zoom (+0.65 -> up to z=19) so 256px Esri
-        //      Maxar imagery renders at crisp 1:1 HiDPI clarity instead of blurry 2x upscaling!
-        //    - Always paint a fast cache-only coarse backdrop (z-2) underneath in BOTH browse and
-        //      3D driving so the far-ahead horizon NEVER exposes blank beige squares while HD tiles load.
+        // 3. Hardware-GPU Slippy Tile Pass (Zero Gray Horizon Voids + Zero Blank Beige Grids):
+        //    - Coarse horizon backdrop (z-2) ALWAYS fetches online across a wide radius (6 in 3D!)
+        //      so 1-4 wide tiles completely cover the far horizon all the way to the top edge!
+        //    - Foreground detail pass streams ultra-sharp imagery cleanly without stalling 60 FPS.
         val baseProvider = tileCacheManager.providerForLayer(activeLayer, language)
         val detailZ = if (activeLayer == MapLayer.SATELLITE) {
-            ceil(projector.zoom + 0.65).toInt().coerceIn(5, baseProvider.maxZoom)
+            floor(projector.zoom + 0.35).toInt().coerceIn(5, minOf(baseProvider.maxZoom, 18))
         } else {
             floor(projector.zoom).toInt().coerceIn(5, baseProvider.maxZoom)
         }
         if (detailZ >= 7) {
             val coarseZ = (detailZ - 2).coerceAtLeast(5)
-            // Strictly RAM-cache-only backdrop pass -> ZERO duplicate network requests over Wi-Fi!
             drawSlippyTilePassGpu(
                 provider = baseProvider,
                 targetZoom = coarseZ,
                 projector = projector,
                 tileCacheManager = tileCacheManager,
-                allowNetwork = false,
+                allowNetwork = isOnline,
                 alpha = 1f,
                 bitmapPaint = bitmapPaint,
                 buffers = buffers,
-                maxRadius = if (tiltDeg > 15f) 4 else 3,
+                maxRadius = if (tiltDeg > 15f) 6 else 4,
                 useParentFallback = true,
-                maxNewFetches = 0
+                maxNewFetches = if (tiltDeg > 15f) 6 else 3
             )
         }
         drawSlippyTilePassGpu(
@@ -899,39 +930,43 @@ private fun MapBaseTileCanvas(
             alpha = 1f,
             bitmapPaint = bitmapPaint,
             buffers = buffers,
-            maxRadius = if (tiltDeg > 15f) 4 else 3,
+            maxRadius = if (tiltDeg > 15f) 5 else 4,
             useParentFallback = true,
-            maxNewFetches = 6
+            maxNewFetches = if (isNavigating) 8 else 10
         )
 
-        // 4. Ultra-Sharp Satellite Road, Highway & Place Name Overlays (enabled in BOTH Browse & Active Driving!)
+        // 4. Crisp Satellite Road Overlay (and Place Labels in browse mode — skip 4th pass while driving for locked 60 FPS!)
         if (activeLayer == MapLayer.SATELLITE && showSatelliteLabels && zoom >= 8.0) {
-            val roadLabelZ = floor(projector.zoom + 0.35).toInt().coerceIn(5, EsriTransportationOverlayProvider.maxZoom)
+            val roadLabelZ = floor(projector.zoom).toInt().coerceIn(5, minOf(EsriTransportationOverlayProvider.maxZoom, 18))
             drawSlippyTilePassGpu(
                 provider = EsriTransportationOverlayProvider,
                 targetZoom = roadLabelZ,
                 projector = projector,
                 tileCacheManager = tileCacheManager,
                 allowNetwork = isOnline,
-                alpha = 0.96f,
+                alpha = 0.94f,
                 bitmapPaint = bitmapPaint,
                 buffers = buffers,
-                maxRadius = if (tiltDeg > 15f) 5 else 4,
-                useParentFallback = false
+                maxRadius = if (isNavigating) 3 else 4,
+                useParentFallback = false,
+                maxNewFetches = 4
             )
-            val placeLabelZ = floor(projector.zoom).toInt().coerceIn(5, EsriLabelsOverlayProvider.maxZoom)
-            drawSlippyTilePassGpu(
-                provider = EsriLabelsOverlayProvider,
-                targetZoom = placeLabelZ,
-                projector = projector,
-                tileCacheManager = tileCacheManager,
-                allowNetwork = isOnline,
-                alpha = 0.92f,
-                bitmapPaint = bitmapPaint,
-                buffers = buffers,
-                maxRadius = if (tiltDeg > 15f) 4 else 3,
-                useParentFallback = false
-            )
+            if (!isNavigating) {
+                val placeLabelZ = floor(projector.zoom).toInt().coerceIn(5, EsriLabelsOverlayProvider.maxZoom)
+                drawSlippyTilePassGpu(
+                    provider = EsriLabelsOverlayProvider,
+                    targetZoom = placeLabelZ,
+                    projector = projector,
+                    tileCacheManager = tileCacheManager,
+                    allowNetwork = isOnline,
+                    alpha = 0.92f,
+                    bitmapPaint = bitmapPaint,
+                    buffers = buffers,
+                    maxRadius = if (tiltDeg > 15f) 4 else 3,
+                    useParentFallback = false,
+                    maxNewFetches = 3
+                )
+            }
         }
 
         // Subtle 3D Atmospheric Sky Horizon Fade (compact so crisp top-edge imagery stays clearly visible)
@@ -1240,12 +1275,13 @@ private fun DrawScope.drawSaudiMapPois(
     labelPaint: Paint,
     hitTargets: MutableList<PoiHitTarget>,
     liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
-    popScale: Float = 1f
+    popScale: Float = 1f,
+    buffers: MapDrawBuffers
 ) {
     if (projector.zoom < 9.8 && activeCategoryFilter == null) return
 
     // Merge real live/cached neighborhood places FIRST (so local convenience stores, cafés, restaurants,
-    // mosques, parks, bookstores, schools & bus stops appear right on their real buildings!), then curated atlas.
+    // mosques, parks, bookstores, schools, pharmacies & bus stops appear right on their real buildings!), then curated atlas.
     val mergedPool = LinkedHashMap<String, SaudiPlace>(liveNeighborhoodPois.size + SaudiAtlasData.mapPoiPlaces.size)
     for (p in liveNeighborhoodPois) {
         if (activeCategoryFilter == null || p.category == activeCategoryFilter) {
@@ -1273,7 +1309,7 @@ private fun DrawScope.drawSaudiMapPois(
         // Hide ultra-dense bus stops / tiny groceries until zoomed to neighborhood scale unless filtered
         if (activeCategoryFilter == null) {
             if ((poi.category == PlaceCategory.BUS_STOP || poi.category == PlaceCategory.GROCERY) && projector.zoom < 14.2) continue
-            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.CAFE || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL) && projector.zoom < 13.0) continue
+            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.CAFE || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 13.0) continue
         }
 
         val ground = projector.project(poi.location)
@@ -1297,6 +1333,7 @@ private fun DrawScope.drawSaudiMapPois(
             PlaceCategory.HOTEL -> PoiHotelColor
             PlaceCategory.MOSQUE -> PoiMosqueColor
             PlaceCategory.HOSPITAL -> PoiHospitalColor
+            PlaceCategory.PHARMACY -> PoiPharmacyColor
             PlaceCategory.SCHOOL, PlaceCategory.UNIVERSITY -> PoiSchoolColor
             PlaceCategory.FUEL -> PoiFuelColor
             PlaceCategory.AIRPORT -> PoiAirportColor
@@ -1318,14 +1355,16 @@ private fun DrawScope.drawSaudiMapPois(
             size = Size(radius * 0.84f, radius * 0.28f)
         )
 
-        // Signature Teardrop Pinpoint with crisp white border + sharp bottom tip
-        val tailOuter = Path().apply {
+        // Signature Teardrop Pinpoint with crisp white border + sharp bottom tip (zero allocations!)
+        val tailOuter = buffers.poiTailOuterPath.apply {
+            rewind()
             moveTo(ground.x, ground.y)
             lineTo(headCenter.x - (radius + 2.6f) * 0.72f, headCenter.y + (radius + 2.6f) * 0.62f)
             lineTo(headCenter.x + (radius + 2.6f) * 0.72f, headCenter.y + (radius + 2.6f) * 0.62f)
             close()
         }
-        val tailInner = Path().apply {
+        val tailInner = buffers.poiTailInnerPath.apply {
+            rewind()
             moveTo(ground.x, ground.y - 3.0f)
             lineTo(headCenter.x - radius * 0.68f, headCenter.y + radius * 0.56f)
             lineTo(headCenter.x + radius * 0.68f, headCenter.y + radius * 0.56f)
@@ -1531,9 +1570,54 @@ private fun DrawScope.drawPoiGlyph(category: PlaceCategory, center: Offset, s: F
             drawRect(white, topLeft = Offset(center.x + s * 0.28f, center.y + s * 0.48f), size = Size(s * 0.26f, s * 0.30f))
         }
         PlaceCategory.HOSPITAL -> {
-            // Medical cross glyph
-            drawLine(white, Offset(center.x - s * 0.76f, center.y), Offset(center.x + s * 0.76f, center.y), strokeWidth = 4.0f, cap = StrokeCap.Round)
-            drawLine(white, Offset(center.x, center.y - s * 0.76f), Offset(center.x, center.y + s * 0.76f), strokeWidth = 4.0f, cap = StrokeCap.Round)
+            // Bold 2D Medical Plus (+) Logo for Hospitals & Clinics
+            drawLine(white, Offset(center.x - s * 0.78f, center.y), Offset(center.x + s * 0.78f, center.y), strokeWidth = 4.4f, cap = StrokeCap.Round)
+            drawLine(white, Offset(center.x, center.y - s * 0.78f), Offset(center.x, center.y + s * 0.78f), strokeWidth = 4.4f, cap = StrokeCap.Round)
+        }
+        PlaceCategory.PHARMACY -> {
+            // Custom 2D Angled Medicine Pill / Capsule Logo (ZERO emojis!)
+            rotate(degrees = -42f, pivot = center) {
+                val pillW = s * 1.48f
+                val pillH = s * 0.72f
+                val left = center.x - pillW * 0.5f
+                val top = center.y - pillH * 0.5f
+                val corner = CornerRadius(pillH * 0.5f, pillH * 0.5f)
+                // Translucent left/bottom half + crisp outer capsule outline
+                drawRoundRect(
+                    color = white.copy(alpha = 0.24f),
+                    topLeft = Offset(left, top),
+                    size = Size(pillW, pillH),
+                    cornerRadius = corner
+                )
+                // Solid bright white right/top half (rounded cap)
+                drawRoundRect(
+                    color = white,
+                    topLeft = Offset(center.x - pillH * 0.08f, top),
+                    size = Size(pillW * 0.5f + pillH * 0.08f, pillH),
+                    cornerRadius = corner
+                )
+                // Crisp outer capsule border
+                drawRoundRect(
+                    color = white,
+                    topLeft = Offset(left, top),
+                    size = Size(pillW, pillH),
+                    cornerRadius = corner,
+                    style = Stroke(width = 1.9f)
+                )
+                // Crisp dividing center seam
+                drawLine(
+                    color = white,
+                    start = Offset(center.x, top),
+                    end = Offset(center.x, top + pillH),
+                    strokeWidth = 1.9f
+                )
+                // Glossy highlight dot on the left half
+                drawCircle(
+                    color = white.copy(alpha = 0.90f),
+                    radius = s * 0.10f,
+                    center = Offset(left + pillW * 0.24f, center.y - pillH * 0.14f)
+                )
+            }
         }
         PlaceCategory.FUEL -> {
             // Fuel dispenser + hose/nozzle
@@ -1809,18 +1893,36 @@ private fun DrawScope.drawSlippyTilePassGpu(
     bitmapPaint.alpha = (alpha * 255).toInt().coerceIn(0, 255)
     val dstRect = buffers.tileDstRect
 
-    // Sort tiles closest to the center/arrow FIRST with a strict per-frame network budget (<= 6)
-    // so Wi-Fi stays silky-smooth with ZERO rate-limit stalls or UI frame drops!
-    val orderedCoords = ArrayList<Pair<Int, Int>>((maxTx - minTx + 1).coerceAtLeast(1) * (maxTy - minTy + 1).coerceAtLeast(1))
+    // Zero-allocation primitive-array insertion sort closest to center/arrow FIRST!
+    val xs = buffers.tileXs
+    val ys = buffers.tileYs
+    val dists = buffers.tileDists
+    var tileCount = 0
     for (tx in minTx..maxTx) {
         for (ty in minTy..maxTy) {
-            orderedCoords.add(tx to ty)
+            if (tileCount >= xs.size) break
+            val dx = tx - anchorX
+            val dy = ty - anchorY
+            xs[tileCount] = tx
+            ys[tileCount] = ty
+            dists[tileCount] = dx * dx + dy * dy
+            tileCount++
         }
     }
-    orderedCoords.sortBy { (tx, ty) ->
-        val dx = tx - anchorX
-        val dy = ty - anchorY
-        dx * dx + dy * dy
+    for (i in 1 until tileCount) {
+        val kDist = dists[i]
+        val kX = xs[i]
+        val kY = ys[i]
+        var j = i - 1
+        while (j >= 0 && dists[j] > kDist) {
+            dists[j + 1] = dists[j]
+            xs[j + 1] = xs[j]
+            ys[j + 1] = ys[j]
+            j--
+        }
+        dists[j + 1] = kDist
+        xs[j + 1] = kX
+        ys[j + 1] = kY
     }
     var remainingNetBudget = if (allowNetwork) maxNewFetches else 0
 
@@ -1829,7 +1931,9 @@ private fun DrawScope.drawSlippyTilePassGpu(
         nativeCanvas.save()
         nativeCanvas.concat(buffers.tileWorldMatrix)
 
-        for ((tx, ty) in orderedCoords) {
+        for (ti in 0 until tileCount) {
+            val tx = xs[ti]
+            val ty = ys[ti]
             val leftPx = tx * tileSpanPx - centerOffsetX
             val rightPx = leftPx + tileSpanPx
             val tileCx = leftPx + tileSpanPx * 0.5
@@ -2108,7 +2212,8 @@ private fun buildCulledRoutePath(
     endIndex: Int,
     viewportW: Float,
     viewportH: Float,
-    outPath: Path
+    outPath: Path,
+    firstOverridePoint: GeoPoint? = null
 ): Boolean {
     outPath.rewind()
     if (endIndex <= startIndex || points.size < 2) return false
@@ -2120,7 +2225,7 @@ private fun buildCulledRoutePath(
 
     var hasSegment = false
     var penDown = false
-    var prevScreen = projector.project(points[startIndex])
+    var prevScreen = projector.project(firstOverridePoint ?: points[startIndex])
     var lastAddedX = prevScreen.x
     var lastAddedY = prevScreen.y
 
@@ -2168,43 +2273,31 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
     animateFlowDashes: Boolean,
     fullPath: Path,
     segPath: Path,
-    trimFromSnap: GeoMath.SnapResult? = null,
+    trimStartIndex: Int = 0,
+    trimFirstPoint: GeoPoint? = null,
     revealFraction: Float = 1f
 ) {
-    val rawPoints = route.geometry
-    if (rawPoints.size < 2) return
-
-    // Trim passed route segments behind the active 3D navigation arrow while keeping indices cleanly aligned
-    val basePoints: List<GeoPoint>
-    val trimOffsetIdx: Int
-    if (trimFromSnap != null && trimFromSnap.segmentIndex < rawPoints.lastIndex) {
-        val trimmed = ArrayList<GeoPoint>(rawPoints.size - trimFromSnap.segmentIndex)
-        trimmed.add(trimFromSnap.snappedPoint)
-        for (i in (trimFromSnap.segmentIndex + 1) until rawPoints.size) {
-            trimmed.add(rawPoints[i])
-        }
-        basePoints = trimmed
-        trimOffsetIdx = trimFromSnap.segmentIndex
-    } else {
-        basePoints = rawPoints
-        trimOffsetIdx = 0
-    }
-    if (basePoints.size < 2) return
-
-    // Apply smooth forward reveal animation when a new route is previewed
-    val points = if (revealFraction < 0.995f) {
-        val count = ((basePoints.size * revealFraction.coerceIn(0.05f, 1f)).toInt()).coerceIn(2, basePoints.size)
-        basePoints.subList(0, count)
-    } else {
-        basePoints
-    }
+    val points = route.geometry
     if (points.size < 2) return
+
+    val safeStart = trimStartIndex.coerceIn(0, (points.lastIndex - 1).coerceAtLeast(0))
+    val activeCount = (points.size - safeStart).coerceAtLeast(2)
+    val safeEnd = if (revealFraction < 0.995f) {
+        (safeStart + (activeCount * revealFraction.coerceIn(0.05f, 1f)).toInt() - 1)
+            .coerceIn(safeStart + 1, points.lastIndex)
+    } else {
+        points.lastIndex
+    }
+    val overrideStart = if (safeStart > 0 || trimFirstPoint != null) trimFirstPoint else null
 
     // Walking Mode: Sleek Google Maps–style royal-blue circular dots (● ● ● ● ●) with crisp white halo!
     if (route.transportMode == TransportMode.WALKING) {
         drawWalkingDotsPolyline(
             projector = projector,
             points = points,
+            startIndex = safeStart,
+            endIndex = safeEnd,
+            firstOverridePoint = overrideStart,
             dotColor = Color(0xFF1A73E8),
             dotRadiusPx = (widthPx * 0.42f).coerceIn(4.2f, 7.2f),
             spacingPx = (widthPx * 1.38f).coerceIn(14f, 22f)
@@ -2223,6 +2316,9 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
                 drawWalkingDotsPolyline(
                     projector = projector,
                     points = leg.points,
+                    startIndex = 0,
+                    endIndex = leg.points.lastIndex,
+                    firstOverridePoint = null,
                     dotColor = Color(0xFF1A73E8),
                     dotRadiusPx = (widthPx * 0.36f).coerceIn(3.8f, 6.2f),
                     spacingPx = (widthPx * 1.3f).coerceIn(13f, 20f)
@@ -2258,11 +2354,12 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
     val anyVisible = buildCulledRoutePath(
         projector = projector,
         points = points,
-        startIndex = 0,
-        endIndex = points.lastIndex,
+        startIndex = safeStart,
+        endIndex = safeEnd,
         viewportW = size.width,
         viewportH = size.height,
-        outPath = fullPath
+        outPath = fullPath,
+        firstOverridePoint = overrideStart
     )
     if (!anyVisible) return
 
@@ -2291,11 +2388,11 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
         )
     } else {
         for (span in spans) {
-            val adjEnd = (span.endIndex - trimOffsetIdx)
-            if (adjEnd <= 0) continue
-            val start = (span.startIndex - trimOffsetIdx).coerceIn(0, points.lastIndex - 1)
-            val end = adjEnd.coerceIn(start + 1, points.lastIndex)
-            if (!buildCulledRoutePath(projector, points, start, end, size.width, size.height, segPath)) {
+            if (span.endIndex <= safeStart || span.startIndex >= safeEnd) continue
+            val start = span.startIndex.coerceIn(safeStart, safeEnd - 1)
+            val end = span.endIndex.coerceIn(start + 1, safeEnd)
+            val spanFirstOverride = if (start == safeStart) overrideStart else null
+            if (!buildCulledRoutePath(projector, points, start, end, size.width, size.height, segPath, spanFirstOverride)) {
                 continue
             }
             val (coreColor, edgeColor) = when (span.condition) {
@@ -2380,21 +2477,25 @@ private fun DrawScope.drawRealSaudi3DLandmarks(
     tiltDeg: Float,
     zoom: Double,
     language: AppLanguage,
-    labelPaint: Paint
+    labelPaint: Paint,
+    buffers: MapDrawBuffers
 ) {
-    if (zoom < 11.5) return
-    val tiltFactor = (tiltDeg / 55f).coerceIn(0.35f, 1.2f)
+    if (zoom < 10.6) return
+    val sinTiltScale = sin(Math.toRadians(tiltDeg.coerceIn(10f, 60f).toDouble())).toFloat()
 
     val visibleBuildings = SaudiAtlasData.buildings3D
-        .map { b -> b to projector.project(b.center) }
-        .filter { (_, pt) -> projector.isVisible(pt, 120f) }
+        .mapNotNull { b ->
+            val pt = projector.project(b.center)
+            if (projector.isVisible(pt, 160f)) b to pt else null
+        }
         .sortedBy { it.second.y }
 
     for ((b, baseCenter) in visibleBuildings) {
-        val mpp = projector.metersPerPixel(b.center.latitude).coerceAtLeast(0.5)
-        val halfW = ((b.widthMeters / mpp) * 0.45).toFloat().coerceIn(10f, 44f)
-        val halfD = ((b.depthMeters / mpp) * 0.32).toFloat().coerceIn(7f, 28f)
-        val heightPx = ((b.heightMeters / mpp) * 0.5 * tiltFactor).toFloat().coerceIn(18f, 130f)
+        val mpp = projector.metersPerPixel(b.center.latitude).coerceAtLeast(0.45)
+        val halfW = ((b.widthMeters / mpp) * 0.48).toFloat().coerceIn(11f, 50f)
+        val halfD = ((b.depthMeters / mpp) * 0.34).toFloat().coerceIn(8f, 32f)
+        val heightPx = ((b.heightMeters / mpp) * 0.72 * sinTiltScale).toFloat().coerceIn(16f, 175f)
+        val isEmeraldAccent = (b.accentColorHex and 0x00FFFFFFL) == 0x000B6B4FL
 
         val bFront = Offset(baseCenter.x, baseCenter.y + halfD)
         val bRight = Offset(baseCenter.x + halfW, baseCenter.y)
@@ -2407,29 +2508,88 @@ private fun DrawScope.drawRealSaudi3DLandmarks(
         val tBack = bBack + lift
         val tLeft = bLeft + lift
 
-        val leftWall = Path().apply {
+        // Soft cast shadow on satellite imagery / street ground
+        val shadowShiftX = heightPx * 0.28f
+        val shadowShiftY = heightPx * 0.10f
+        buffers.buildingShadowPath.apply {
+            rewind()
+            moveTo(bLeft.x, bLeft.y)
+            lineTo(bFront.x, bFront.y)
+            lineTo(bRight.x, bRight.y)
+            lineTo(bRight.x + shadowShiftX, bRight.y + shadowShiftY)
+            lineTo(bFront.x + shadowShiftX, bFront.y + shadowShiftY)
+            lineTo(bLeft.x + shadowShiftX * 0.4f, bLeft.y + shadowShiftY)
+            close()
+        }
+        drawPath(buffers.buildingShadowPath, Color.Black.copy(alpha = 0.22f))
+
+        // Shaded left architectural glass facade
+        val leftBaseColor = if (isEmeraldAccent) Color(0xFF1F3E48) else Color(0xFF42525E)
+        buffers.buildingLeftPath.apply {
+            rewind()
             moveTo(bLeft.x, bLeft.y); lineTo(bFront.x, bFront.y)
             lineTo(tFront.x, tFront.y); lineTo(tLeft.x, tLeft.y); close()
         }
-        drawPath(leftWall, Color(0xFFD5CEBE).copy(alpha = 0.86f))
+        drawPath(
+            buffers.buildingLeftPath,
+            Brush.verticalGradient(
+                colors = listOf(leftBaseColor.copy(alpha = 0.96f), Color(0xFF0E1B20).copy(alpha = 0.92f)),
+                startY = tLeft.y,
+                endY = bFront.y
+            )
+        )
 
-        val rightWall = Path().apply {
+        // Sunlit right glass/sandstone facade
+        val rightTopColor = if (isEmeraldAccent) Color(0xFF7CB8C8) else Color(0xFFE9DFC8)
+        val rightBotColor = if (isEmeraldAccent) Color(0xFF335B66) else Color(0xFFB5A482)
+        buffers.buildingRightPath.apply {
+            rewind()
             moveTo(bFront.x, bFront.y); lineTo(bRight.x, bRight.y)
             lineTo(tRight.x, tRight.y); lineTo(tFront.x, tFront.y); close()
         }
-        drawPath(rightWall, Color(0xFFE7E1D3).copy(alpha = 0.90f))
+        drawPath(
+            buffers.buildingRightPath,
+            Brush.verticalGradient(
+                colors = listOf(rightTopColor.copy(alpha = 0.96f), rightBotColor.copy(alpha = 0.92f)),
+                startY = tRight.y,
+                endY = bFront.y
+            )
+        )
 
-        val roof = Path().apply {
+        // Crisp architectural floor bands on mid/high-rise towers
+        if (heightPx > 45f) {
+            val bands = (heightPx / 16f).toInt().coerceIn(3, 9)
+            for (bi in 1 until bands) {
+                val frac = bi.toFloat() / bands
+                val ly = bLeft.y - heightPx * frac
+                val fy = bFront.y - heightPx * frac
+                val ry = bRight.y - heightPx * frac
+                drawLine(Color.White.copy(alpha = 0.22f), Offset(bLeft.x, ly), Offset(bFront.x, fy), strokeWidth = 1f)
+                drawLine(Color.White.copy(alpha = 0.30f), Offset(bFront.x, fy), Offset(bRight.x, ry), strokeWidth = 1f)
+            }
+        }
+
+        // Gold-trimmed roof cap
+        buffers.buildingRoofPath.apply {
+            rewind()
             moveTo(tBack.x, tBack.y); lineTo(tRight.x, tRight.y)
             lineTo(tFront.x, tFront.y); lineTo(tLeft.x, tLeft.y); close()
         }
-        drawPath(roof, Color(0xFFFAF7F0).copy(alpha = 0.94f))
-        drawPath(roof, SaudiGold.copy(alpha = 0.75f), style = Stroke(width = 1.5f))
+        drawPath(buffers.buildingRoofPath, Color(0xFFFAF7F0).copy(alpha = 0.95f))
+        drawPath(buffers.buildingRoofPath, SaudiGold.copy(alpha = 0.88f), style = Stroke(width = 1.6f))
 
-        if (b.nameEn.isNotBlank() && zoom >= 12.2) {
+        // Architectural spire / pinnacle on iconic skyscrapers >= 240 m
+        if (b.heightMeters >= 240.0) {
+            val roofCenter = Offset(baseCenter.x, baseCenter.y - heightPx)
+            val spireTop = Offset(roofCenter.x, roofCenter.y - (heightPx * 0.20f).coerceIn(10f, 34f))
+            drawLine(SaudiGoldBright, roofCenter, spireTop, strokeWidth = 2.6f, cap = StrokeCap.Round)
+            drawCircle(SaudiGoldBright, radius = 2.4f, center = spireTop)
+        }
+
+        if (b.nameEn.isNotBlank() && zoom >= 11.8) {
             drawIntoCanvas { canvas ->
                 val title = if (language == AppLanguage.ARABIC) b.nameAr else b.nameEn
-                canvas.nativeCanvas.drawText(title, tFront.x + 8f, tBack.y - 6f, labelPaint)
+                canvas.nativeCanvas.drawText(title, tFront.x + 8f, tBack.y - 8f, labelPaint)
             }
         }
     }
@@ -2437,17 +2597,20 @@ private fun DrawScope.drawRealSaudi3DLandmarks(
 
 /**
  * Draws Google Maps–style circular royal-blue walking dots (● ● ● ● ●) with crisp white halo
- * spaced uniformly in screen pixels along the walking geometry.
+ * spaced uniformly in screen pixels along the walking geometry (zero allocations!).
  */
 private fun DrawScope.drawWalkingDotsPolyline(
     projector: MapProjector,
     points: List<GeoPoint>,
+    startIndex: Int,
+    endIndex: Int,
+    firstOverridePoint: GeoPoint?,
     dotColor: Color,
     dotRadiusPx: Float,
     spacingPx: Float
 ) {
-    if (points.size < 2) return
-    var prev = projector.project(points.first())
+    if (endIndex <= startIndex || points.size < 2) return
+    var prev = projector.project(firstOverridePoint ?: points[startIndex])
     var carry = 0f
 
     if (projector.isVisible(prev, 60f)) {
@@ -2455,7 +2618,7 @@ private fun DrawScope.drawWalkingDotsPolyline(
         drawCircle(dotColor, radius = dotRadiusPx, center = prev)
     }
 
-    for (i in 1 until points.size) {
+    for (i in (startIndex + 1)..endIndex) {
         val curr = projector.project(points[i])
         val dx = curr.x - prev.x
         val dy = curr.y - prev.y
@@ -2487,7 +2650,8 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
     reports: List<CommunityReport>,
     pulse: Float,
     isNavigating: Boolean = false,
-    onRouteAlerts: List<RouteBoundAlert> = emptyList()
+    onRouteAlerts: List<RouteBoundAlert> = emptyList(),
+    buffers: MapDrawBuffers
 ) {
     // Active Navigation: strictly show ONLY snapped on-route alerts <= 600 m ahead,
     // seated directly INSIDE the blue/yellow/red route lane (ZERO off-route side-street cameras!).
@@ -2505,7 +2669,7 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
         for (cam in SaudiAtlasData.knownSpeedCameras) {
             val p = projector.project(cam.location)
             if (!projector.isVisible(p)) continue
-            drawRoadAlertBadge(p, HazardType.SPEED_CAMERA, pulse)
+            drawRoadAlertBadge(p, HazardType.SPEED_CAMERA, pulse, buffers)
         }
     }
 
@@ -2514,7 +2678,7 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
         if (report.isExpired(now)) continue
         val p = projector.project(GeoPoint(report.latitude, report.longitude))
         if (!projector.isVisible(p)) continue
-        drawRoadAlertBadge(p, report.type, pulse)
+        drawRoadAlertBadge(p, report.type, pulse, buffers)
     }
 }
 
@@ -2554,7 +2718,8 @@ private fun DrawScope.drawOnRouteAlertBubble(
 private fun DrawScope.drawRoadAlertBadge(
     roadAnchor: Offset,
     type: HazardType,
-    pulse: Float
+    pulse: Float,
+    buffers: MapDrawBuffers
 ) {
     val badgeColor = when (type) {
         HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B) // Crimson Red
@@ -2575,7 +2740,8 @@ private fun DrawScope.drawRoadAlertBadge(
     )
 
     // Sharp speech-bubble pointer tail shadow + white tail connecting bubble to exact road anchor
-    val tailShadow = Path().apply {
+    val tailShadow = buffers.alertTailShadowPath.apply {
+        rewind()
         moveTo(roadAnchor.x, roadAnchor.y + 2.5f)
         lineTo(bubbleCenter.x - 13f, bubbleCenter.y + 3f)
         lineTo(bubbleCenter.x - 1f, bubbleCenter.y + 15f)
@@ -2588,7 +2754,8 @@ private fun DrawScope.drawRoadAlertBadge(
         center = Offset(bubbleCenter.x, bubbleCenter.y + 2.5f)
     )
 
-    val pointerTail = Path().apply {
+    val pointerTail = buffers.alertTailPath.apply {
+        rewind()
         moveTo(roadAnchor.x, roadAnchor.y)
         lineTo(bubbleCenter.x - 14f, bubbleCenter.y + 2f)
         lineTo(bubbleCenter.x - 1f, bubbleCenter.y + 16f)
@@ -2728,7 +2895,8 @@ private fun DrawScope.drawSaudiDestinationPin(
     language: AppLanguage,
     dropBounce: Float,
     rippleFraction: Float,
-    labelPaint: Paint
+    labelPaint: Paint,
+    buffers: MapDrawBuffers
 ) {
     val ground = projector.project(place.location)
     if (!projector.isVisible(ground, 120f)) return
@@ -2744,7 +2912,8 @@ private fun DrawScope.drawSaudiDestinationPin(
     val liftY = dropBounce * 42f
     val headCenter = Offset(ground.x, ground.y - 31f - liftY)
 
-    val teardrop = Path().apply {
+    val teardrop = buffers.pinTeardropPath.apply {
+        rewind()
         moveTo(ground.x, ground.y - liftY)
         lineTo(headCenter.x - 14f, headCenter.y + 6f)
         lineTo(headCenter.x + 14f, headCenter.y + 6f)
@@ -2771,7 +2940,8 @@ private fun DrawScope.drawLiveGpsPuck(
     accuracyMeters: Float,
     headingDeg: Float,
     pulseFraction: Float,
-    is3D: Boolean
+    is3D: Boolean,
+    buffers: MapDrawBuffers
 ) {
     val center = projector.project(gpsPoint)
     if (!projector.isVisible(center, 120f)) return
@@ -2804,7 +2974,8 @@ private fun DrawScope.drawLiveGpsPuck(
         center.x + (cos(rad + spread) * coneLen).toFloat(),
         center.y + (sin(rad + spread) * coneLen).toFloat()
     )
-    val conePath = Path().apply {
+    val conePath = buffers.gpsConePath.apply {
+        rewind()
         moveTo(center.x, center.y)
         lineTo(leftPt.x, leftPt.y)
         lineTo(rightPt.x, rightPt.y)
