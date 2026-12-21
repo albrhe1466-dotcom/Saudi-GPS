@@ -17,11 +17,29 @@ import com.example.engine.TileCacheManager
 import com.example.model.*
 import kotlin.math.*
 
+internal fun selectCarMapLayer(realisticModeEnabled: Boolean): MapLayer =
+    if (realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD
+
+internal fun computeCarSpeedDisplay(
+    speedKmh: Float,
+    unit: DistanceUnit,
+    language: AppLanguage
+): Pair<Int, String> {
+    val raw = if (unit == DistanceUnit.MILES) speedKmh * 0.621371f else speedKmh
+    val value = raw.roundToInt().coerceAtLeast(0)
+    val unitLabel = when (unit) {
+        DistanceUnit.MILES -> if (language == AppLanguage.ARABIC) "ميل/س" else "mph"
+        DistanceUnit.KILOMETERS -> if (language == AppLanguage.ARABIC) "كم/س" else "km/h"
+    }
+    return value to unitLabel
+}
+
 /**
  * Hardware-accelerated Android Auto `SurfaceCallback` map renderer.
  *
- * - Strictly renders the clean Standard/Navigation street map (Realistic Satellite mode stays
- *   strictly in phone settings, never on the car display!).
+ * - Mirrors Phone Settings' Realistic Satellite Mode automatically on Android Auto (with instant
+ *   offline street fallback when satellite tiles aren't cached).
+ * - Renders a live circular Speedometer safely inside Android Auto's unobstructed `stableArea`.
  * - Works 100% offline using `saudi_offline_pack.pak` + disk tile cache + daylight/night vector grid.
  * - Zero per-frame object allocations in the draw loop using reusable Paint, Path, and RectF buffers.
  */
@@ -78,6 +96,25 @@ class SaudiCarMapRenderer(
     private val nightScrimPaint = Paint().apply {
         color = Color.argb(62, 10, 20, 18)
     }
+    private val speedShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(72, 0, 0, 0)
+    }
+    private val speedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val speedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4.5f
+    }
+    private val speedValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
+    private val speedUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
 
     private val routePath = Path()
     private val segPath = Path()
@@ -110,6 +147,11 @@ class SaudiCarMapRenderer(
                 }
             }
         }
+        tileCacheManager.warmLocalBackdrop(
+            center = if (followGps) newSnapshot.currentLocation else panCenter,
+            allowNetwork = isOnlineProvider(),
+            language = newSnapshot.language
+        )
         requestRedraw()
     }
 
@@ -142,6 +184,11 @@ class SaudiCarMapRenderer(
         surface = surfaceContainer.surface
         surfaceWidth = surfaceContainer.width
         surfaceHeight = surfaceContainer.height
+        tileCacheManager.warmLocalBackdrop(
+            center = if (followGps) snapshot.currentLocation else panCenter,
+            allowNetwork = isOnlineProvider(),
+            language = snapshot.language
+        )
         requestRedraw()
     }
 
@@ -245,8 +292,15 @@ class SaudiCarMapRenderer(
         val centerWy = GeoMath.latToWorldY(center.latitude, zoomLevel)
         val tileSizePx = 320.0
 
-        // 1. Clean Daylight / Night base background (NO satellite on car display!)
-        bgPaint.color = if (isDark) Color.parseColor("#182220") else Color.parseColor("#F3EFE6")
+        val isRealistic = snap.realisticModeEnabled
+        val highContrastLightText = isDark || isRealistic
+
+        // 1. Base background (mirrors Realistic Satellite Mode when enabled in Phone Settings)
+        bgPaint.color = when {
+            isRealistic -> Color.parseColor("#1A211C")
+            isDark -> Color.parseColor("#182220")
+            else -> Color.parseColor("#F3EFE6")
+        }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
         // Helper lambdas for fast zero-alloc Mercator projection
@@ -263,14 +317,21 @@ class SaudiCarMapRenderer(
         }
 
         // 2. Offline daylight vector street grid fallback (visible immediately before tiles arrive)
-        drawVectorGrid(canvas, center, isDark, ::projectX, ::projectY)
+        drawVectorGrid(canvas, center, highContrastLightText, ::projectX, ::projectY)
 
-        // 3. Strictly Standard Street Map tiles (never Satellite!)
-        val provider = tileCacheManager.providerForLayer(
-            layer = MapLayer.STANDARD,
+        // 3. Map tiles: Realistic Satellite (with offline Standard street fallback) OR Standard street map
+        val primaryLayer = selectCarMapLayer(isRealistic)
+        val primaryProvider = tileCacheManager.providerForLayer(
+            layer = primaryLayer,
             language = snap.language
         )
-        val tileZ = floor(zoomLevel).toInt().coerceIn(5, provider.maxZoom)
+        val streetFallbackProvider = if (isRealistic) {
+            tileCacheManager.providerForLayer(
+                layer = MapLayer.STANDARD,
+                language = snap.language
+            )
+        } else null
+        val tileZ = floor(zoomLevel).toInt().coerceIn(5, primaryProvider.maxZoom)
         val maxTile = (1 shl tileZ) - 1
         val scaleDiff = 2.0.pow(zoomLevel - tileZ)
         val spanPx = (scaleDiff * tileSizePx).toFloat()
@@ -286,12 +347,20 @@ class SaudiCarMapRenderer(
                 val tx = (anchorX + dx).coerceIn(0, maxTile)
                 val ty = (anchorY + dy).coerceIn(0, maxTile)
                 val resolved = tileCacheManager.getBestTileOrFallback(
-                    provider = provider,
+                    provider = primaryProvider,
                     z = tileZ,
                     x = tx,
                     y = ty,
                     allowNetwork = allowNet
-                ) ?: continue
+                ) ?: streetFallbackProvider?.let { fallbackProvider ->
+                    tileCacheManager.getBestTileOrFallback(
+                        provider = fallbackProvider,
+                        z = tileZ,
+                        x = tx,
+                        y = ty,
+                        allowNetwork = false
+                    )
+                } ?: continue
                 val left = (pivotX + (tx * scaleDiff - centerWx) * tileSizePx).toFloat()
                 val top = (pivotY + (ty * scaleDiff - centerWy) * tileSizePx).toFloat()
                 dstRect.set(left - 0.5f, top - 0.5f, left + spanPx + 0.5f, top + spanPx + 0.5f)
@@ -300,7 +369,7 @@ class SaudiCarMapRenderer(
         }
         canvas.restore()
 
-        if (isDark) {
+        if (isDark && !isRealistic) {
             canvas.drawRect(0f, 0f, w, h, nightScrimPaint)
         }
 
@@ -312,7 +381,7 @@ class SaudiCarMapRenderer(
 
         // 5. Saudi Vector POI Pinpoints (custom 2D vector icons — zero emojis!)
         if (!snap.isNavigating || zoomLevel >= 14.5) {
-            drawCarPois(canvas, snap, w, h, isDark, ::projectX, ::projectY)
+            drawCarPois(canvas, snap, w, h, highContrastLightText, ::projectX, ::projectY)
         }
 
         // 6. On-route Speed Cameras & Hazards
@@ -340,7 +409,7 @@ class SaudiCarMapRenderer(
             val px = projectX(pinTarget.location.latitude, pinTarget.location.longitude)
             val py = projectY(pinTarget.location.latitude, pinTarget.location.longitude)
             if (px in -60f..(w + 60f) && py in -60f..(h + 60f)) {
-                drawDestinationPin(canvas, px, py, pinTarget.displayName(snap.language), isDark)
+                drawDestinationPin(canvas, px, py, pinTarget.displayName(snap.language), highContrastLightText)
             }
         }
 
@@ -357,6 +426,65 @@ class SaudiCarMapRenderer(
             circleFillPaint.color = Color.parseColor("#1D74F5")
             canvas.drawCircle(gx, gy, 11f, circleFillPaint)
         }
+
+        // 9. Live Circular Speedometer safely inside Android Auto's unobstructed stableArea
+        drawCarSpeedometer(canvas, snap, w, h, isDark, isRealistic)
+    }
+
+    private fun drawCarSpeedometer(
+        canvas: Canvas,
+        snap: CarNavigationSnapshot,
+        w: Float,
+        h: Float,
+        isDark: Boolean,
+        isRealistic: Boolean
+    ) {
+        val safeLeft: Float
+        val safeRight: Float
+        val safeBottom: Float
+        val safe = stableArea?.takeIf { it.width() > 80 && it.height() > 80 }
+            ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
+        if (safe != null) {
+            safeLeft = safe.left.toFloat()
+            safeRight = safe.right.toFloat()
+            safeBottom = safe.bottom.toFloat()
+        } else {
+            safeLeft = 0f
+            safeRight = w
+            safeBottom = h
+        }
+
+        val radius = (min(w, h) * 0.095f).coerceIn(38f, 52f)
+        val rawCx = if (snap.language == AppLanguage.ARABIC) {
+            safeLeft + radius + 16f
+        } else {
+            safeRight - radius - 16f
+        }
+        val cx = rawCx.coerceIn(radius + 12f, (w - radius - 12f).coerceAtLeast(radius + 12f))
+        val cy = (safeBottom - radius - 16f).coerceIn(radius + 12f, (h - radius - 12f).coerceAtLeast(radius + 12f))
+
+        val (speedVal, unitText) = computeCarSpeedDisplay(snap.speedKmh, snap.distanceUnit, snap.language)
+        val hasActiveCamera = snap.onRouteAlerts.any { it.type == HazardType.SPEED_CAMERA }
+        val ringColor = when {
+            snap.speedKmh >= 125f || (hasActiveCamera && snap.speedKmh > 60f) -> Color.parseColor("#C93B2B")
+            snap.speedKmh >= 100f -> Color.parseColor("#D97724")
+            else -> Color.parseColor("#0A6B4F")
+        }
+
+        val darkDial = isDark || isRealistic
+        speedBgPaint.color = if (darkDial) Color.argb(238, 20, 35, 29) else Color.argb(244, 255, 254, 250)
+        speedRingPaint.color = ringColor
+        speedValuePaint.color = if (darkDial) Color.WHITE else Color.parseColor("#14231D")
+        speedUnitPaint.color = if (darkDial) Color.parseColor("#CBE0D6") else Color.parseColor("#4E5D57")
+
+        canvas.drawCircle(cx, cy + 3f, radius + 1f, speedShadowPaint)
+        canvas.drawCircle(cx, cy, radius, speedBgPaint)
+        canvas.drawCircle(cx, cy, radius - 2.2f, speedRingPaint)
+
+        speedValuePaint.textSize = radius * 0.68f
+        speedUnitPaint.textSize = radius * 0.30f
+        canvas.drawText(speedVal.toString(), cx, cy + radius * 0.14f, speedValuePaint)
+        canvas.drawText(unitText, cx, cy + radius * 0.50f, speedUnitPaint)
     }
 
     private fun drawVectorGrid(

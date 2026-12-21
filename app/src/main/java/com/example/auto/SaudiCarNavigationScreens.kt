@@ -408,7 +408,7 @@ class SaudiCarPlacePreviewScreen(
     }
 }
 
-private fun toCarDistance(meters: Double, unit: DistanceUnit): Distance {
+internal fun toCarDistance(meters: Double, unit: DistanceUnit): Distance {
     val safe = meters.coerceAtLeast(0.0)
     return if (unit == DistanceUnit.MILES) {
         val miles = safe / 1609.344
@@ -420,7 +420,7 @@ private fun toCarDistance(meters: Double, unit: DistanceUnit): Distance {
     }
 }
 
-private fun mapManeuver(type: ManeuverType): Maneuver {
+internal fun mapManeuver(type: ManeuverType): Maneuver {
     val code = when (type) {
         ManeuverType.DEPART -> Maneuver.TYPE_DEPART
         ManeuverType.STRAIGHT -> Maneuver.TYPE_STRAIGHT

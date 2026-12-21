@@ -681,6 +681,79 @@ class ExampleRobolectricTest {
 
         val carService = com.example.auto.SaudiCarAppService()
         assertNotNull(carService.createHostValidator())
+
+        val voiceNavIntent = android.content.Intent("androidx.car.app.action.NAVIGATE").apply {
+            data = android.net.Uri.parse("geo:24.7136,46.6753")
+            setPackage(pkgName)
+        }
+        val voiceNavServices = pm.queryIntentServices(voiceNavIntent, android.content.pm.PackageManager.GET_RESOLVED_FILTER)
+        assertTrue(
+            "SaudiCarAppService must handle androidx.car.app.action.NAVIGATE geo: voice intents",
+            voiceNavServices.any { it.serviceInfo.name.endsWith("SaudiCarAppService") }
+        )
+    }
+
+    @Test
+    fun `Android Auto speedometer formatting, Realistic Mode layer mirroring, and Dashboard Trip builder work accurately`() {
+        assertEquals(
+            85 to "كم/س",
+            com.example.auto.computeCarSpeedDisplay(
+                speedKmh = 84.6f,
+                unit = com.example.model.DistanceUnit.KILOMETERS,
+                language = com.example.model.AppLanguage.ARABIC
+            )
+        )
+        assertEquals(
+            62 to "mph",
+            com.example.auto.computeCarSpeedDisplay(
+                speedKmh = 100f,
+                unit = com.example.model.DistanceUnit.MILES,
+                language = com.example.model.AppLanguage.ENGLISH
+            )
+        )
+        assertEquals(com.example.model.MapLayer.SATELLITE, com.example.auto.selectCarMapLayer(true))
+        assertEquals(com.example.model.MapLayer.STANDARD, com.example.auto.selectCarMapLayer(false))
+
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val route = com.example.model.NavigationRoute(
+            id = "car_trip_test",
+            originName = "Start",
+            destination = dest,
+            geometry = listOf(com.example.model.GeoPoint(24.7136, 46.6753), dest.location),
+            steps = listOf(
+                com.example.model.RouteStep(
+                    instructionEn = "Continue straight",
+                    instructionAr = "استمر للأمام",
+                    roadNameEn = "King Fahd Rd",
+                    roadNameAr = "طريق الملك فهد",
+                    maneuver = com.example.model.ManeuverType.STRAIGHT,
+                    distanceMeters = 500.0,
+                    durationSeconds = 40.0,
+                    location = com.example.model.GeoPoint(24.7136, 46.6753)
+                )
+            ),
+            totalDistanceMeters = 500.0,
+            totalDurationSeconds = 40.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.OFFLINE_SAUDI_GRAPH
+        )
+        val activeSnap = com.example.auto.CarNavigationSnapshot(
+            language = com.example.model.AppLanguage.ARABIC,
+            isNavigating = true,
+            activeRoute = route,
+            currentStepIndex = 0,
+            remainingDistanceMeters = 500.0,
+            remainingDurationSeconds = 40.0,
+            distanceToNextStepMeters = 250.0,
+            speedKmh = 80f,
+            realisticModeEnabled = true
+        )
+        val trip = com.example.auto.buildCarTrip(activeSnap)
+        assertNotNull("Active navigation must produce a Dashboard Trip object", trip)
+        assertEquals(1, trip!!.destinations.size)
+        assertEquals(1, trip.steps.size)
+        assertEquals("طريق الملك فهد", trip.currentRoad?.toString())
     }
 
     @Test

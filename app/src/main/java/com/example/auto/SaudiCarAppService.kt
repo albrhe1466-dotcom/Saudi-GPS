@@ -6,7 +6,14 @@ import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.Session
+import androidx.car.app.model.CarColor
+import androidx.car.app.model.DateTimeWithZone
 import androidx.car.app.navigation.NavigationManager
+import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.Destination
+import androidx.car.app.navigation.model.Step
+import androidx.car.app.navigation.model.TravelEstimate
+import androidx.car.app.navigation.model.Trip
 import androidx.car.app.validation.HostValidator
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -20,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import java.util.TimeZone
+import kotlin.math.roundToLong
 
 /**
  * Real Android Auto Navigation App Service (`androidx.car.app.CarAppService`).
@@ -54,8 +63,62 @@ class SaudiCarSession : Session() {
             controller = it
             lifecycle.addObserver(it)
         }
+        ctrl.handleNavigationIntent(intent)
         return SaudiCarNavigationScreen(carContext, ctrl)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        controller?.handleNavigationIntent(intent)
+    }
+}
+
+internal fun buildCarTrip(snap: CarNavigationSnapshot): Trip? {
+    if (!snap.isNavigating) return null
+    val route = snap.activeRoute ?: return null
+    val lang = snap.language
+    val currentStepData = route.steps.getOrNull(snap.currentStepIndex)
+    val destination = Destination.Builder()
+        .setName(route.destination.displayName(lang))
+        .setAddress(route.destination.displaySubtitle(lang))
+        .build()
+
+    val etaSeconds = snap.remainingDurationSeconds.coerceAtLeast(30.0).roundToLong()
+    val arrivalMs = System.currentTimeMillis() + etaSeconds * 1000L
+    val tz = TimeZone.getDefault()
+
+    val destEstimate = TravelEstimate.Builder(
+        toCarDistance(snap.remainingDistanceMeters, snap.distanceUnit),
+        DateTimeWithZone.create(arrivalMs, tz)
+    )
+        .setRemainingTimeSeconds(etaSeconds)
+        .setRemainingTimeColor(CarColor.GREEN)
+        .build()
+
+    val stepDurationSec = currentStepData?.durationSeconds?.coerceAtLeast(5.0)?.roundToLong() ?: 15L
+    val stepEstimate = TravelEstimate.Builder(
+        toCarDistance(snap.distanceToNextStepMeters, snap.distanceUnit),
+        DateTimeWithZone.create(System.currentTimeMillis() + stepDurationSec * 1000L, tz)
+    )
+        .setRemainingTimeSeconds(stepDurationSec)
+        .build()
+
+    val carStep = Step.Builder(
+        currentStepData?.instruction(lang) ?: route.destination.displayName(lang)
+    )
+        .setManeuver(mapManeuver(currentStepData?.maneuver ?: ManeuverType.STRAIGHT))
+        .apply {
+            currentStepData?.roadName(lang)?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
+        }
+        .build()
+
+    val tripBuilder = Trip.Builder()
+        .addDestination(destination, destEstimate)
+        .addStep(carStep, stepEstimate)
+    currentStepData?.roadName(lang)?.takeIf { it.isNotBlank() }?.let {
+        tripBuilder.setCurrentRoad(it)
+    }
+    return tripBuilder.build()
 }
 
 /**
@@ -89,11 +152,24 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     private var lastRerouteMs = 0L
     private var navManagerStarted = false
     private var rerouteJob: Job? = null
+    private val navManagerCallback = object : NavigationManagerCallback {
+        override fun onStopNavigation() {
+            stopNavigation()
+        }
+
+        override fun onAutoDriveEnabled() {
+            // Live GPS stays primary on real devices; no-op satisfies Car App Library contract.
+        }
+    }
 
     override fun onCreate(owner: LifecycleOwner) {
         LocalStreetGraph.init(appContext)
         OfflineRouteCache.init(appContext)
         mapRenderer.attach()
+        runCatching {
+            carContext.getCarService(NavigationManager::class.java)
+                .setNavigationManagerCallback(navManagerCallback)
+        }
 
         scope.launch {
             connectivityObserver.isOnline.collect { online ->
@@ -108,10 +184,13 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
         }
         scope.launch {
             settingsStore.settingsFlow.collect { settings ->
-                _state.value = _state.value.copy(
+                val updated = _state.value.copy(
                     language = settings.language,
-                    distanceUnit = settings.distanceUnit
+                    distanceUnit = settings.distanceUnit,
+                    realisticModeEnabled = settings.realisticModeEnabled
                 )
+                _state.value = updated
+                mapRenderer.updateSnapshot(updated)
                 voiceEngine.configureVoice(settings.selectedVoiceId, settings.voiceStylePreset)
             }
         }
@@ -149,6 +228,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     override fun onDestroy(owner: LifecycleOwner) {
         rerouteJob?.cancel()
         stopNavigationManagerIfNeeded()
+        runCatching {
+            carContext.getCarService(NavigationManager::class.java).clearNavigationManagerCallback()
+        }
         locationEngine.stopTracking()
         connectivityObserver.unregister()
         voiceEngine.shutdown()
@@ -252,6 +334,58 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             }
         }
         mapRenderer.recenter()
+    }
+
+    fun handleNavigationIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action != CarContext.ACTION_NAVIGATE) return
+        val uri = intent.data ?: return
+        if (uri.scheme != "geo") return
+        val ssp = uri.schemeSpecificPart ?: return
+        val parts = ssp.split("?", limit = 2)
+        val coordsPart = parts[0].trim()
+        val queryPart = parts.getOrNull(1)
+            ?.split("&")
+            ?.firstOrNull { it.startsWith("q=") }
+            ?.removePrefix("q=")
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            ?.trim()
+
+        val latLon = coordsPart.split(",")
+        val lat = latLon.getOrNull(0)?.toDoubleOrNull()
+        val lon = latLon.getOrNull(1)?.toDoubleOrNull()
+        if (lat != null && lon != null && !(lat == 0.0 && lon == 0.0)) {
+            val point = GeoPoint(lat, lon)
+            val label = queryPart?.takeIf { it.isNotBlank() }
+                ?: if (_state.value.language == AppLanguage.ARABIC) "وجهة صوتية" else "Voice Destination"
+            val place = SaudiPlace(
+                id = "car_geo_${lat}_${lon}",
+                nameEn = label,
+                nameAr = label,
+                subtitleEn = "${"%.4f".format(lat)}, ${"%.4f".format(lon)}",
+                subtitleAr = "${"%.4f".format(lat)}, ${"%.4f".format(lon)}",
+                regionEn = "Saudi Arabia",
+                regionAr = "المملكة العربية السعودية",
+                category = PlaceCategory.DISTRICT,
+                location = point
+            )
+            startNavigationTo(place)
+        } else if (!queryPart.isNullOrBlank()) {
+            scope.launch {
+                val snap = _state.value
+                val match = searchEngine.searchCombined(
+                    query = queryPart,
+                    language = snap.language,
+                    allowOnline = isOnline,
+                    categoryFilter = null,
+                    cachedPlaces = snap.savedPlaces,
+                    biasLocation = snap.currentLocation
+                ).firstOrNull()
+                if (match != null) {
+                    startNavigationTo(match)
+                }
+            }
+        }
     }
 
     private fun handleAutonomousLocation(loc: GeoPoint, telemetry: GpsTelemetry) {
@@ -403,6 +537,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 if (!navManagerStarted) {
                     manager.navigationStarted()
                     navManagerStarted = true
+                }
+                buildCarTrip(snap)?.let { trip ->
+                    manager.updateTrip(trip)
                 }
             } else {
                 stopNavigationManagerIfNeeded()

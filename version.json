@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "6.0.6",
+  "versionCode": 15,
+  "versionName": "6.0.7",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إضافة زر «إعادة التمركز» الظاهر دائماً على الشريط الرئيسي لخرائط Android Auto وربطه مباشرةً بموقع GPS الحي (قبل وأثناء الملاحة).",
-  "notesEn": "Added an always-visible Arabic/English Recenter (إعادة التمركز) button directly on the main Android Auto ActionStrip synced to live GPS."
+  "notesAr": "إضافة عداد السرعة الدائري المباشر على Android Auto، ومزامنة الوضع الواقعي (الأقمار الصناعية) تلقائياً مع إعدادات الهاتف، ودعم Dashboard Trip وأوامر الصوت للملاحة.",
+  "notesEn": "Added live circular Speedometer on Android Auto, automatic Realistic Satellite Mode mirroring from Phone Settings, and full Dashboard Trip + voice NAVIGATE compliance."
 }
