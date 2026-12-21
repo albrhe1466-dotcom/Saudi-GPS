@@ -1,8 +1,8 @@
 {
-  "versionCode": 13,
-  "versionName": "6.0.5",
+  "versionCode": 14,
+  "versionName": "6.0.6",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إصلاح تعطل شاشة خرائط Android Auto (أزرار MapActionStrip بأيقونات فقط مع أيقونات احترافية واضحة وتوافق كامل مع قيود Google Car App Library).",
-  "notesEn": "Fixed Android Auto NavigationTemplate crash caught live in DHU (icon-only MapActionStrip with crisp 24dp vector icons and FLAG_PRIMARY background color compliance)."
+  "notesAr": "إضافة زر «إعادة التمركز» الظاهر دائماً على الشريط الرئيسي لخرائط Android Auto وربطه مباشرةً بموقع GPS الحي (قبل وأثناء الملاحة).",
+  "notesEn": "Added an always-visible Arabic/English Recenter (إعادة التمركز) button directly on the main Android Auto ActionStrip synced to live GPS."
 }

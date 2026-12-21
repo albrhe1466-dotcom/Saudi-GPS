@@ -276,6 +276,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         SaudiNavigationBridge.onCarToggleVoiceMute = {
             toggleNavigationVoiceMute()
         }
+        SaudiNavigationBridge.onCarRecenter = {
+            recenterOnGps()
+        }
         // Strictly off the UI main thread (Dispatchers.Default) so Android Auto & Home Widget
         // Binder IPC NEVER stalls map gestures or active 60fps driving!
         viewModelScope.launch(Dispatchers.Default) {
@@ -287,7 +290,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     CarNavigationSnapshot(
                         language = state.settings.language,
                         distanceUnit = state.settings.distanceUnit,
-                        currentLocation = state.navigationArrowLocation ?: _cameraState.value.center,
+                        currentLocation = state.navigationArrowLocation ?: state.gpsTelemetry.displayLocation ?: _cameraState.value.center,
                         headingDegrees = state.navigationArrowHeadingDeg,
                         speedKmh = state.gpsTelemetry.speedKmh ?: 0f,
                         isNavigating = session != null,
@@ -2209,6 +2212,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         SaudiNavigationBridge.isPhoneSessionAttached = false
+        SaudiNavigationBridge.onCarRecenter = null
         locationEngine.stopTracking()
         connectivityObserver.unregister()
         voiceEngine.shutdown()

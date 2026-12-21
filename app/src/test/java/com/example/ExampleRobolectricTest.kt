@@ -704,6 +704,28 @@ class ExampleRobolectricTest {
         )
         assertNotNull(idleTemplate.actionStrip)
         assertNotNull(idleTemplate.mapActionStrip)
+        assertEquals(4, idleTemplate.actionStrip!!.actions.size)
+        assertTrue(
+            "Idle Arabic actionStrip must show إعادة التمركز button",
+            idleTemplate.actionStrip!!.actions.any { it.title?.toString() == "إعادة التمركز" }
+        )
+
+        val idleEnTemplate = com.example.auto.buildNavigationTemplate(
+            context = context,
+            carAppApiLevel = 7,
+            snap = idleSnap.copy(language = com.example.model.AppLanguage.ENGLISH),
+            onSearch = {},
+            onSaved = {},
+            onToggleMute = {},
+            onStop = {},
+            onZoomIn = {},
+            onZoomOut = {},
+            onRecenter = {}
+        )
+        assertTrue(
+            "Idle English actionStrip must show Recenter button",
+            idleEnTemplate.actionStrip!!.actions.any { it.title?.toString() == "Recenter" }
+        )
 
         val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
         val route = com.example.model.NavigationRoute(
@@ -752,7 +774,19 @@ class ExampleRobolectricTest {
         assertNotNull(activeTemplate.navigationInfo)
         assertNotNull(activeTemplate.destinationTravelEstimate)
         assertEquals(4, activeTemplate.actionStrip!!.actions.size)
+        assertTrue(
+            "Active Arabic actionStrip must show إيقاف button",
+            activeTemplate.actionStrip!!.actions.any { it.title?.toString() == "إيقاف" }
+        )
+        assertTrue(
+            "Active Arabic actionStrip must show إعادة التمركز button",
+            activeTemplate.actionStrip!!.actions.any { it.title?.toString() == "إعادة التمركز" }
+        )
         assertEquals(4, activeTemplate.mapActionStrip!!.actions.size)
+        assertTrue(
+            "MapActionStrip actions must remain strictly icon-only",
+            activeTemplate.mapActionStrip!!.actions.all { it.title?.toString().isNullOrEmpty() }
+        )
     }
 
     @Test

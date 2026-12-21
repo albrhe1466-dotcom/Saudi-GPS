@@ -49,6 +49,9 @@ object SaudiNavigationBridge {
     @Volatile
     var onCarToggleVoiceMute: (() -> Unit)? = null
 
+    @Volatile
+    var onCarRecenter: (() -> Unit)? = null
+
     fun publish(snapshot: CarNavigationSnapshot) {
         _snapshot.value = snapshot
     }
@@ -67,5 +70,9 @@ object SaudiNavigationBridge {
 
     fun requestToggleVoiceMute() {
         onCarToggleVoiceMute?.invoke()
+    }
+
+    fun requestRecenter() {
+        onCarRecenter?.invoke()
     }
 }

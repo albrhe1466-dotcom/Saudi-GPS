@@ -65,7 +65,7 @@ class SaudiCarNavigationScreen(
             onStop = { controller.stopNavigation() },
             onZoomIn = { controller.mapRenderer.zoomBy(0.8) },
             onZoomOut = { controller.mapRenderer.zoomBy(-0.8) },
-            onRecenter = { controller.mapRenderer.recenter() }
+            onRecenter = { controller.recenterMap() }
         )
     }
 }
@@ -84,43 +84,66 @@ internal fun buildNavigationTemplate(
 ): NavigationTemplate {
     val isAr = snap.language == AppLanguage.ARABIC
     val actionStripBuilder = ActionStrip.Builder()
-        .addAction(
-            Action.Builder()
-                .setIcon(carIcon(context, R.drawable.ic_car_search))
-                .setTitle(if (isAr) "بحث" else "Search")
-                .setOnClickListener { onSearch() }
-                .build()
-        )
-        .addAction(
-            Action.Builder()
-                .setIcon(carIcon(context, R.drawable.ic_car_saved))
-                .setTitle(if (isAr) "المحفوظة" else "Saved")
-                .setOnClickListener { onSaved() }
-                .build()
-        )
-        .addAction(
-            Action.Builder()
-                .setIcon(
-                    carIcon(
-                        context,
-                        if (snap.isVoiceMuted) R.drawable.ic_car_volume_off else R.drawable.ic_car_volume_on
-                    )
-                )
-                .setOnClickListener { onToggleMute() }
-                .build()
-        )
-
     if (snap.isNavigating) {
-        actionStripBuilder.addAction(
-            Action.Builder()
-                .setIcon(carIcon(context, R.drawable.ic_car_stop))
-                .setTitle(if (isAr) "إيقاف" else "Stop")
-                .setFlags(Action.FLAG_PRIMARY)
-                .setBackgroundColor(CarColor.RED)
-                .setOnClickListener { onStop() }
-                .build()
-        )
+        actionStripBuilder
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_stop))
+                    .setTitle(if (isAr) "إيقاف" else "Stop")
+                    .setFlags(Action.FLAG_PRIMARY)
+                    .setBackgroundColor(CarColor.RED)
+                    .setOnClickListener { onStop() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
+                    .setTitle(if (isAr) "إعادة التمركز" else "Recenter")
+                    .setOnClickListener { onRecenter() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_search))
+                    .setTitle(if (isAr) "بحث" else "Search")
+                    .setOnClickListener { onSearch() }
+                    .build()
+            )
+    } else {
+        actionStripBuilder
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_search))
+                    .setTitle(if (isAr) "بحث" else "Search")
+                    .setOnClickListener { onSearch() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_saved))
+                    .setTitle(if (isAr) "المحفوظة" else "Saved")
+                    .setOnClickListener { onSaved() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
+                    .setTitle(if (isAr) "إعادة التمركز" else "Recenter")
+                    .setOnClickListener { onRecenter() }
+                    .build()
+            )
     }
+    actionStripBuilder.addAction(
+        Action.Builder()
+            .setIcon(
+                carIcon(
+                    context,
+                    if (snap.isVoiceMuted) R.drawable.ic_car_volume_off else R.drawable.ic_car_volume_on
+                )
+            )
+            .setOnClickListener { onToggleMute() }
+            .build()
+    )
 
     val builder = NavigationTemplate.Builder()
         .setActionStrip(actionStripBuilder.build())

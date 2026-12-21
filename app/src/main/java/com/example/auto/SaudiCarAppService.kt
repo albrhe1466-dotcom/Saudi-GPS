@@ -239,6 +239,21 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
         _state.value = _state.value.copy(isVoiceMuted = !_state.value.isVoiceMuted)
     }
 
+    fun recenterMap() {
+        if (SaudiNavigationBridge.isPhoneSessionAttached && SaudiNavigationBridge.onCarRecenter != null) {
+            SaudiNavigationBridge.requestRecenter()
+        } else {
+            val liveLoc = locationEngine.telemetry.value.displayLocation
+                ?.takeIf { GeoMath.isInsideSaudiArabia(it) }
+            if (liveLoc != null) {
+                val updated = _state.value.copy(currentLocation = liveLoc)
+                _state.value = updated
+                mapRenderer.updateSnapshot(updated)
+            }
+        }
+        mapRenderer.recenter()
+    }
+
     private fun handleAutonomousLocation(loc: GeoPoint, telemetry: GpsTelemetry) {
         val snap = _state.value
         val speedKmh = telemetry.speedKmh ?: 0f
