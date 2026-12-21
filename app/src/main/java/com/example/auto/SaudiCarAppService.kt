@@ -30,8 +30,18 @@ import kotlinx.coroutines.flow.first
  */
 class SaudiCarAppService : CarAppService() {
 
-    override fun createHostValidator(): HostValidator =
-        HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+    override fun createHostValidator(): HostValidator {
+        return runCatching {
+            val isDebuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            if (isDebuggable) {
+                HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+            } else {
+                HostValidator.Builder(applicationContext)
+                    .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+                    .build()
+            }
+        }.getOrDefault(HostValidator.ALLOW_ALL_HOSTS_VALIDATOR)
+    }
 
     override fun onCreateSession(): Session = SaudiCarSession()
 }

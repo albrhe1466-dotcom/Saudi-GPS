@@ -674,7 +674,10 @@ class ExampleRobolectricTest {
         val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
         assertTrue(perms.contains("androidx.car.app.NAVIGATION_TEMPLATES"))
         assertTrue(perms.contains("androidx.car.app.ACCESS_SURFACE"))
-        assertTrue(perms.contains("androidx.car.app.MAP_TEMPLATES"))
+        assertFalse(
+            "Navigation apps must NOT mix MAP_TEMPLATES with NAVIGATION_TEMPLATES",
+            perms.contains("androidx.car.app.MAP_TEMPLATES")
+        )
 
         val carService = com.example.auto.SaudiCarAppService()
         assertNotNull(carService.createHostValidator())

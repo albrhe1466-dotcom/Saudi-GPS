@@ -18,10 +18,9 @@
     <!-- Camera for Real Life Mode C (AR Walking Navigation) -->
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- Android Auto Real Navigation App Permissions (Map Surface + Navigation/Map Templates) -->
+    <!-- Android Auto Real Navigation App Permissions (Map Surface + Navigation Templates ONLY — never mix MAP_TEMPLATES!) -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
-    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -62,7 +61,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.CAR_LAUNCHER" />
             </intent-filter>
 
             <!-- External Google Assistant / Gemini voice launch & map/navigation deep links -->
