@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.3" else "Settings & GPS Diagnostics • Version 6.0.3",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.4" else "Settings & GPS Diagnostics • Version 6.0.4",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -490,11 +490,11 @@ fun SettingsScreen(
                 title = if (isAr) "شاشة السيارة (Android Auto)" else "Car Display (Android Auto)"
             ) {
                 ProviderStatusRow(
-                    name = if (isAr) "خدمة شاشة السيارة المجانية نشطة (Unknown sources)" else "Free Android Auto Car Companion Ready",
+                    name = if (isAr) "خرائط ملاحة حقيقية متوافقة مع Android Auto" else "Play-Compliant Android Auto Navigation App",
                     status = if (isAr) {
-                        "1. افتح وضع المطور في Android Auto (اضغط الإصدار 10 مرات).\n2. فعّل «مصادر غير معروفة» واضبط «وضع التطبيق» على «مطوّر».\n3. افتح جي بي إس السعودي مرة واحدة ثم اختره في تخصيص المشغّل — مجاني 100% دون الحاجة لحساب Google Play مدفوع."
+                        "• تم إزالة مشغّل الوسائط نهائياً — التطبيق الآن خريطة ملاحة حقيقية (CarAppService) مثل Google Maps و Waze مع بحث صوتي.\n• لظهور تطبيقات خرائط الملاحة الحقيقية على شاشة السيارة، تتطلب جوجل التثبيت عبر Google Play (مثل Internal App Sharing أو Internal Testing أو المتجر).\n• الوضع الواقعي بالأقمار الصناعية متاح على شاشة الهاتف فقط."
                     } else {
-                        "1. Unlock Developer Mode in Android Auto (tap Version 10 times).\n2. Enable Unknown sources AND set Application Mode to Developer.\n3. Open Saudi GPS once, then check it in Customize Launcher — 100% free with zero Play Console fee."
+                        "• Media/Podcast mode is permanently removed — this is strictly a real Navigation Map app (CarAppService) like Google Maps & Waze with voice search.\n• Google requires real Android Auto Navigation Map apps to be installed through Google Play (Internal App Sharing, Internal Testing, or Play Store) to appear on real car screens.\n• Realistic satellite mode stays strictly on phone settings."
                     }
                 )
             }
