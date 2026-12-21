@@ -1297,19 +1297,21 @@ private fun DrawScope.drawSaudiMapPois(
 
     val drawnPositions = mutableListOf<Offset>()
     val minSpacingPx = when {
-        activeCategoryFilter != null -> 46f
-        projector.zoom >= 16.0 -> 48f
-        projector.zoom >= 14.5 -> 60f
-        projector.zoom >= 12.5 -> 76f
+        activeCategoryFilter != null -> 44f
+        projector.zoom >= 16.0 -> 38f
+        projector.zoom >= 14.5 -> 48f
+        projector.zoom >= 12.5 -> 72f
         else -> 94f
     }
 
     for (poi in candidates) {
         if (poi.id == selectedPlaceId) continue
-        // Hide ultra-dense bus stops / tiny groceries until zoomed to neighborhood scale unless filtered
+        // Show nearby coffee shops & convenience stores earlier at neighborhood zoom!
         if (activeCategoryFilter == null) {
-            if ((poi.category == PlaceCategory.BUS_STOP || poi.category == PlaceCategory.GROCERY) && projector.zoom < 14.2) continue
-            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.CAFE || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 13.0) continue
+            if (poi.category == PlaceCategory.BUS_STOP && projector.zoom < 14.2) continue
+            if (poi.category == PlaceCategory.GROCERY && projector.zoom < 13.4) continue
+            if (poi.category == PlaceCategory.CAFE && projector.zoom < 12.6) continue
+            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 13.0) continue
         }
 
         val ground = projector.project(poi.location)

@@ -47,6 +47,7 @@ data class SaudiGpsUiState(
     val isPickingOriginOnMap: Boolean = false,
     val activePoiCategoryFilter: PlaceCategory? = null,
     val selectedPlace: SaudiPlace? = null,
+    val selectedPlacePhotos: List<PlacePhoto> = emptyList(),
     val destinationPlace: SaudiPlace? = null,
     val routeOptions: RouteOptions = RouteOptions(transportMode = TransportMode.DRIVING),
     val calculatedRoutes: List<NavigationRoute> = emptyList(),
@@ -168,6 +169,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private val searchEngine = SaudiPlaceSearchEngine()
     private val trafficEngine = LiveTrafficEngine()
     private val livePoiEngine = LiveNeighborhoodPoiEngine(application)
+    private val placePhotoEngine = PlacePhotoEngine(application)
     private val voiceEngine = VoiceGuidanceEngine(application)
     private val connectivityObserver = ConnectivityObserver(application)
 
@@ -183,6 +185,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     val cameraState: StateFlow<MapCameraState> = _cameraState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var photoFetchJob: Job? = null
     private var rerouteJob: Job? = null
     private var navProgressJob: Job? = null
     private var arrivalCloseJob: Job? = null
@@ -709,6 +712,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 routeError = null
             )
         }
+        loadPhotosForPlace(place)
     }
 
     // === CUSTOM SAUDI START ORIGIN PICKER ===
@@ -788,6 +792,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 routeError = null
             )
         }
+        loadPhotosForPlace(pinPlace)
     }
 
     fun focusOnPlace(place: SaudiPlace, zoom: Double = 15.2, switchToMap: Boolean = false) {
@@ -806,16 +811,39 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentSection = if (switchToMap) MainSection.MAP else state.currentSection
             )
         }
+        loadPhotosForPlace(place)
     }
 
     fun clearSelectedPinAndRoute() {
+        photoFetchJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedPlace = null,
+                selectedPlacePhotos = emptyList(),
                 destinationPlace = null,
                 calculatedRoutes = emptyList(),
                 routeError = null
             )
+        }
+    }
+
+    private fun loadPhotosForPlace(place: SaudiPlace) {
+        val currentSelectedId = _uiState.value.selectedPlace?.id
+        val currentDestId = _uiState.value.destinationPlace?.id
+        val keepExisting = _uiState.value.selectedPlacePhotos.isNotEmpty() &&
+            (currentSelectedId == place.id || currentDestId == place.id)
+        if (!keepExisting) {
+            _uiState.update { it.copy(selectedPlacePhotos = emptyList()) }
+        }
+        photoFetchJob?.cancel()
+        photoFetchJob = viewModelScope.launch {
+            val photos = runCatching {
+                placePhotoEngine.fetchPhotosForPlace(place, _uiState.value.isEffectivelyOnline)
+            }.getOrDefault(emptyList())
+            val stateNow = _uiState.value
+            if (stateNow.selectedPlace?.id == place.id || stateNow.destinationPlace?.id == place.id) {
+                _uiState.update { it.copy(selectedPlacePhotos = photos) }
+            }
         }
     }
 
@@ -963,6 +991,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentSection = if (switchToMap) MainSection.MAP else it.currentSection
             )
         }
+        loadPhotosForPlace(destination)
         calculateCurrentRoutes()
     }
 
@@ -1223,6 +1252,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 activeSession = null,
+                selectedPlacePhotos = emptyList(),
                 activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD,
                 show3DBuildings = it.settings.realisticModeEnabled
             )
@@ -1945,6 +1975,27 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteSavedPlace(id: String) {
         viewModelScope.launch { database.savedPlaceDao().deleteById(id) }
+    }
+
+    fun renameSavedPlace(id: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        viewModelScope.launch {
+            database.savedPlaceDao().renameById(id, trimmed)
+            _uiState.update { state ->
+                val updatedSelected = state.selectedPlace?.let {
+                    if (it.id == id) it.copy(nameEn = trimmed, nameAr = trimmed) else it
+                }
+                val updatedDest = state.destinationPlace?.let {
+                    if (it.id == id) it.copy(nameEn = trimmed, nameAr = trimmed) else it
+                }
+                state.copy(selectedPlace = updatedSelected, destinationPlace = updatedDest)
+            }
+            showSnackbar(
+                if (isAr) "تم تعديل الاسم إلى $trimmed" else "Renamed to $trimmed"
+            )
+        }
     }
 
     fun downloadOfflineRegion(pack: OfflineRegionPack) {

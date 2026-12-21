@@ -116,6 +116,7 @@ fun HomeScreen(
     onToggleVoiceMute: () -> Unit,
     onPreviewStep: (Int) -> Unit,
     onToggleSavePlace: (SaudiPlace) -> Unit,
+    onRenameSavedPlace: (id: String, newName: String) -> Unit = { _, _ -> },
     onSelectLayer: (MapLayer) -> Unit,
     onToggle3D: () -> Unit,
     onToggleTraffic: () -> Unit,
@@ -809,7 +810,18 @@ fun HomeScreen(
                 .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
             uiState.selectedPlace?.let { pin ->
-                val isSaved = uiState.savedPlaces.any { it.id == pin.id }
+                val savedMatch = uiState.savedPlaces.firstOrNull { it.id == pin.id }
+                val isSaved = savedMatch != null
+                var showRenamePinDialog by remember(pin.id) { mutableStateOf(false) }
+                var renamePinText by remember(pin.id, savedMatch?.nameEn, savedMatch?.nameAr) {
+                    mutableStateOf(
+                        savedMatch?.let { if (isAr) it.nameAr else it.nameEn }
+                            ?: pin.displayName(uiState.settings.language)
+                    )
+                }
+                val displayTitle = savedMatch?.let {
+                    SaudiLanguagePurifier.purify(if (isAr) it.nameAr else it.nameEn, uiState.settings.language)
+                } ?: pin.displayName(uiState.settings.language)
                 val distStr = GeoMath.formatDistance(
                     GeoMath.distanceMeters(uiState.effectiveOriginPoint, pin.location),
                     uiState.settings.distanceUnit,
@@ -846,7 +858,7 @@ fun HomeScreen(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = pin.displayName(uiState.settings.language),
+                                    text = displayTitle,
                                     style = MaterialTheme.typography.titleLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -878,9 +890,28 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                            if (savedMatch != null) {
+                                IconButton(
+                                    onClick = { showRenamePinDialog = true },
+                                    modifier = Modifier.testTag("pin_rename_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = if (isAr) "إعادة التسمية" else "Rename saved place",
+                                        tint = RoyalEmerald
+                                    )
+                                }
+                            }
                             IconButton(onClick = onClearSelectedPin) {
                                 Icon(Icons.Default.Close, contentDescription = "Dismiss pin", tint = TextSecondary)
                             }
+                        }
+                        if (uiState.selectedPlacePhotos.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            DestinationPhotosGallery(
+                                photos = uiState.selectedPlacePhotos,
+                                language = uiState.settings.language
+                            )
                         }
                         Spacer(Modifier.height(14.dp))
                         Row(
@@ -916,6 +947,65 @@ fun HomeScreen(
                                         tint = if (isSaved) SaudiGold else TextPrimary,
                                         modifier = Modifier.size(22.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showRenamePinDialog && savedMatch != null) {
+                    androidx.compose.ui.window.Dialog(
+                        onDismissRequest = { showRenamePinDialog = false },
+                        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Surface(
+                            color = CharcoalSurface,
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.2.dp, SaudiGoldBorder),
+                            shadowElevation = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth(0.90f)
+                                .testTag("rename_saved_dialog")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "تعديل اسم الموقع المحفوظ" else "Rename Saved Place",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                OutlinedTextField(
+                                    value = renamePinText,
+                                    onValueChange = { renamePinText = it },
+                                    label = { Text(if (isAr) "الاسم الجديد" else "New Name") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("rename_saved_input")
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { showRenamePinDialog = false }) {
+                                        Text(if (isAr) "إلغاء" else "Cancel", color = TextSecondary)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        onClick = {
+                                            if (renamePinText.isNotBlank()) {
+                                                onRenameSavedPlace(savedMatch.id, renamePinText.trim())
+                                            }
+                                            showRenamePinDialog = false
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.testTag("rename_saved_confirm")
+                                    ) {
+                                        Text(if (isAr) "حفظ" else "Save", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -1188,6 +1278,13 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+
+                        // Verified 3–4 Real Destination Photos right below ETA minutes!
+                        DestinationPhotosGallery(
+                            photos = uiState.selectedPlacePhotos,
+                            language = uiState.settings.language,
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
                         Button(
                             onClick = onStartNavigation,

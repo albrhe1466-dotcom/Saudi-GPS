@@ -142,19 +142,40 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("reallife_tilt_slider").assertIsDisplayed()
 
-        // 6. Saved & Offline Regions tab: 4 quick slots + bottom-right '+' Pin-on-Map modal
+        // 6. Saved & Offline Regions tab: clean empty state (NO 4 slot widgets!) + '+' pin + top-right pencil rename
         composeRule.onNodeWithTag("nav_tab_saved").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("saved_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_slot_home").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_slot_work").assertIsDisplayed()
+        composeRule.onNodeWithTag("saved_slot_home").assertDoesNotExist()
+        composeRule.onNodeWithTag("saved_slot_work").assertDoesNotExist()
+        composeRule.onNodeWithTag("saved_slot_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("saved_slot_4").assertDoesNotExist()
+        composeRule.onNodeWithTag("saved_empty_state").assertIsDisplayed()
         composeRule.onNodeWithTag("saved_add_fab").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("saved_pin_modal").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_pin_name_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_pin_done_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("saved_pin_cancel_button").performClick()
+        composeRule.onNodeWithTag("saved_pin_name_input").performTextReplacement("فيلا النرجس")
+        composeRule.onNodeWithTag("saved_pin_done_button").performClick()
         composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("فيلا النرجس").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(
+            SemanticsMatcher("Saved rename pencil button") { node ->
+                node.config.contains(androidx.compose.ui.semantics.SemanticsProperties.TestTag) &&
+                    node.config[androidx.compose.ui.semantics.SemanticsProperties.TestTag]
+                        .startsWith("saved_rename_button_")
+            }
+        ).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rename_saved_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("rename_saved_input").performTextReplacement("منزلي الجديد")
+        composeRule.onNodeWithTag("rename_saved_confirm").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("منزلي الجديد").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("منزلي الجديد").assertIsDisplayed()
         composeRule.onNodeWithTag("saved_tab_1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offline_regions_list").assertIsDisplayed()

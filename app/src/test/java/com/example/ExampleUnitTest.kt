@@ -760,6 +760,132 @@ class SaudiGpsCoreUnitTest {
             primary.steps.size >= 3
         )
     }
+
+    @Test
+    fun `PlacePhotoEngine rejects plants, logos, maps, and wrong malls while deduplicating bilingual filenames`() {
+        val pe = com.example.engine.PlacePhotoEngine.Companion
+        // Al Nakheel Mall: reject date palms / wrong malls, accept genuine Nakheel Mall
+        assertFalse(
+            "Must reject plant/date palm photo for mall",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Date palm plant.jpg", "botany flora", "Al Nakheel Mall Riyadh", "النخيل مول الرياض", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            "Must reject Phoenix dactylifera for mall",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Phoenix_dactylifera_riyadh.jpg", "", "Al Nakheel Mall Riyadh", "النخيل مول الرياض", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            "Must reject unrelated Marina Mall",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "The Marina Mall.jpg", "", "Al Nakheel Mall Riyadh", "النخيل مول الرياض", PlaceCategory.MALL
+            )
+        )
+        assertTrue(
+            "Must accept real Nakheel Mall photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Nakheel-Mall3.jpg", "riyadh shopping", "Al Nakheel Mall Riyadh", "النخيل مول الرياض", PlaceCategory.MALL
+            )
+        )
+
+        // Riyadh Park Mall: reject Holland Park / Mall of the North / potted plants, accept Riyadh Park Mall
+        assertFalse(
+            "Must reject Holland Park",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Holland-Park.jpg", "", "Riyadh Park Mall", "الرياض بارك مول", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            "Must reject Mall of the North",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Mall of the North, Polokwane.jpg", "", "Riyadh Park Mall", "الرياض بارك مول", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            "Must reject potted plant",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Green potted plant in Riyadh Park.jpg", "", "Riyadh Park Mall", "الرياض بارك مول", PlaceCategory.MALL
+            )
+        )
+        assertTrue(
+            "Must accept real Riyadh Park mall photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Riyadh Park mall West Elm.jpg", "", "Riyadh Park Mall", "الرياض بارك مول", PlaceCategory.MALL
+            )
+        )
+
+        // Kingdom Centre Mall: reject lists, maps, SVG logos, accept real Kingdom Centre photo
+        assertFalse(
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "List of shopping centres in the United Kingdom", "", "Kingdom Centre Mall", "مول برج المملكة", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "خريطة مدينة عمان.png", "", "Kingdom Centre Mall", "مول برج المملكة", PlaceCategory.MALL
+            )
+        )
+        assertFalse(
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Kingdom logo.svg", "", "Kingdom Centre Mall", "مول برج المملكة", PlaceCategory.MALL
+            )
+        )
+        assertTrue(
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Kingdom Centre Riyadh 2024.jpeg", "", "Kingdom Centre Mall", "مول برج المملكة", PlaceCategory.MALL
+            )
+        )
+
+        // Bilingual deduplication stem check
+        assertEquals(
+            com.example.engine.PlacePhotoEngine.normalizedFileStem("File:Red Sea Mall2.JPG"),
+            com.example.engine.PlacePhotoEngine.normalizedFileStem("ملف:Red Sea Mall2.JPG")
+        )
+        assertNotNull(pe)
+    }
+
+    @Test
+    fun `LiveNeighborhoodPoiEngine detects local Saudi coffee shops, convenience stores, and OSM tags accurately`() {
+        val brandCases = listOf(
+            ("Coffee Shop" to "عنوان القهوة") to PlaceCategory.CAFE,
+            ("Cafe" to "غلوريا جينز") to PlaceCategory.CAFE,
+            ("Coffee Shop" to "مزاج مغربي") to PlaceCategory.CAFE,
+            ("Coffee Shop" to "كيف الراس") to PlaceCategory.CAFE,
+            ("Roastery" to "محمصة خطوة جمل") to PlaceCategory.CAFE,
+            ("Convenience Store" to "ميد") to PlaceCategory.GROCERY,
+            ("Grocery" to "بندتي") to PlaceCategory.GROCERY,
+            ("Convenience Store" to "نخلة ساسكو") to PlaceCategory.GROCERY,
+            ("Market" to "تموينات بركان النرجس") to PlaceCategory.GROCERY,
+            ("Grocery" to "دار الأخوة للخضار والفواكه والتمور") to PlaceCategory.GROCERY
+        )
+        for ((input, expected) in brandCases) {
+            assertEquals(
+                "Mismatch for (${input.first}, ${input.second})",
+                expected,
+                com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory(input.first, input.second)
+            )
+        }
+
+        // OSM tag classifier checks
+        assertEquals(
+            PlaceCategory.CAFE,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("cafe", "", "", "", "اوكاوا")
+        )
+        assertEquals(
+            PlaceCategory.GROCERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "convenience", "", "", "ميد")
+        )
+        assertEquals(
+            PlaceCategory.GROCERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "supermarket", "", "", "تموينات بركان النرجس")
+        )
+        assertEquals(
+            PlaceCategory.PHARMACY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("pharmacy", "", "", "", "صيدلية النهدي")
+        )
+    }
 }
 
 

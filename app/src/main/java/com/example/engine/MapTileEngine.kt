@@ -173,7 +173,7 @@ class TileCacheManager(context: Context) {
         .readTimeout(7, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS/5.0.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
                 .header("Accept", "image/png,image/webp,image/jpeg,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)

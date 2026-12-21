@@ -195,7 +195,7 @@ object LocalStreetGraph {
         )
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/5.0.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .header("Accept", "application/json")
             .build()
 

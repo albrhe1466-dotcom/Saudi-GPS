@@ -153,6 +153,9 @@ interface SavedPlaceDao {
 
     @Query("DELETE FROM saved_places WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("UPDATE saved_places SET nameEn = :newName, nameAr = :newName WHERE id = :id")
+    suspend fun renameById(id: String, newName: String)
 }
 
 @Dao

@@ -70,11 +70,12 @@ class LiveNeighborhoodPoiEngine(context: Context) {
             val extent = "$minLon,$minLat,$maxLon,$maxLat"
             val langCode = if (language == AppLanguage.ARABIC) "AR" else "EN"
 
-            val (batch1, batch2) = coroutineScope {
+            val (batch1, batch2, batch3, batch4) = coroutineScope {
+                // Dedicated Batch 1: Coffee Shops & Convenience/Grocery (never starved by restaurants!)
                 val b1 = async {
                     runCatching {
                         queryArcGisCategories(
-                            categories = "Food,Coffee Shop,Grocery,Convenience Store,Shopping Center,Bookstore",
+                            categories = "Coffee Shop,Cafe,Tea House,Convenience Store,Grocery,Supermarket,Market",
                             center = center,
                             searchExtent = extent,
                             langCode = langCode,
@@ -85,6 +86,17 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 val b2 = async {
                     runCatching {
                         queryArcGisCategories(
+                            categories = "Food,Restaurant,Shopping Center,Bookstore",
+                            center = center,
+                            searchExtent = extent,
+                            langCode = langCode,
+                            language = language
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val b3 = async {
+                    runCatching {
+                        queryArcGisCategories(
                             categories = "Park,Mosque,Gas Station,School,College,Hospital,Clinic,Pharmacy,Hotel,Bus Station,Metro Station,Airport",
                             center = center,
                             searchExtent = extent,
@@ -93,10 +105,16 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                         )
                     }.getOrDefault(emptyList())
                 }
-                b1.await() to b2.await()
+                // Batch 4: Real OpenStreetMap neighborhood POIs (catches small local coffee shops, baqalas & pharmacies!)
+                val b4 = async {
+                    runCatching {
+                        fetchOsmNeighborhoodPois(minLon, minLat, maxLon, maxLat, language)
+                    }.getOrDefault(emptyList())
+                }
+                QuadResults(b1.await(), b2.await(), b3.await(), b4.await())
             }
 
-            val incoming = batch1 + batch2
+            val incoming = batch1 + batch2 + batch3 + batch4
             if (incoming.isEmpty()) {
                 // Allow retry later if network hiccupped
                 fetchedCells.remove(cellKey)
@@ -142,7 +160,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/5.0.5 (Android)")
+            .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -192,6 +210,113 @@ class LiveNeighborhoodPoiEngine(context: Context) {
             return out
         }
     }
+
+    private fun fetchOsmNeighborhoodPois(
+        minLon: Double,
+        minLat: Double,
+        maxLon: Double,
+        maxLat: Double,
+        language: AppLanguage
+    ): List<SaudiPlace> {
+        // Clamp bbox to <= 0.016 deg so OSM map.json responds in ~1.2 s
+        val cLat = (minLat + maxLat) * 0.5
+        val cLon = (minLon + maxLon) * 0.5
+        val half = 0.008
+        val url = String.format(
+            java.util.Locale.US,
+            "https://api.openstreetmap.org/api/0.6/map.json?bbox=%.5f,%.5f,%.5f,%.5f",
+            cLon - half, cLat - half, cLon + half, cLat + half
+        )
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("Accept", "application/json")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val elements = JSONObject(body).optJSONArray("elements") ?: return emptyList()
+            val nodeMap = HashMap<Long, GeoPoint>(elements.length())
+            val out = mutableListOf<SaudiPlace>()
+
+            for (i in 0 until elements.length()) {
+                val el = elements.optJSONObject(i) ?: continue
+                if (el.optString("type") == "node") {
+                    val id = el.optLong("id", -1L)
+                    val lat = el.optDouble("lat", Double.NaN)
+                    val lon = el.optDouble("lon", Double.NaN)
+                    if (id >= 0L && lat.isFinite() && lon.isFinite()) {
+                        nodeMap[id] = GeoPoint(lat, lon)
+                    }
+                }
+            }
+
+            for (i in 0 until elements.length()) {
+                val el = elements.optJSONObject(i) ?: continue
+                val tags = el.optJSONObject("tags") ?: continue
+                val nameArRaw = tags.optString("name:ar").ifBlank { tags.optString("name") }.trim()
+                val nameEnRaw = tags.optString("name:en").ifBlank { tags.optString("name") }.trim()
+                val bestName = nameArRaw.ifBlank { nameEnRaw }
+                if (bestName.length < 2) continue
+
+                val category = classifyOsmPoiTags(
+                    amenity = tags.optString("amenity"),
+                    shop = tags.optString("shop"),
+                    leisure = tags.optString("leisure"),
+                    highway = tags.optString("highway"),
+                    name = bestName
+                ) ?: continue
+
+                val pt: GeoPoint = if (el.optString("type") == "node") {
+                    val lat = el.optDouble("lat", Double.NaN)
+                    val lon = el.optDouble("lon", Double.NaN)
+                    if (!lat.isFinite() || !lon.isFinite()) continue
+                    GeoPoint(lat, lon)
+                } else {
+                    val nds = el.optJSONArray("nodes") ?: continue
+                    var sLat = 0.0
+                    var sLon = 0.0
+                    var cnt = 0
+                    for (n in 0 until nds.length()) {
+                        val np = nodeMap[nds.optLong(n, -1L)] ?: continue
+                        sLat += np.latitude
+                        sLon += np.longitude
+                        cnt++
+                    }
+                    if (cnt == 0) continue
+                    GeoPoint(sLat / cnt, sLon / cnt)
+                }
+                if (!GeoMath.isInsideSaudiArabia(pt)) continue
+
+                val pureEn = SaudiLanguagePurifier.toPureEnglish(nameEnRaw.ifBlank { bestName })
+                val pureAr = SaudiLanguagePurifier.toPureArabic(nameArRaw.ifBlank { bestName })
+                val id = "osmpoi_${category.name}_${(pt.latitude * 100000).toInt()}_${(pt.longitude * 100000).toInt()}"
+                out.add(
+                    SaudiPlace(
+                        id = id,
+                        nameEn = pureEn.ifBlank { bestName },
+                        nameAr = pureAr.ifBlank { bestName },
+                        subtitleEn = category.labelEn,
+                        subtitleAr = category.labelAr,
+                        regionEn = if (language == AppLanguage.ARABIC) "Saudi Arabia" else "Riyadh",
+                        regionAr = if (language == AppLanguage.ARABIC) "الرياض" else "السعودية",
+                        category = category,
+                        location = pt,
+                        isOfflineBundled = false
+                    )
+                )
+            }
+            return out
+        }
+    }
+
+    private data class QuadResults(
+        val b1: List<SaudiPlace>,
+        val b2: List<SaudiPlace>,
+        val b3: List<SaudiPlace>,
+        val b4: List<SaudiPlace>
+    )
 
     private fun persistToDisk(list: List<SaudiPlace>) {
         runCatching {
@@ -258,7 +383,40 @@ class LiveNeighborhoodPoiEngine(context: Context) {
     companion object {
         private const val CELL_SIZE_DEG = 0.015 // ~1.6 km neighborhood bucket
         private const val CELL_PAD_DEG = 0.005
-        private const val MAX_CACHED_POIS = 600
+        private const val MAX_CACHED_POIS = 900
+
+        /**
+         * Pure testable classifier mapping OpenStreetMap POI tags to exact Saudi GPS categories.
+         */
+        fun classifyOsmPoiTags(
+            amenity: String,
+            shop: String,
+            leisure: String,
+            highway: String,
+            name: String
+        ): PlaceCategory? {
+            val am = amenity.lowercase()
+            val sh = shop.lowercase()
+            val le = leisure.lowercase()
+            val hw = highway.lowercase()
+            return when {
+                am == "cafe" || sh == "coffee" || sh == "tea" -> PlaceCategory.CAFE
+                sh in setOf("convenience", "supermarket", "grocery", "greengrocer", "mini_market", "general") ->
+                    PlaceCategory.GROCERY
+                am == "pharmacy" -> PlaceCategory.PHARMACY
+                am == "hospital" || am == "clinic" || am == "doctors" || am == "dentist" -> PlaceCategory.HOSPITAL
+                am == "restaurant" || am == "fast_food" -> PlaceCategory.RESTAURANT
+                am == "place_of_worship" -> PlaceCategory.MOSQUE
+                am == "fuel" -> PlaceCategory.FUEL
+                am == "school" -> PlaceCategory.SCHOOL
+                am == "university" || am == "college" -> PlaceCategory.UNIVERSITY
+                sh == "books" -> PlaceCategory.BOOKSTORE
+                sh == "mall" || sh == "department_store" -> PlaceCategory.MALL
+                le == "park" || le == "garden" -> PlaceCategory.PARK
+                hw == "bus_stop" || am == "bus_station" -> PlaceCategory.BUS_STOP
+                else -> classifyArcGisCategory("$am $sh $le $hw", name)
+            }
+        }
 
         /**
          * Pure testable classifier mapping ArcGIS POI types & bilingual place names to exact
@@ -286,21 +444,36 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                     (n.contains("جامع") && !n.contains("جامعة") && !n.contains("الجامعي")) ->
                     PlaceCategory.MOSQUE
                 t.contains("gas") || t.contains("fuel") || t.contains("petrol") ||
-                    n.contains("محروقات") || n.contains("وقود") || n.contains("sasco") || n.contains("ساسكو") || n.contains("الدريس") || n.contains("aldrees") ->
+                    n.contains("محروقات") || n.contains("وقود") ||
+                    ((n.contains("sasco") || n.contains("ساسكو")) && !n.contains("نخلة") && !n.contains("palm") && !t.contains("convenience") && !t.contains("grocery")) ||
+                    n.contains("الدريس") || n.contains("aldrees") ->
                     PlaceCategory.FUEL
                 t.contains("bookstore") || t.contains("book") ||
                     n.contains("مكتبة") || n.contains("jarir") || n.contains("جرير") || n.contains("bookstore") || n.contains("العبيكان") ->
                     PlaceCategory.BOOKSTORE
                 t.contains("coffee") || t.contains("cafe") || t.contains("café") || t.contains("tea") || t.contains("espresso") ||
+                    t.contains("roastery") || t.contains("roasters") || t.contains("latte") || t.contains("matcha") ||
                     n.contains("coffee") || n.contains("cafe") || n.contains("café") || n.contains("starbucks") || n.contains("ستاربكس") ||
                     n.contains("dunkin") || n.contains("دانكن") || n.contains("قهوة") || n.contains("مقهى") || n.contains("كافيه") ||
-                    n.contains("شاي") || n.contains("بارنز") || n.contains("barn's") || n.contains("هاف مليون") ->
+                    n.contains("شاي") || n.contains("بارنز") || n.contains("barn's") || n.contains("هاف مليون") || n.contains("half million") ||
+                    n.contains("كوفي") || n.contains("كرك") || n.contains("karak") || n.contains("محمصة") || n.contains("روستري") ||
+                    n.contains("gloria jean") || n.contains("غلوريا جينز") || n.contains("عنوان القهوة") || n.contains("coffee address") ||
+                    n.contains("دوز") || n.contains("dose") || n.contains("أوفردوز") || n.contains("overdose") ||
+                    n.contains("خطوة جمل") || n.contains("camel step") || n.contains("إكسير") || n.contains("elixir") ||
+                    n.contains("تيم هورتنز") || n.contains("tim hortons") || n.contains("كوستا") || n.contains("costa") ||
+                    n.contains("جافا") || n.contains("java") || n.contains("مزاج") || n.contains("كيف الراس") ||
+                    n.contains("اوكاوا") || n.contains("بلاك سيب") || n.contains("black sip") || n.contains("دريب") || n.contains("drip") ->
                     PlaceCategory.CAFE
                 t.contains("convenience") || t.contains("grocery") || t.contains("supermarket") || t.contains("market") ||
-                    n.contains("بقالة") || n.contains("تموينات") || n.contains("أسواق") || n.contains("اسواق") ||
-                    n.contains("سوبرماركت") || n.contains("ماركت") || n.contains("market") || n.contains("grocery") ||
-                    n.contains("tamimi") || n.contains("التميمي") || n.contains("panda") || n.contains("بنده") ||
-                    n.contains("عثيم") || n.contains("othaim") || n.contains("danube") || n.contains("الدانوب") || n.contains("باقالة") ->
+                    t.contains("mini market") || t.contains("minimarket") || t.contains("greengrocer") ||
+                    n.contains("بقالة") || n.contains("بقاله") || n.contains("baqala") || n.contains("تموينات") || n.contains("تموين") ||
+                    n.contains("أسواق") || n.contains("اسواق") || n.contains("سوبرماركت") || n.contains("سوبر ماركت") ||
+                    n.contains("ميني ماركت") || n.contains("ماركت") || n.contains("market") || n.contains("grocery") ||
+                    n.contains("tamimi") || n.contains("التميمي") || n.contains("panda") || n.contains("بنده") || n.contains("بندتي") ||
+                    n.contains("pandati") || n.contains("عثيم") || n.contains("othaim") || n.contains("danube") || n.contains("الدانوب") ||
+                    n.contains("باقالة") || n.contains("ميد") || n.contains("meed") || n.contains("لولو") || n.contains("lulu") ||
+                    n.contains("كارفور") || n.contains("carrefour") || n.contains("نخلة ساسكو") || n.contains("sasco palm") ||
+                    n.contains("خضار") || n.contains("فواكه") || n.contains("مواد غذائية") || n.contains("المواد الغذائية") ->
                     PlaceCategory.GROCERY
                 t.contains("shopping") || t.contains("mall") || t.contains("department store") ||
                     n.contains("mall") || n.contains("مول") || n.contains("سكوير") || n.contains("square") || n.contains("بلازا") ->

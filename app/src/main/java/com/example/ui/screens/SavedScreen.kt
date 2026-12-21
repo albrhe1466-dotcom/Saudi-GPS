@@ -45,6 +45,7 @@ fun SavedScreen(
     onStartRouteToSaved: (SavedPlaceEntity) -> Unit,
     onSaveCustomPin: (name: String, location: GeoPoint, tag: String) -> Unit,
     onShowOnMap: (SaudiPlace) -> Unit,
+    onRenameSavedPlace: (id: String, newName: String) -> Unit = { _, _ -> },
     onDeleteSavedPlace: (String) -> Unit,
     onDownloadRegion: (OfflineRegionPack) -> Unit,
     onDeleteRegion: (OfflineRegionPack) -> Unit,
@@ -53,20 +54,8 @@ fun SavedScreen(
     val isAr = uiState.settings.language == AppLanguage.ARABIC
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Saved Destinations, 1 = Offline Maps
     var showPinModal by remember { mutableStateOf(false) }
-    var presetPinTag by remember { mutableStateOf("HOME") }
-
-    // 4 automatic quick saved slots (Home, Work, plus 2 pinned/favorite slots)
-    val homeSaved = remember(uiState.savedPlaces) {
-        uiState.savedPlaces.firstOrNull { it.tag.equals("HOME", ignoreCase = true) }
-    }
-    val workSaved = remember(uiState.savedPlaces) {
-        uiState.savedPlaces.firstOrNull { it.tag.equals("WORK", ignoreCase = true) }
-    }
-    val extraFavorites = remember(uiState.savedPlaces) {
-        uiState.savedPlaces.filter {
-            !it.tag.equals("HOME", ignoreCase = true) && !it.tag.equals("WORK", ignoreCase = true)
-        }
-    }
+    var presetPinTag by remember { mutableStateOf("FAVORITE") }
+    var renamingEntity by remember { mutableStateOf<SavedPlaceEntity?>(null) }
 
     Box(
         modifier = modifier
@@ -128,97 +117,7 @@ fun SavedScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // 4 Automatic Quick Saved Slots with Live Driving Minutes & 1-Tap Start Route
-                    item {
-                        Text(
-                            text = if (isAr) "الوجهات السريعة (4 مواقع محفوظة)" else "Quick Saved Destinations (4 Slots)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = RoyalEmeraldDeep,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        val slot3 = extraFavorites.getOrNull(0)
-                        val slot4 = extraFavorites.getOrNull(1)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                QuickSavedSlotCard(
-                                    slotTag = "HOME",
-                                    defaultTitleAr = "المنزل",
-                                    defaultTitleEn = "Home",
-                                    saved = homeSaved,
-                                    origin = uiState.effectiveOriginPoint,
-                                    isAr = isAr,
-                                    onAddClick = {
-                                        presetPinTag = "HOME"
-                                        showPinModal = true
-                                    },
-                                    onStartRoute = { onStartRouteToSaved(it) },
-                                    modifier = Modifier.weight(1f).testTag("saved_slot_home")
-                                )
-                                QuickSavedSlotCard(
-                                    slotTag = "WORK",
-                                    defaultTitleAr = "العمل",
-                                    defaultTitleEn = "Work",
-                                    saved = workSaved,
-                                    origin = uiState.effectiveOriginPoint,
-                                    isAr = isAr,
-                                    onAddClick = {
-                                        presetPinTag = "WORK"
-                                        showPinModal = true
-                                    },
-                                    onStartRoute = { onStartRouteToSaved(it) },
-                                    modifier = Modifier.weight(1f).testTag("saved_slot_work")
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                QuickSavedSlotCard(
-                                    slotTag = "FAVORITE",
-                                    defaultTitleAr = "موقع مفضل 3",
-                                    defaultTitleEn = "Saved Place 3",
-                                    saved = slot3,
-                                    origin = uiState.effectiveOriginPoint,
-                                    isAr = isAr,
-                                    onAddClick = {
-                                        presetPinTag = "FAVORITE"
-                                        showPinModal = true
-                                    },
-                                    onStartRoute = { onStartRouteToSaved(it) },
-                                    modifier = Modifier.weight(1f).testTag("saved_slot_3")
-                                )
-                                QuickSavedSlotCard(
-                                    slotTag = "FAVORITE",
-                                    defaultTitleAr = "موقع مفضل 4",
-                                    defaultTitleEn = "Saved Place 4",
-                                    saved = slot4,
-                                    origin = uiState.effectiveOriginPoint,
-                                    isAr = isAr,
-                                    onAddClick = {
-                                        presetPinTag = "FAVORITE"
-                                        showPinModal = true
-                                    },
-                                    onStartRoute = { onStartRouteToSaved(it) },
-                                    modifier = Modifier.weight(1f).testTag("saved_slot_4")
-                                )
-                            }
-                        }
-                    }
-
                     if (uiState.savedPlaces.isNotEmpty()) {
-                        item {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = if (isAr) "جميع الأماكن المحفوظة" else "All Saved Places",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                         items(uiState.savedPlaces, key = { it.id }) { entity ->
                             val place = entity.toDomain()
                             val estMins = estimateLiveDrivingMinutes(uiState.effectiveOriginPoint, place.location)
@@ -237,7 +136,7 @@ fun SavedScreen(
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -270,6 +169,16 @@ fun SavedScreen(
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = RoyalEmerald,
                                                 fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { renamingEntity = entity },
+                                            modifier = Modifier.testTag("saved_rename_button_${place.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = if (isAr) "إعادة التسمية" else "Rename",
+                                                tint = RoyalEmerald
                                             )
                                         }
                                         IconButton(onClick = { onShowOnMap(place) }) {
@@ -313,31 +222,48 @@ fun SavedScreen(
                         }
                     } else {
                         item {
+                            Spacer(Modifier.height(48.dp))
                             Surface(
                                 color = CharcoalSurface,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, SaudiGoldBorder.copy(alpha = 0.55f)),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(24.dp),
+                                border = BorderStroke(1.2.dp, SaudiGoldBorder.copy(alpha = 0.6f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("saved_empty_state")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(20.dp),
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 34.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(Icons.Default.AddLocationAlt, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(40.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(68.dp)
+                                            .clip(CircleShape)
+                                            .background(RoyalEmeraldGlow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = "Pin",
+                                            tint = RoyalEmerald,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = if (isAr) "أضف منزلك أو عملك بالضغط على زر (+)" else "Pin Your Home or Work with (+)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Bold
+                                        text = if (isAr) "لا توجد مواقع محفوظة بعد" else "Nothing saved yet",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = RoyalEmeraldDeep,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
                                         text = if (isAr) {
-                                            "حدد الموقع بدبوس على الخريطة وسمّه بالاسم الذي تريده، ثم اضغط ابدأ المسار للانطلاق فوراً."
+                                            "اضغط على زر (+) بالأسفل لتثبيت موقع بدبوس وحفظه وتسميته كما تريد."
                                         } else {
-                                            "Pin any location on the map, give it a custom name, and tap Start Route anytime for instant ETA and turn-by-turn guidance."
+                                            "Tap the (+) button below to pin and save a location with any custom name."
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary
                                     )
                                 }
@@ -479,11 +405,7 @@ fun SavedScreen(
         ) {
             FloatingActionButton(
                 onClick = {
-                    presetPinTag = when {
-                        homeSaved == null -> "HOME"
-                        workSaved == null -> "WORK"
-                        else -> "FAVORITE"
-                    }
+                    presetPinTag = "FAVORITE"
                     showPinModal = true
                 },
                 containerColor = RoyalEmerald,
@@ -518,132 +440,78 @@ fun SavedScreen(
             onDismiss = { showPinModal = false }
         )
     }
+
+    val targetToRename = renamingEntity
+    if (targetToRename != null) {
+        RenameSavedPlaceDialog(
+            currentName = if (isAr) targetToRename.nameAr else targetToRename.nameEn,
+            isAr = isAr,
+            onConfirm = { newName ->
+                onRenameSavedPlace(targetToRename.id, newName)
+                renamingEntity = null
+            },
+            onDismiss = { renamingEntity = null }
+        )
+    }
 }
 
 @Composable
-private fun QuickSavedSlotCard(
-    slotTag: String,
-    defaultTitleAr: String,
-    defaultTitleEn: String,
-    saved: SavedPlaceEntity?,
-    origin: GeoPoint,
+private fun RenameSavedPlaceDialog(
+    currentName: String,
     isAr: Boolean,
-    onAddClick: () -> Unit,
-    onStartRoute: (SavedPlaceEntity) -> Unit,
-    modifier: Modifier = Modifier
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val icon = when (slotTag) {
-        "HOME" -> Icons.Default.Home
-        "WORK" -> Icons.Default.Work
-        else -> Icons.Default.Place
-    }
-    Surface(
-        onClick = {
-            if (saved != null) onStartRoute(saved) else onAddClick()
-        },
-        color = if (saved != null) CharcoalSurface else CharcoalCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(
-            width = if (saved != null) 1.3.dp else 1.dp,
-            color = if (saved != null) SaudiGoldBorder else CharcoalBorder
-        ),
-        shadowElevation = if (saved != null) 4.dp else 0.dp,
-        modifier = modifier.heightIn(min = 112.dp)
+    var text by remember(currentName) { mutableStateOf(currentName) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+        Surface(
+            color = CharcoalSurface,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.2.dp, SaudiGoldBorder),
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.90f)
+                .testTag("rename_saved_dialog")
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (saved != null) RoyalEmeraldGlow else CharcoalElevated),
-                    contentAlignment = Alignment.Center
+                Text(
+                    text = if (isAr) "تعديل اسم الموقع المحفوظ" else "Rename Saved Place",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = RoyalEmeraldDeep,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text(if (isAr) "الاسم الجديد" else "New Name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("rename_saved_input")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Icon(
-                        imageVector = if (saved != null) icon else Icons.Default.AddLocationAlt,
-                        contentDescription = null,
-                        tint = if (saved != null) RoyalEmerald else TextSecondary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = saved?.let {
-                            SaudiLanguagePurifier.purify(
-                                if (isAr) it.nameAr else it.nameEn,
-                                if (isAr) AppLanguage.ARABIC else AppLanguage.ENGLISH
-                            )
-                        } ?: if (isAr) defaultTitleAr else defaultTitleEn,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (saved != null) {
-                        val mins = estimateLiveDrivingMinutes(origin, GeoPoint(saved.latitude, saved.longitude))
-                        Text(
-                            text = if (isAr) "$mins دقيقة من موقعك" else "$mins min away",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = RoyalEmerald,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Text(
-                            text = if (isAr) "اضغط للتثبيت بدبوس" else "Tap to pin",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
+                    TextButton(onClick = onDismiss) {
+                        Text(if (isAr) "إلغاء" else "Cancel", color = TextSecondary)
                     }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            if (saved != null) {
-                Surface(
-                    color = RoyalEmerald,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (text.isNotBlank()) onConfirm(text.trim())
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("rename_saved_confirm")
                     ) {
-                        Icon(
-                            Icons.Default.Navigation,
-                            contentDescription = null,
-                            tint = SaudiGoldBright,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isAr) "ابدأ المسار" else "Start Route",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = NavWhite,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(if (isAr) "حفظ" else "Save", fontWeight = FontWeight.Bold)
                     }
-                }
-            } else {
-                Surface(
-                    color = RoyalEmeraldGlow,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isAr) "+ إضافة" else "+ Add Pin",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = RoyalEmerald,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-                    )
                 }
             }
         }

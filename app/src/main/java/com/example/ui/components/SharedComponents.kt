@@ -1,6 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,6 +16,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,10 +30,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.engine.PlacePhotoEngine
 import com.example.model.*
 import com.example.ui.theme.*
 import kotlin.math.roundToInt
@@ -627,6 +641,191 @@ private fun HazardCircleOption(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+/**
+ * Verified Multi-Photo Gallery (up to 4 real web photos) rendered directly below ETA minutes
+ * or inside the selected destination card. Never shows "Searching..." text — simply animates in
+ * cleanly once verified photos arrive, with a full-screen Prev/Next lightbox dialog on tap.
+ */
+@Composable
+fun DestinationPhotosGallery(
+    photos: List<PlacePhoto>,
+    language: AppLanguage,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.ARABIC
+    val context = LocalContext.current
+    var lightboxIndex by remember { mutableStateOf<Int?>(null) }
+
+    AnimatedVisibility(
+        visible = photos.isNotEmpty(),
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("destination_photos_gallery"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PhotoLibrary,
+                    contentDescription = null,
+                    tint = RoyalEmerald,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (isAr) "صور المكان (${photos.size})" else "Place Photos (${photos.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = RoyalEmeraldDeep,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                itemsIndexed(photos, key = { _, p -> p.id }) { idx, photo ->
+                    val req = remember(photo.thumbnailUrl) {
+                        ImageRequest.Builder(context)
+                            .data(photo.thumbnailUrl)
+                            .addHeader("User-Agent", PlacePhotoEngine.USER_AGENT)
+                            .crossfade(true)
+                            .build()
+                    }
+                    Surface(
+                        onClick = { lightboxIndex = idx },
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SaudiGoldBorder.copy(alpha = 0.65f)),
+                        shadowElevation = 3.dp,
+                        color = CharcoalCard,
+                        modifier = Modifier
+                            .width(142.dp)
+                            .height(96.dp)
+                            .testTag("destination_photo_item_$idx")
+                    ) {
+                        AsyncImage(
+                            model = req,
+                            contentDescription = photo.caption,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val openIdx = lightboxIndex
+    if (openIdx != null && photos.isNotEmpty()) {
+        val safeIdx = openIdx.coerceIn(0, photos.lastIndex)
+        val currentPhoto = photos[safeIdx]
+        val fullReq = remember(currentPhoto.fullUrl) {
+            ImageRequest.Builder(context)
+                .data(currentPhoto.fullUrl)
+                .addHeader("User-Agent", PlacePhotoEngine.USER_AGENT)
+                .crossfade(true)
+                .build()
+        }
+        Dialog(
+            onDismissRequest = { lightboxIndex = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = Color(0xEE0C1612),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("photo_lightbox_dialog")
+            ) {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    AsyncImage(
+                        model = fullReq,
+                        contentDescription = currentPhoto.caption,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.76f)
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = RoyalEmeraldDeep.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, SaudiGoldBright.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "${safeIdx + 1} / ${photos.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = NavWhite,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { lightboxIndex = null },
+                            color = CharcoalSurface.copy(alpha = 0.92f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Close, contentDescription = "Close photo", tint = TextPrimary)
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (photos.size > 1) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                FilledTonalIconButton(
+                                    onClick = { lightboxIndex = (safeIdx - 1 + photos.size) % photos.size },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous photo")
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { lightboxIndex = (safeIdx + 1) % photos.size },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next photo")
+                                }
+                            }
+                        }
+                        if (currentPhoto.caption.isNotBlank()) {
+                            Text(
+                                text = currentPhoto.caption,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavWhite.copy(alpha = 0.92f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -432,6 +432,7 @@ fun SaudiGpsRootApp(
                                 onToggleVoiceMute = viewModel::toggleNavigationVoiceMute,
                                 onPreviewStep = viewModel::previewNextManeuverStep,
                                 onToggleSavePlace = viewModel::toggleSavePlace,
+                                onRenameSavedPlace = viewModel::renameSavedPlace,
                                 onSelectLayer = viewModel::selectMapLayer,
                                 onToggle3D = viewModel::toggle3DBuildings,
                                 onToggleTraffic = viewModel::toggleTrafficOverlay,
@@ -469,6 +470,7 @@ fun SaudiGpsRootApp(
                                 onStartRouteToSaved = viewModel::startRouteToSavedPlace,
                                 onSaveCustomPin = viewModel::saveCustomPinnedPlace,
                                 onShowOnMap = { viewModel.focusOnPlace(it, zoom = 15.2, switchToMap = true) },
+                                onRenameSavedPlace = viewModel::renameSavedPlace,
                                 onDeleteSavedPlace = viewModel::deleteSavedPlace,
                                 onDownloadRegion = viewModel::downloadOfflineRegion,
                                 onDeleteRegion = viewModel::deleteOfflineRegion

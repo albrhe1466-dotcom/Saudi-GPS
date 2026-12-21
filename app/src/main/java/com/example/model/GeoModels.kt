@@ -87,6 +87,14 @@ enum class PlaceCategory(val labelEn: String, val labelAr: String) {
     HOTEL("Hotels", "فنادق")
 }
 
+data class PlacePhoto(
+    val id: String,
+    val thumbnailUrl: String,
+    val fullUrl: String,
+    val caption: String,
+    val sourceLabel: String
+)
+
 data class SaudiPlace(
     val id: String,
     val nameEn: String,
