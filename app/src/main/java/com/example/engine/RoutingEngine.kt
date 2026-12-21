@@ -77,7 +77,7 @@ class HybridRoutingEngine : RoutingProvider {
         // 3. Online true profile-separated routing (Car / Walk / Bike / Intercity Bus)
         if (allowOnline) {
             val onlineRoutes = runCatching {
-                fetchProfileAwareOnlineRoutes(origin, originName, destination, options)
+                fetchProfileAwareOnlineRoutes(origin, originName, destination, options, driverHeadingDeg)
             }.getOrNull()
             if (!onlineRoutes.isNullOrEmpty()) {
                 OfflineRouteCache.recordOnlineRoutes(onlineRoutes)
@@ -125,7 +125,8 @@ class HybridRoutingEngine : RoutingProvider {
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
-        options: RouteOptions
+        options: RouteOptions,
+        driverHeadingDeg: Float? = null
     ): List<NavigationRoute> {
         val excludeParams = buildList {
             if (options.avoidTolls && (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS)) {
@@ -136,48 +137,56 @@ class HybridRoutingEngine : RoutingProvider {
             }
         }.joinToString(",")
         val excludeQuery = if (excludeParams.isNotEmpty()) "&exclude=$excludeParams" else ""
+        val bearingsParam = buildOsrmBearingsParam(driverHeadingDeg, options.transportMode)
         val coords = "${origin.longitude},${origin.latitude};${destination.location.longitude},${destination.location.latitude}"
-        val query = "?overview=full&geometries=geojson&steps=true&alternatives=true$excludeQuery"
+        val baseQuery = "?overview=full&geometries=geojson&steps=true&alternatives=true$excludeQuery"
 
-        val candidateUrls = when (options.transportMode) {
+        val baseUrls = when (options.transportMode) {
             TransportMode.WALKING -> listOf(
-                "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords$query",
-                "https://router.project-osrm.org/route/v1/foot/$coords$query",
-                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/foot/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
             )
             TransportMode.CYCLING -> listOf(
-                "https://routing.openstreetmap.de/routed-bike/route/v1/bike/$coords$query",
-                "https://router.project-osrm.org/route/v1/bike/$coords$query",
-                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                "https://routing.openstreetmap.de/routed-bike/route/v1/bike/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/bike/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
             )
             TransportMode.BUS -> listOf(
-                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$query",
-                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
             )
             else -> listOf(
-                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$query",
-                "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery",
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
             )
         }
 
-        for (url in candidateUrls) {
-            val routes = runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "SaudiGPS/6.0.0 (Android)")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use emptyList()
-                    val body = resp.body?.string() ?: return@use emptyList()
-                    parseOsrmJson(body, origin, originName, destination, options)
-                }
-            }.getOrNull()
-            if (!routes.isNullOrEmpty()) return routes
+        for (baseUrl in baseUrls) {
+            val urlsToTry = if (bearingsParam.isNotEmpty()) {
+                listOf(baseUrl + bearingsParam, baseUrl)
+            } else {
+                listOf(baseUrl)
+            }
+            for (url in urlsToTry) {
+                val routes = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "SaudiGPS/6.0.1 (Android)")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use emptyList()
+                        val body = resp.body?.string() ?: return@use emptyList()
+                        parseOsrmJson(body, origin, originName, destination, options)
+                    }
+                }.getOrNull()
+                if (!routes.isNullOrEmpty()) return routes
+            }
         }
 
         // Fast keyless Valhalla street-accurate fallback (handles auto, pedestrian, bicycle cleanly!)
         val valhallaRoutes = runCatching {
-            fetchValhallaOnlineRoute(origin, originName, destination, options)
+            fetchValhallaOnlineRoute(origin, originName, destination, options, driverHeadingDeg)
         }.getOrNull()
         if (!valhallaRoutes.isNullOrEmpty()) return valhallaRoutes
 
@@ -186,43 +195,59 @@ class HybridRoutingEngine : RoutingProvider {
 
     /**
      * Keyless Valhalla (`valhalla1.openstreetmap.de/route`) street-accurate router with exact
-     * polyline6 decoding and bilingual turn maneuver extraction.
+     * polyline6 decoding, heading constraints for divided roads, and bilingual turn maneuver extraction.
      */
     private fun fetchValhallaOnlineRoute(
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
-        options: RouteOptions
+        options: RouteOptions,
+        driverHeadingDeg: Float? = null
     ): List<NavigationRoute> {
         val costing = when (options.transportMode) {
             TransportMode.WALKING -> "pedestrian"
             TransportMode.CYCLING -> "bicycle"
             else -> "auto"
         }
-        val payload = JSONObject().apply {
-            put("locations", org.json.JSONArray().apply {
-                put(JSONObject().put("lat", origin.latitude).put("lon", origin.longitude))
-                put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
-            })
-            put("costing", costing)
-            put("directions_options", JSONObject().put("units", "kilometers"))
-            if (options.avoidHighways && costing == "auto") {
-                put("costing_options", JSONObject().put("auto", JSONObject().put("use_highways", 0.1)))
+        val headingInt = if (costing == "auto" && driverHeadingDeg != null && driverHeadingDeg.isFinite()) {
+            ((driverHeadingDeg.roundToInt() % 360) + 360) % 360
+        } else null
+
+        val attempts = if (headingInt != null) listOf(headingInt, null) else listOf(null)
+        for (h in attempts) {
+            val payload = JSONObject().apply {
+                put("locations", org.json.JSONArray().apply {
+                    val originObj = JSONObject().put("lat", origin.latitude).put("lon", origin.longitude)
+                    if (h != null) {
+                        originObj.put("heading", h).put("heading_tolerance", 55)
+                    }
+                    put(originObj)
+                    put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
+                })
+                put("costing", costing)
+                put("directions_options", JSONObject().put("units", "kilometers"))
+                if (options.avoidHighways && costing == "auto") {
+                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_highways", 0.1)))
+                }
+                if (options.avoidTolls && costing == "auto") {
+                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
+                }
             }
-            if (options.avoidTolls && costing == "auto") {
-                put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
-            }
+            val req = Request.Builder()
+                .url("https://valhalla1.openstreetmap.de/route")
+                .header("User-Agent", "SaudiGPS/6.0.1 (Android)")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            val parsed = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string() ?: return@use emptyList()
+                    parseValhallaJson(body, origin, originName, destination, options)
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
         }
-        val req = Request.Builder()
-            .url("https://valhalla1.openstreetmap.de/route")
-            .header("User-Agent", "SaudiGPS/5.0.0 (Android)")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string() ?: return emptyList()
-            return parseValhallaJson(body, origin, originName, destination, options)
-        }
+        return emptyList()
     }
 
     internal fun parseValhallaJson(
@@ -341,6 +366,21 @@ class HybridRoutingEngine : RoutingProvider {
     }
 
     companion object {
+        /**
+         * Builds the OSRM/FOSSGIS `&bearings=H,55;` query suffix for driving/bus requests so
+         * divided Saudi avenues (e.g., Anas Ibn Malik / Othman Bin Affan) snap strictly to the
+         * driver's carriageway and NEVER generate opposite-lane U-turn loops.
+         */
+        internal fun buildOsrmBearingsParam(
+            driverHeadingDeg: Float?,
+            transportMode: TransportMode
+        ): String {
+            if (transportMode != TransportMode.DRIVING && transportMode != TransportMode.BUS) return ""
+            if (driverHeadingDeg == null || !driverHeadingDeg.isFinite()) return ""
+            val normalized = ((driverHeadingDeg.roundToInt() % 360) + 360) % 360
+            return "&bearings=$normalized,55;"
+        }
+
         /**
          * Decodes Valhalla encoded polyline6 (`precision = 1e6`) into exact WGS84 [GeoPoint]s.
          */
@@ -561,7 +601,7 @@ class HybridRoutingEngine : RoutingProvider {
                 val parsed = runCatching {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "SaudiGPS-Android/3.5")
+                        .header("User-Agent", "SaudiGPS/6.0.1 (Android)")
                         .build()
                     client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use null

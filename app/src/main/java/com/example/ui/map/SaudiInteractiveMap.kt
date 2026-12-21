@@ -59,7 +59,7 @@ private class BrowseAnimStates(
 }
 
 @Composable
-private fun rememberBrowseAnimations(isNavigating: Boolean): BrowseAnimStates {
+private fun rememberBrowseAnimations(isNavigating: Boolean, isMetroVisible: Boolean): BrowseAnimStates {
     // Active Navigation: ZERO continuous infinite animations (smooth arrow glide only for locked 60–120fps!)
     if (isNavigating) {
         return remember { BrowseAnimStates.Static }
@@ -101,15 +101,20 @@ private fun rememberBrowseAnimations(isNavigating: Boolean): BrowseAnimStates {
         ),
         label = "hazard_pulse"
     )
-    val metroTrainPhase = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "metro_train_motion"
-    )
+    // Only animate Metro trains when the Metro layer is actually visible!
+    val metroTrainPhase = if (isMetroVisible) {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(16000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "metro_train_motion"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
     return remember(gpsPulse, routeDashPhase, pinRipple, hazardPulse, metroTrainPhase) {
         BrowseAnimStates(gpsPulse, routeDashPhase, pinRipple, hazardPulse, metroTrainPhase)
     }
@@ -137,6 +142,11 @@ private class MapDrawBuffers {
     val gpsConePath = Path()
     val alertTailPath = Path()
     val alertTailShadowPath = Path()
+    val metroTrackPath = Path()
+    val transitRailPath = Path()
+    val trainScratch = DoubleArray(6)
+    val metroStationScreenXs = FloatArray(96)
+    val metroStationScreenYs = FloatArray(96)
     val tileWorldMatrix = android.graphics.Matrix()
     val perspMatrix = android.graphics.Matrix()
     val matrixValues = FloatArray(9)
@@ -240,7 +250,10 @@ fun SaudiInteractiveMap(
     }
 
     // Browse-only infinite animations (completely paused during active navigation -> ZERO idle GPU/CPU drain!)
-    val browseAnims = rememberBrowseAnimations(isNavigating = isNavigating)
+    val isMetroRequested = showTransitLayer ||
+        activeLayer == MapLayer.PUBLIC_TRANSIT ||
+        activeRoute?.transportMode == TransportMode.TRANSIT
+    val browseAnims = rememberBrowseAnimations(isNavigating = isNavigating, isMetroVisible = isMetroRequested)
 
     val pinDropBounce = remember { Animatable(0f) }
     LaunchedEffect(selectedPlace?.id, selectedPlace?.location, isNavigating) {
@@ -673,17 +686,21 @@ fun SaudiInteractiveMap(
                 drawSaudiRoadCorridors(
                     projector = projector,
                     activeLayer = activeLayer,
-                    showTransit = isMetroVisible
+                    showTransit = isMetroVisible,
+                    railPath = drawBuffers.transitRailPath
                 )
             }
-            if (isMetroVisible) {
+            val renderedMetroStationCount = if (isMetroVisible) {
                 drawRiyadhMetroNetwork(
                     projector = projector,
                     trainPhase = browseAnims.metroTrainPhase.value,
                     language = language,
                     stationPaint = metroStationPaint,
+                    buffers = drawBuffers,
                     isNavigating = isNavigating
                 )
+            } else {
+                0
             }
 
             // 5. Gray Alternative Routes + Tappable Time-Delta Callout Bubbles (browse preview ONLY — hidden during active guidance!)
@@ -754,7 +771,7 @@ fun SaudiInteractiveMap(
                 )
             }
 
-            // 8. Interactive Tappable Saudi Vector Pinpoints (15 custom logos — zero emojis — including real live neighborhood places!)
+            // 8. Interactive Tappable Saudi Vector Pinpoints (16 custom logos — zero emojis — including real live neighborhood places!)
             if (!isNavigating) {
                 drawSaudiMapPois(
                     projector = projector,
@@ -765,7 +782,8 @@ fun SaudiInteractiveMap(
                     hitTargets = poiHitTargets,
                     liveNeighborhoodPois = liveNeighborhoodPois,
                     popScale = poiPopScale.value,
-                    buffers = drawBuffers
+                    buffers = drawBuffers,
+                    renderedMetroStationCount = renderedMetroStationCount
                 )
             }
 
@@ -1276,7 +1294,8 @@ private fun DrawScope.drawSaudiMapPois(
     hitTargets: MutableList<PoiHitTarget>,
     liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     popScale: Float = 1f,
-    buffers: MapDrawBuffers
+    buffers: MapDrawBuffers,
+    renderedMetroStationCount: Int = 0
 ) {
     if (projector.zoom < 9.8 && activeCategoryFilter == null) return
 
@@ -1306,16 +1325,32 @@ private fun DrawScope.drawSaudiMapPois(
 
     for (poi in candidates) {
         if (poi.id == selectedPlaceId) continue
-        // Show nearby coffee shops & convenience stores earlier at neighborhood zoom!
+        // Show nearby coffee shops, convenience stores, universities, hospitals & cemeteries clearly!
         if (activeCategoryFilter == null) {
             if (poi.category == PlaceCategory.BUS_STOP && projector.zoom < 14.2) continue
             if (poi.category == PlaceCategory.GROCERY && projector.zoom < 13.4) continue
             if (poi.category == PlaceCategory.CAFE && projector.zoom < 12.6) continue
+            if (poi.category == PlaceCategory.CEMETERY && projector.zoom < 12.4) continue
+            if ((poi.category == PlaceCategory.UNIVERSITY || poi.category == PlaceCategory.HOSPITAL) && projector.zoom < 11.8) continue
             if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 13.0) continue
         }
 
         val ground = projector.project(poi.location)
         if (!projector.isVisible(ground, 56f)) continue
+
+        // Skip duplicate RAILWAY POI markers sitting right on top of a rendered official Metro station label!
+        if (poi.category == PlaceCategory.RAILWAY && renderedMetroStationCount > 0 && activeCategoryFilter == null) {
+            var overlapsMetro = false
+            for (mi in 0 until renderedMetroStationCount) {
+                val dx = buffers.metroStationScreenXs[mi] - ground.x
+                val dy = buffers.metroStationScreenYs[mi] - ground.y
+                if (dx * dx + dy * dy < 68f * 68f) {
+                    overlapsMetro = true
+                    break
+                }
+            }
+            if (overlapsMetro) continue
+        }
 
         // Avoid overlapping pinpoints at lower zoom levels
         val tooClose = drawnPositions.any { other ->
@@ -1341,6 +1376,7 @@ private fun DrawScope.drawSaudiMapPois(
             PlaceCategory.AIRPORT -> PoiAirportColor
             PlaceCategory.RAILWAY -> PoiMetroColor
             PlaceCategory.BUS_STOP -> PoiBusStopColor
+            PlaceCategory.CEMETERY -> PoiCemeteryColor
             else -> PoiTourismColor
         }
 
@@ -1632,6 +1668,23 @@ private fun DrawScope.drawPoiGlyph(category: PlaceCategory, center: Offset, s: F
             drawRect(PoiFuelColor, topLeft = Offset(center.x - s * 0.50f, center.y - s * 0.58f), size = Size(s * 0.66f, s * 0.46f))
             drawLine(white, Offset(center.x + s * 0.38f, center.y - s * 0.32f), Offset(center.x + s * 0.78f, center.y + s * 0.26f), strokeWidth = 2.2f, cap = StrokeCap.Round)
             drawLine(white, Offset(center.x + s * 0.78f, center.y + s * 0.26f), Offset(center.x + s * 0.58f, center.y + s * 0.64f), strokeWidth = 2.2f, cap = StrokeCap.Round)
+        }
+        PlaceCategory.CEMETERY -> {
+            // Custom 2D vector memorial arch + crescent (ZERO emojis!)
+            drawLine(white, Offset(center.x - s * 0.72f, center.y + s * 0.68f), Offset(center.x + s * 0.72f, center.y + s * 0.68f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawArc(
+                color = white,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(center.x - s * 0.56f, center.y - s * 0.66f),
+                size = Size(s * 1.12f, s * 1.12f),
+                style = Stroke(width = 2.3f, cap = StrokeCap.Round)
+            )
+            drawLine(white, Offset(center.x - s * 0.56f, center.y - s * 0.10f), Offset(center.x - s * 0.56f, center.y + s * 0.68f), strokeWidth = 2.3f)
+            drawLine(white, Offset(center.x + s * 0.56f, center.y - s * 0.10f), Offset(center.x + s * 0.56f, center.y + s * 0.68f), strokeWidth = 2.3f)
+            drawCircle(white, radius = s * 0.22f, center = Offset(center.x, center.y + s * 0.08f))
+            drawCircle(PoiCemeteryColor, radius = s * 0.16f, center = Offset(center.x + s * 0.08f, center.y + s * 0.02f))
         }
         else -> {
             drawCircle(white, radius = s * 0.48f, center = center)
@@ -1986,136 +2039,121 @@ private fun DrawScope.drawSlippyTilePassGpu(
 }
 
 /**
- * Draws the official 6-line Riyadh Metro Network (Blue, Red, Orange, Yellow, Green, Purple)
- * with white-bordered transit tracks, interchange hubs, station labels, and smoothly animated
- * moving metro trains gliding along every line.
+ * Zero-allocation 60 FPS Riyadh Metro renderer:
+ * - Follows real curved viaduct `trackPoints` (zero bare-desert straight chords!).
+ * - Reuses `buffers.metroTrackPath`, precomputed `RiyadhMetroData.uniqueStations`, and
+ *   primitive `buffers.trainScratch` / `metroStationScreenXs/Ys` — ZERO heap allocations per frame!
+ * - Returns count of rendered visible station markers so overlapping RAILWAY POIs are skipped cleanly.
  */
 private fun DrawScope.drawRiyadhMetroNetwork(
     projector: MapProjector,
     trainPhase: Float,
     language: AppLanguage,
     stationPaint: Paint,
+    buffers: MapDrawBuffers,
     isNavigating: Boolean = false
-) {
-    if (projector.zoom < 8.5) return
+): Int {
+    if (projector.zoom < 8.5) return 0
 
     val trackWidth = when {
         projector.zoom >= 14.0 -> 5.5f
         projector.zoom >= 12.0 -> 4.4f
         else -> 3.2f
     }
+    val trackPath = buffers.metroTrackPath
 
-    // 1. Draw all 6 colored Riyadh Metro lines with crisp thin white casing
+    // 1. Draw all 6 colored Riyadh Metro curved viaduct tracks with crisp thin white casing
     for (line in RiyadhMetroData.lines) {
-        val pts = line.stations.map { projector.project(it.location) }
+        val pts = line.trackPoints
         if (pts.size < 2) continue
-        if (pts.none { projector.isVisible(it, 180f) }) continue
-
-        val lineColor = Color(line.colorHex)
-        val path = Path().apply {
-            pts.forEachIndexed { idx, p ->
-                if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
-            }
+        trackPath.rewind()
+        var anyVisible = false
+        for (i in pts.indices) {
+            val p = projector.project(pts[i])
+            if (projector.isVisible(p, 220f)) anyVisible = true
+            if (i == 0) trackPath.moveTo(p.x, p.y) else trackPath.lineTo(p.x, p.y)
         }
+        if (!anyVisible) continue
+
         drawPath(
-            path = path,
+            path = trackPath,
             color = Color.White.copy(alpha = 0.92f),
             style = Stroke(width = trackWidth + 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
-            path = path,
-            color = lineColor,
+            path = trackPath,
+            color = Color(line.colorHex),
             style = Stroke(width = trackWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 
-    // 2. Draw compact station dots, golden interchange hubs, and station names when zoomed in
-    val drawnStationKeys = mutableSetOf<String>()
-    for (line in RiyadhMetroData.lines) {
-        val lineColor = Color(line.colorHex)
-        for (station in line.stations) {
-            val dedupKey = station.hubId.ifBlank { station.nameEn }
-            if (!drawnStationKeys.add(dedupKey)) continue
-            val pt = projector.project(station.location)
-            if (!projector.isVisible(pt, 60f)) continue
+    // 2. Draw deduplicated station dots, golden interchange hubs, and non-overlapping labels
+    var stationCount = 0
+    val unique = RiyadhMetroData.uniqueStations
+    for (i in unique.indices) {
+        val (line, station) = unique[i]
+        val pt = projector.project(station.location)
+        if (!projector.isVisible(pt, 60f)) continue
 
-            val outerR = if (station.isInterchange) 6.5f else 4.2f
-            drawCircle(Color.White, radius = outerR + 1.8f, center = pt)
-            drawCircle(
-                color = if (station.isInterchange) SaudiGold else lineColor,
-                radius = outerR,
-                center = pt
-            )
-            drawCircle(
-                color = if (station.isInterchange) RoyalEmerald else Color.White,
-                radius = if (station.isInterchange) 3.0f else 1.8f,
-                center = pt
-            )
+        if (stationCount < buffers.metroStationScreenXs.size) {
+            buffers.metroStationScreenXs[stationCount] = pt.x
+            buffers.metroStationScreenYs[stationCount] = pt.y
+            stationCount++
+        }
 
-            val showLabel = (station.isInterchange && projector.zoom >= 11.4) ||
-                (!isNavigating && projector.zoom >= 13.4) ||
-                (isNavigating && projector.zoom >= 14.8)
-            if (showLabel) {
-                val title = if (language == AppLanguage.ARABIC) station.nameAr else station.nameEn
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawText(title, pt.x + outerR + 7f, pt.y + 7f, stationPaint)
-                }
+        val outerR = if (station.isInterchange) 6.5f else 4.2f
+        drawCircle(Color.White, radius = outerR + 1.8f, center = pt)
+        drawCircle(
+            color = if (station.isInterchange) SaudiGold else Color(line.colorHex),
+            radius = outerR,
+            center = pt
+        )
+        drawCircle(
+            color = if (station.isInterchange) RoyalEmerald else Color.White,
+            radius = if (station.isInterchange) 3.0f else 1.8f,
+            center = pt
+        )
+
+        val showLabel = (station.isInterchange && projector.zoom >= 11.4) ||
+            (!isNavigating && projector.zoom >= 13.4) ||
+            (isNavigating && projector.zoom >= 14.8)
+        if (showLabel) {
+            val title = if (language == AppLanguage.ARABIC) station.nameAr else station.nameEn
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawText(title, pt.x + outerR + 7f, pt.y + 7f, stationPaint)
             }
         }
     }
 
-    // 3. Draw live animated moving metro train capsules along all 6 lines in browse mode only
-    //    (skipped during active navigation to eliminate per-frame DoubleArray/List allocations!)
+    // 3. Draw 1 zero-allocation animated train per line in browse mode only
     if (!isNavigating) {
-        for ((lineIdx, line) in RiyadhMetroData.lines.withIndex()) {
-            val lineColor = Color(line.colorHex)
+        val scratch = buffers.trainScratch
+        for (lineIdx in RiyadhMetroData.lines.indices) {
+            val line = RiyadhMetroData.lines[lineIdx]
             val offset1 = ((trainPhase + lineIdx * 0.17f) % 1f)
-            val offset2 = ((1f - trainPhase + lineIdx * 0.29f) % 1f)
-            drawAnimatedMetroTrain(projector, line, offset1, lineColor)
-            if (projector.zoom >= 10.5) {
-                drawAnimatedMetroTrain(projector, line, offset2, lineColor)
-            }
+            drawAnimatedMetroTrain(projector, lineIdx, offset1, Color(line.colorHex), scratch)
         }
     }
+    return stationCount
 }
 
 private fun DrawScope.drawAnimatedMetroTrain(
     projector: MapProjector,
-    line: RiyadhMetroLine,
+    lineIndex: Int,
     fraction: Float,
-    lineColor: Color
+    lineColor: Color,
+    scratch: DoubleArray
 ) {
-    val coords = line.stations.map { it.location }
-    if (coords.size < 2) return
-
-    val segLengths = DoubleArray(coords.size - 1) { i ->
-        GeoMath.distanceMeters(coords[i], coords[i + 1]).coerceAtLeast(1.0)
-    }
-    val totalLen = segLengths.sum().coerceAtLeast(1.0)
-    var target = fraction.coerceIn(0f, 1f) * totalLen
-
-    var segIdx = 0
-    while (segIdx < segLengths.lastIndex && target > segLengths[segIdx]) {
-        target -= segLengths[segIdx]
-        segIdx++
-    }
-    val localT = (target / segLengths[segIdx]).coerceIn(0.0, 1.0)
-    val a = coords[segIdx]
-    val b = coords[segIdx + 1]
-    val pos = GeoPoint(
-        latitude = a.latitude + (b.latitude - a.latitude) * localT,
-        longitude = a.longitude + (b.longitude - a.longitude) * localT
-    )
-
-    val screenPos = projector.project(pos)
+    if (!RiyadhMetroData.sampleTrackSegment(lineIndex, fraction, scratch)) return
+    val screenPos = projector.project(GeoPoint(scratch[0], scratch[1]))
     if (!projector.isVisible(screenPos, 40f)) return
 
-    val screenA = projector.project(a)
-    val screenB = projector.project(b)
+    val screenA = projector.project(GeoPoint(scratch[2], scratch[3]))
+    val screenB = projector.project(GeoPoint(scratch[4], scratch[5]))
     val angleDeg = Math.toDegrees(atan2((screenB.y - screenA.y).toDouble(), (screenB.x - screenA.x).toDouble())).toFloat()
 
     // Glowing train aura
-    drawCircle(lineColor.copy(alpha = 0.28f), radius = 17f, center = screenPos)
+    drawCircle(lineColor.copy(alpha = 0.28f), radius = 16f, center = screenPos)
 
     // Sleek animated metro train capsule rotated along track direction
     rotate(degrees = angleDeg, pivot = screenPos) {
@@ -2133,7 +2171,6 @@ private fun DrawScope.drawAnimatedMetroTrain(
             size = Size(trainW, trainH),
             cornerRadius = CornerRadius(6f, 6f)
         )
-        // Bright white headlight/windshield stripe
         drawRoundRect(
             color = Color.White.copy(alpha = 0.92f),
             topLeft = Offset(screenPos.x + trainW * 0.14f, screenPos.y - trainH * 0.28f),
@@ -2146,7 +2183,8 @@ private fun DrawScope.drawAnimatedMetroTrain(
 private fun DrawScope.drawSaudiRoadCorridors(
     projector: MapProjector,
     activeLayer: MapLayer,
-    showTransit: Boolean
+    showTransit: Boolean,
+    railPath: Path
 ) {
     if (projector.zoom < 10.5) {
         val roadAlpha = if (activeLayer == MapLayer.SATELLITE) 0.55f else 0.72f
@@ -2179,7 +2217,7 @@ private fun DrawScope.drawSaudiRoadCorridors(
 
     if (showTransit) {
         for ((_, pts) in SaudiRoadGraph.transitCorridors) {
-            val railPath = Path()
+            railPath.rewind()
             pts.forEachIndexed { idx, pt ->
                 val p = projector.project(pt)
                 if (idx == 0) railPath.moveTo(p.x, p.y) else railPath.lineTo(p.x, p.y)

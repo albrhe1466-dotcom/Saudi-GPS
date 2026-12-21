@@ -353,7 +353,17 @@ object SaudiAtlasData {
             SaudiPlace("groc_tamimi_narjis", "Tamimi Markets — Al Narjis", "أسواق التميمي — النرجس", "King Salman Rd • Riyadh", "طريق الملك سلمان • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.8368, 46.6650), aliases = listOf("tamimi", "التميمي", "تموينات", "سوبرماركت")),
             SaudiPlace("groc_othaim_riyadh", "Al Othaim Markets", "أسواق عبدالله العثيم", "Al Yasmin • Riyadh", "حي الياسمين • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.8190, 46.6540), aliases = listOf("othaim", "العثيم", "بقالة", "تموينات")),
             SaudiPlace("groc_panda_riyadh", "Hyper Panda — Olaya", "هايبر بنده — العليا", "Al Olaya • Riyadh", "العليا • الرياض", "Riyadh", "الرياض", PlaceCategory.GROCERY, GeoPoint(24.7395, 46.6780), aliases = listOf("panda", "بنده", "grocery")),
-            SaudiPlace("groc_danube_jeddah", "Danube Market — Jeddah", "أسواق الدانوب — جدة", "Tahlia St • Jeddah", "شارع التحلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.GROCERY, GeoPoint(21.5648, 39.1520), aliases = listOf("danube", "الدانوب", "سوبرماركت"))
+            SaudiPlace("groc_danube_jeddah", "Danube Market — Jeddah", "أسواق الدانوب — جدة", "Tahlia St • Jeddah", "شارع التحلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.GROCERY, GeoPoint(21.5648, 39.1520), aliases = listOf("danube", "الدانوب", "سوبرماركت")),
+
+            // Offline Major Saudi Cemeteries
+            SaudiPlace("cem_al_owd", "Al Owd Cemetery", "مقبرة العود", "Al Owd • Riyadh", "حي العود • الرياض", "Riyadh", "الرياض", PlaceCategory.CEMETERY, GeoPoint(24.6238, 46.7276), aliases = listOf("cemetery", "مقبرة", "العود")),
+            SaudiPlace("cem_al_shamal", "Al Shamal Cemetery", "مقبرة الشمال", "North Riyadh • King Fahd Rd", "شمال الرياض • طريق الملك فهد", "Riyadh", "الرياض", PlaceCategory.CEMETERY, GeoPoint(24.8442, 46.6095), aliases = listOf("north cemetery", "مقبرة الشمال", "مقبرة")),
+            SaudiPlace("cem_al_naseem", "Al Naseem Cemetery", "مقبرة النسيم", "East Riyadh • Al Naseem", "شرق الرياض • النسيم", "Riyadh", "الرياض", PlaceCategory.CEMETERY, GeoPoint(24.7254, 46.8475), aliases = listOf("naseem cemetery", "مقبرة النسيم", "مقبرة")),
+            SaudiPlace("cem_south_riyadh", "South Riyadh Cemetery", "مقبرة جنوب الرياض", "Al Mansouriyah • Riyadh", "المنصورية • الرياض", "Riyadh", "الرياض", PlaceCategory.CEMETERY, GeoPoint(24.5732, 46.7478), aliases = listOf("south cemetery", "مقبرة جنوب الرياض")),
+            SaudiPlace("cem_al_baqi", "Al-Baqi Cemetery", "مقبرة البقيع", "Al-Haram • Madinah", "المنطقة المركزية • المدينة المنورة", "Madinah", "المدينة المنورة", PlaceCategory.CEMETERY, GeoPoint(24.4673, 39.6164), aliases = listOf("baqi", "البقيع", "جنت البقيع", "مقبرة")),
+            SaudiPlace("cem_al_mualla", "Al-Mu'alla Cemetery", "مقبرة المعلاة", "Al Hajun • Makkah", "الحجون • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.CEMETERY, GeoPoint(21.4342, 39.8300), aliases = listOf("mualla", "المعلاة", "مقبرة")),
+            SaudiPlace("cem_jeddah_faisaliyah", "Al Faisaliyah Cemetery", "مقبرة الفيصلية", "Al Faisaliyah • Jeddah", "حي الفيصلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.CEMETERY, GeoPoint(21.5594, 39.1765), aliases = listOf("jeddah cemetery", "مقبرة الفيصلية", "مقبرة")),
+            SaudiPlace("cem_dammam", "Dammam Cemetery", "مقبرة الدمام", "Al Mazruiyah • Dammam", "الدمام • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CEMETERY, GeoPoint(26.4258, 50.1072), aliases = listOf("dammam cemetery", "مقبرة الدمام", "مقبرة"))
         )
 
     val knownSpeedCameras: List<SaudiSpeedCamera>
@@ -378,7 +388,8 @@ object SaudiAtlasData {
         PlaceCategory.FUEL,
         PlaceCategory.AIRPORT,
         PlaceCategory.RAILWAY,
-        PlaceCategory.BUS_STOP
+        PlaceCategory.BUS_STOP,
+        PlaceCategory.CEMETERY
     )
 
     val mapPoiPlaces: List<SaudiPlace> by lazy {

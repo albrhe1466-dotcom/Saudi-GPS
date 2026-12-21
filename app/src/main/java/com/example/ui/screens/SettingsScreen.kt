@@ -96,7 +96,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.0" else "Settings & GPS Diagnostics • Version 6.0.0",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.0.1" else "Settings & GPS Diagnostics • Version 6.0.1",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -446,54 +446,7 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Floating PiP, Lock Screen Card & 1-Tap Home Screen Widget
-        item {
-            val context = androidx.compose.ui.platform.LocalContext.current
-            SettingsCard(title = if (isAr) "الويدجت والنافذة العائمة وشاشة القفل" else "Mini-Map PiP, Lock Screen & Widget") {
-                Text(
-                    text = if (isAr) {
-                        "أثناء الملاحة، عند خروجك من التطبيق تظهر خريطة مصغّرة عائمة تلقائياً مع بطاقة التوجيه المباشر على شاشة القفل."
-                    } else {
-                        "Leaving active navigation automatically opens a floating Picture-in-Picture mini-map and keeps live turn-by-turn guidance on your Lock Screen."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                            val appWidgetManager = android.appwidget.AppWidgetManager.getInstance(context)
-                            val provider = android.content.ComponentName(
-                                context,
-                                com.example.widget.SaudiGpsMiniWidgetProvider::class.java
-                            )
-                            if (appWidgetManager.isRequestPinAppWidgetSupported) {
-                                appWidgetManager.requestPinAppWidget(provider, null, null)
-                            } else {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    if (isAr) "اضغط مطولاً على الشاشة الرئيسية ← الويدجت ← جي بي إس السعودي"
-                                    else "Long-press Home Screen → Widgets → Saudi GPS",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pin_home_widget_button")
-                ) {
-                    Icon(Icons.Default.Widgets, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (isAr) "إضافة ويدجت جي بي إس السعودي للشاشة الرئيسية" else "Pin Saudi GPS Widget to Home Screen",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // 7. Offline Storage Management
+        // 6. Offline Storage Management
         item {
             SettingsCard(title = if (isAr) "تخزين الخرائط دون إنترنت" else "Offline Map Cache") {
                 Row(
@@ -531,17 +484,17 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Android Auto Status & Quick Setup Card
+        // 7. Android Auto Real Navigation Status Card
         item {
             SettingsCard(
                 title = if (isAr) "شاشة السيارة (Android Auto)" else "Car Display (Android Auto)"
             ) {
                 ProviderStatusRow(
-                    name = if (isAr) "خدمة الصوت والملاحة لشاشة السيارة نشطة" else "Car Companion Media & Voice Service Ready",
+                    name = if (isAr) "خرائط ملاحة حقيقية وبحث صوتي نشطة" else "Real Navigation Map & Google Voice Search Ready",
                     status = if (isAr) {
-                        "1. افتح وضع المطور في Android Auto (اضغط الإصدار 10 مرات).\n2. فعّل «مصادر غير معروفة» واضبط «وضع التطبيق» على «مطوّر».\n3. افتح جي بي إس السعودي مرة واحدة ثم اختره في تخصيص المشغّل."
+                        "• يعرض التطبيق خريطة شوارع حقيقية مع توجيه منعطف بمنعطف والبحث الصوتي من جوجل مباشرة (دون إنترنت وبالإنترنت).\n• الوضع الواقعي بالأقمار الصناعية متاح على شاشة الهاتف فقط للحفاظ على وضوح وسرعة شاشة السيارة."
                     } else {
-                        "1. Unlock Developer Mode in Android Auto (tap Version 10 times).\n2. Enable Unknown sources AND set Application Mode to Developer.\n3. Open Saudi GPS once, then check it in Customize Launcher."
+                        "• Launches as a true Android Auto navigation app with live street map, turn-by-turn guidance, and voice search (online & offline).\n• Realistic satellite mode stays strictly on the phone settings for crisp car-screen clarity."
                     }
                 )
             }

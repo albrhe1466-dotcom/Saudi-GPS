@@ -63,6 +63,7 @@ fun iconForCategory(category: PlaceCategory): ImageVector = when (category) {
     PlaceCategory.BOOKSTORE -> Icons.Default.MenuBook
     PlaceCategory.PARK -> Icons.Default.Park
     PlaceCategory.GROCERY -> Icons.Default.ShoppingCart
+    PlaceCategory.CEMETERY -> Icons.Default.AccountBalance
     PlaceCategory.TOURISM -> Icons.Default.Landscape
     PlaceCategory.HOTEL -> Icons.Default.Hotel
 }

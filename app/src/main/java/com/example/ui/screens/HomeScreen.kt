@@ -77,6 +77,7 @@ private val nearbyCategories = listOf(
     NearbyCategoryOption(PlaceCategory.RAILWAY, "المترو", "Metro", PoiMetroColor),
     NearbyCategoryOption(PlaceCategory.BUS_STOP, "الحافلات", "Bus Stops", PoiBusStopColor),
     NearbyCategoryOption(PlaceCategory.AIRPORT, "المطارات", "Airports", PoiAirportColor),
+    NearbyCategoryOption(PlaceCategory.CEMETERY, "المقابر", "Cemeteries", PoiCemeteryColor),
     NearbyCategoryOption(PlaceCategory.HOTEL, "الفنادق", "Hotels", PoiHotelColor)
 )
 

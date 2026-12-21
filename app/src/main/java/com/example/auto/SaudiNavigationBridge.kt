@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Process-local live navigation state bridge shared between the phone UI ([com.example.viewmodel.SaudiGpsViewModel])
- * and the Android Auto head-unit screen ([SaudiCarAppService]).
+ * and the Android Auto head-unit navigation screen ([SaudiCarAppService]).
  */
 data class CarNavigationSnapshot(
     val language: AppLanguage = AppLanguage.ARABIC,
@@ -16,6 +16,7 @@ data class CarNavigationSnapshot(
     val headingDegrees: Float = 0f,
     val speedKmh: Float = 0f,
     val isNavigating: Boolean = false,
+    val isVoiceMuted: Boolean = false,
     val activeRoute: NavigationRoute? = null,
     val currentStepIndex: Int = 0,
     val remainingDistanceMeters: Double = 0.0,
@@ -24,6 +25,7 @@ data class CarNavigationSnapshot(
     val activeRoadAlert: ProximityRoadAlert? = null,
     val onRouteAlerts: List<RouteBoundAlert> = emptyList(),
     val savedPlaces: List<SaudiPlace> = emptyList(),
+    val liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     val communityReports: List<CommunityReport> = emptyList(),
     val realisticModeEnabled: Boolean = false
 )
@@ -33,6 +35,9 @@ object SaudiNavigationBridge {
     val snapshot: StateFlow<CarNavigationSnapshot> = _snapshot.asStateFlow()
 
     @Volatile
+    var isPhoneSessionAttached: Boolean = false
+
+    @Volatile
     var onCarStartNavigationToPlace: ((SaudiPlace) -> Unit)? = null
 
     @Volatile
@@ -40,6 +45,9 @@ object SaudiNavigationBridge {
 
     @Volatile
     var onCarReroute: (() -> Unit)? = null
+
+    @Volatile
+    var onCarToggleVoiceMute: (() -> Unit)? = null
 
     fun publish(snapshot: CarNavigationSnapshot) {
         _snapshot.value = snapshot
@@ -55,5 +63,9 @@ object SaudiNavigationBridge {
 
     fun requestReroute() {
         onCarReroute?.invoke()
+    }
+
+    fun requestToggleVoiceMute() {
+        onCarToggleVoiceMute?.invoke()
     }
 }

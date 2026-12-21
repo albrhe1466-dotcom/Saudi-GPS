@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
@@ -26,9 +27,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -492,6 +499,94 @@ fun SaudiGpsRootApp(
                                 onClearTileCache = viewModel::clearTileCache,
                                 onRequestLocationPermission = requestLocationPermission
                             )
+                        }
+                    }
+                }
+            }
+
+            // Centered In-App Update Available Dialog (uses Dialog — never AlertDialog — for crisp Robolectric compatibility!)
+            val updateInfo = uiState.availableUpdate
+            if (updateInfo != null && uiState.activeSession == null && !isInPipMode) {
+                Dialog(
+                    onDismissRequest = { viewModel.dismissUpdateDialog() },
+                    properties = DialogProperties(usePlatformDefaultWidth = true)
+                ) {
+                    Surface(
+                        color = CharcoalSurface,
+                        shape = RoundedCornerShape(26.dp),
+                        border = BorderStroke(1.5.dp, SaudiGoldBorder),
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("app_update_dialog")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_saudi_gps_emblem),
+                                contentDescription = "Saudi GPS",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Text(
+                                text = if (isAr) {
+                                    "يتوفر تحديث جديد • الإصدار ${updateInfo.versionName}"
+                                } else {
+                                    "Update Available • v${updateInfo.versionName}"
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = RoyalEmeraldDeep,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
+                            )
+                            val notes = if (isAr) updateInfo.notesAr else updateInfo.notesEn
+                            if (notes.isNotBlank()) {
+                                Text(
+                                    text = notes,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.downloadUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        appContext.startActivity(openIntent)
+                                    }
+                                    viewModel.dismissUpdateDialog()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RoyalEmerald,
+                                    contentColor = NavWhite
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("app_update_download_button")
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = SaudiGoldBright)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isAr) "تحديث الآن عبر GitHub" else "Update Now on GitHub",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewModel.dismissUpdateDialog() },
+                                modifier = Modifier.testTag("app_update_dismiss_button")
+                            ) {
+                                Text(
+                                    text = if (isAr) "لاحقاً" else "Later",
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

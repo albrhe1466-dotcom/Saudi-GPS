@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.saudigps.krmxqv"
     minSdk = 24
     targetSdk = 37
-    versionCode = 8
-    versionName = "6.0.0"
+    versionCode = 9
+    versionName = "6.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -94,9 +94,9 @@ dependencies {
   implementation(libs.androidx.camera.core)
   implementation(libs.androidx.camera.lifecycle)
   implementation(libs.androidx.camera.view)
-  // Pure Android Auto Media profile uses androidx.media (commented car.app to keep merged manifest clean for Unknown sources)
-  // implementation(libs.androidx.car.app)
-  // implementation(libs.androidx.car.app.projected)
+  // Real Android Auto Navigation app (androidx.car.app 1.7.0)
+  implementation(libs.androidx.car.app)
+  implementation(libs.androidx.car.app.projected)
   implementation(libs.androidx.media)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)

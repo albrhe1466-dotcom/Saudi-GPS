@@ -1,6 +1,8 @@
 package com.example.engine
 
 import android.content.Context
+import coil.Coil
+import coil.request.ImageRequest
 import com.example.model.GeoMath
 import com.example.model.PlaceCategory
 import com.example.model.PlacePhoto
@@ -32,7 +34,8 @@ import java.util.concurrent.TimeUnit
  */
 class PlacePhotoEngine(context: Context) {
 
-    private val cacheFile = File(context.applicationContext.filesDir, "place_photos_v6.json")
+    private val appContext = context.applicationContext
+    private val cacheFile = File(appContext.filesDir, "place_photos_v6.json")
     private val memoryCache = ConcurrentHashMap<String, List<PlacePhoto>>()
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -158,9 +161,23 @@ class PlacePhotoEngine(context: Context) {
             if (collected.isNotEmpty()) {
                 memoryCache[cacheKey] = collected.toList()
                 persistCache()
+                warmThumbnailsToDisk(collected)
             }
             collected.toList()
         }
+
+    private fun warmThumbnailsToDisk(photos: List<PlacePhoto>) {
+        runCatching {
+            val loader = Coil.imageLoader(appContext)
+            for (photo in photos) {
+                val req = ImageRequest.Builder(appContext)
+                    .data(photo.thumbnailUrl)
+                    .addHeader("User-Agent", USER_AGENT)
+                    .build()
+                loader.enqueue(req)
+            }
+        }
+    }
 
     private fun fetchWikipediaAndWikidataPhotos(
         place: SaudiPlace,
@@ -439,7 +456,7 @@ class PlacePhotoEngine(context: Context) {
     }
 
     companion object {
-        const val USER_AGENT = "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)"
+        const val USER_AGENT = "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)"
         private const val MAX_PHOTOS = 4
         private const val MAX_CACHED_PLACES = 120
 

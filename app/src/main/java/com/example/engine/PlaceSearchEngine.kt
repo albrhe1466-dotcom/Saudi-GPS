@@ -51,6 +51,30 @@ class SaudiPlaceSearchEngine {
         }
         if (query.isBlank()) return base
 
+        // Direct coordinate lookup (e.g. "24.8416, 46.6800") works 100% offline!
+        parseCoordinateQuery(query)?.let { pt ->
+            if (GeoMath.isInsideSaudiArabia(pt)) {
+                val coordLabel = String.format(java.util.Locale.US, "%.5f, %.5f", pt.latitude, pt.longitude)
+                val nearest = SaudiAtlasData.allPlaces.minByOrNull { GeoMath.distanceMeters(pt, it.location) }
+                val regEn = nearest?.regionEn ?: "Saudi Arabia"
+                val regAr = nearest?.regionAr ?: "السعودية"
+                return listOf(
+                    SaudiPlace(
+                        id = "coord_${(pt.latitude * 10000).toInt()}_${(pt.longitude * 10000).toInt()}",
+                        nameEn = "Location $coordLabel",
+                        nameAr = "موقع $coordLabel",
+                        subtitleEn = regEn,
+                        subtitleAr = regAr,
+                        regionEn = regEn,
+                        regionAr = regAr,
+                        category = PlaceCategory.DISTRICT,
+                        location = pt,
+                        isOfflineBundled = false
+                    )
+                )
+            }
+        }
+
         val norm = GeoMath.normalizeSaudiQuery(query)
         val strippedNorm = stripArabicPrefixes(norm)
         val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
@@ -175,7 +199,7 @@ class SaudiPlaceSearchEngine {
             "&outFields=PlaceName,Place_addr,City,Region,Type&maxLocations=15&f=pjson$locParam"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS-Android/3.5")
+            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -242,7 +266,7 @@ class SaudiPlaceSearchEngine {
         val url = "https://photon.komoot.io/api/?q=$encoded&bbox=34.4,16.2,55.7,32.2&limit=15$biasQuery"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS-Android/3.2 (contact@saudigps.app)")
+            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -266,8 +290,10 @@ class SaudiPlaceSearchEngine {
                 val countryCode = props.optString("countrycode").uppercase()
                 if (countryCode.isNotEmpty() && countryCode != "SA") continue
 
+                val housenumber = props.optString("housenumber")
                 val name = props.optString("name").ifBlank {
-                    props.optString("street").ifBlank { props.optString("district") }
+                    listOf(housenumber, props.optString("street")).filter { it.isNotBlank() }.joinToString(" ")
+                        .ifBlank { props.optString("district") }
                 }.ifBlank { continue }
                 val district = props.optString("district").ifBlank { props.optString("locality") }
                 val city = props.optString("city").ifBlank { props.optString("state") }
@@ -309,7 +335,7 @@ class SaudiPlaceSearchEngine {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS-Android/3.2 (contact@saudigps.app)")
+            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .header("Accept-Language", langHeader)
             .build()
 
@@ -370,6 +396,96 @@ class SaudiPlaceSearchEngine {
             .ifBlank { norm }
     }
 
+    /**
+     * Reverse-geocodes a dropped map pin into its real Saudi street address, building/house name,
+     * and district (ArcGIS keyless `reverseGeocode` + Nominatim `reverse` fallback).
+     */
+    suspend fun reverseGeocodeAddress(
+        point: GeoPoint,
+        language: AppLanguage,
+        allowOnline: Boolean
+    ): SaudiPlace? = withContext(Dispatchers.IO) {
+        if (!allowOnline || !GeoMath.isInsideSaudiArabia(point)) return@withContext null
+        val langCode = if (language == AppLanguage.ARABIC) "AR" else "EN"
+        val arcgis = runCatching {
+            val url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode" +
+                "?location=${point.longitude},${point.latitude}&langCode=$langCode&f=pjson"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val addrObj = JSONObject(body).optJSONObject("address") ?: return@use null
+                val street = addrObj.optString("Address").ifBlank { addrObj.optString("ShortLabel") }.trim()
+                val longLabel = addrObj.optString("LongLabel").ifBlank { addrObj.optString("Match_addr") }.trim()
+                val city = addrObj.optString("City").ifBlank { addrObj.optString("Region") }
+                    .ifBlank { if (language == AppLanguage.ARABIC) "السعودية" else "Saudi Arabia" }
+                if (street.length < 2 && longLabel.length < 2) return@use null
+                val titleRaw = street.ifBlank { longLabel.substringBefore(",") }
+                SaudiPlace(
+                    id = "pin_${(point.latitude * 10000).toInt()}_${(point.longitude * 10000).toInt()}",
+                    nameEn = SaudiLanguagePurifier.toPureEnglish(titleRaw),
+                    nameAr = SaudiLanguagePurifier.toPureArabic(titleRaw),
+                    subtitleEn = SaudiLanguagePurifier.toPureEnglish(longLabel.ifBlank { city }).take(84),
+                    subtitleAr = SaudiLanguagePurifier.toPureArabic(longLabel.ifBlank { city }).take(84),
+                    regionEn = SaudiLanguagePurifier.toPureEnglish(city),
+                    regionAr = SaudiLanguagePurifier.toPureArabic(city),
+                    category = inferCategory("", addrObj.optString("Addr_type"), titleRaw),
+                    location = point,
+                    nationalAddressCode = addrObj.optString("Postal").takeIf { it.isNotBlank() },
+                    isOfflineBundled = false
+                )
+            }
+        }.getOrNull()
+        if (arcgis != null) return@withContext arcgis
+
+        runCatching {
+            val langHeader = if (language == AppLanguage.ARABIC) "ar,en" else "en,ar"
+            val url = "https://nominatim.openstreetmap.org/reverse?lat=${point.latitude}&lon=${point.longitude}&format=json&addressdetails=1"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .header("Accept-Language", langHeader)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val obj = JSONObject(body)
+                val display = obj.optString("display_name").trim()
+                val titleRaw = obj.optString("name").ifBlank { display.substringBefore(",") }.trim()
+                if (titleRaw.length < 2) return@use null
+                val addr = obj.optJSONObject("address")
+                val city = addr?.optString("city").orEmpty()
+                    .ifBlank { addr?.optString("suburb").orEmpty() }
+                    .ifBlank { addr?.optString("state").orEmpty() }
+                    .ifBlank { "Saudi Arabia" }
+                SaudiPlace(
+                    id = "pin_${(point.latitude * 10000).toInt()}_${(point.longitude * 10000).toInt()}",
+                    nameEn = SaudiLanguagePurifier.toPureEnglish(titleRaw),
+                    nameAr = SaudiLanguagePurifier.toPureArabic(titleRaw),
+                    subtitleEn = SaudiLanguagePurifier.toPureEnglish(display).take(84),
+                    subtitleAr = SaudiLanguagePurifier.toPureArabic(display).take(84),
+                    regionEn = SaudiLanguagePurifier.toPureEnglish(city),
+                    regionAr = SaudiLanguagePurifier.toPureArabic(city),
+                    category = inferCategory(obj.optString("class"), obj.optString("type"), titleRaw),
+                    location = point,
+                    nationalAddressCode = addr?.optString("postcode")?.takeIf { it.isNotBlank() },
+                    isOfflineBundled = false
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun parseCoordinateQuery(query: String): GeoPoint? {
+        val m = Regex("^\\s*(-?\\d{1,2}\\.\\d{2,})\\s*[,\\s]+\\s*(-?\\d{1,3}\\.\\d{2,})\\s*$").matchEntire(query)
+            ?: return null
+        val lat = m.groupValues[1].toDoubleOrNull() ?: return null
+        val lon = m.groupValues[2].toDoubleOrNull() ?: return null
+        return GeoPoint(lat, lon)
+    }
+
     private fun inferCategory(clazz: String, type: String, name: String): PlaceCategory {
         val lower = name.lowercase()
         val combinedType = "$clazz $type".lowercase()
@@ -379,6 +495,7 @@ class SaudiPlaceSearchEngine {
             type.contains("aerodrome") || lower.contains("airport") || name.contains("مطار") -> PlaceCategory.AIRPORT
             type.contains("station") || clazz == "railway" || name.contains("محطة") || name.contains("مترو") -> PlaceCategory.RAILWAY
             type.contains("bus") || name.contains("حافلة") || name.contains("باص") -> PlaceCategory.BUS_STOP
+            type.contains("cemetery") || type.contains("grave") || name.contains("مقبرة") || name.contains("مقابر") -> PlaceCategory.CEMETERY
             type.contains("pharmacy") || lower.contains("pharmacy") || name.contains("صيدلية") -> PlaceCategory.PHARMACY
             type.contains("hospital") || lower.contains("hospital") || name.contains("مستشفى") -> PlaceCategory.HOSPITAL
             type.contains("university") || lower.contains("university") || name.contains("جامعة") -> PlaceCategory.UNIVERSITY

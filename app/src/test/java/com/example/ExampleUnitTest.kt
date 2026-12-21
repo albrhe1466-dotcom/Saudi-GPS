@@ -415,7 +415,7 @@ class SaudiGpsCoreUnitTest {
         val allNames = com.example.data.saudi.RiyadhMetroData.allStations.map { it.second.nameEn }
         assertTrue(allNames.any { it.contains("Dr. Sulaiman Al Habib", ignoreCase = true) })
         assertTrue(allNames.any { it.contains("Imam Muhammad Bin Saud", ignoreCase = true) })
-        assertTrue(allNames.any { it.contains("SAB Bank", ignoreCase = true) })
+        assertTrue(allNames.any { it.contains("SABB", ignoreCase = true) || it.contains("SAB Bank", ignoreCase = true) })
 
         // User near Dr. Sulaiman Al Habib / Al Sahafah in North Riyadh going to Al Malaz (Orange Line)
         val northOrigin = GeoPoint(24.7960, 46.6310)
@@ -885,6 +885,142 @@ class SaudiGpsCoreUnitTest {
             PlaceCategory.PHARMACY,
             com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("pharmacy", "", "", "", "صيدلية النهدي")
         )
+    }
+
+    @Test
+    fun `OSRM bearings helper constrains driving and bus headings and omits walking or cycling`() {
+        assertEquals(
+            "&bearings=90,55;",
+            HybridRoutingEngine.buildOsrmBearingsParam(90.2f, TransportMode.DRIVING)
+        )
+        assertEquals(
+            "&bearings=350,55;",
+            HybridRoutingEngine.buildOsrmBearingsParam(-10f, TransportMode.BUS)
+        )
+        assertEquals("", HybridRoutingEngine.buildOsrmBearingsParam(180f, TransportMode.WALKING))
+        assertEquals("", HybridRoutingEngine.buildOsrmBearingsParam(180f, TransportMode.CYCLING))
+        assertEquals("", HybridRoutingEngine.buildOsrmBearingsParam(null, TransportMode.DRIVING))
+    }
+
+    @Test
+    fun `monotone step advancement never freezes on Step 0 at 60 kmh and detects wrong-way driving on same road`() {
+        val geom = (0..10).map { i -> GeoPoint(24.8000 + i * 0.001, 46.6500) } // ~111m per segment
+        val dest = SaudiPlace("d_ww", "Dest", "وجهة", "", "", "Riyadh", "الرياض", PlaceCategory.DISTRICT, geom.last())
+        val steps = listOf(
+            RouteStep("Depart", "انطلق", "Prince Faisal Bin Bandar", "طريق الأمير فيصل بن بندر", ManeuverType.DEPART, 222.0, 15.0, geom[0]),
+            RouteStep("Continue", "استمر", "Anas Ibn Malik Rd", "طريق أنس بن مالك", ManeuverType.STRAIGHT, 444.0, 30.0, geom[2]),
+            RouteStep("Turn right", "انعطف يميناً", "Othman Bin Affan Rd", "طريق عثمان بن عفان", ManeuverType.TURN_RIGHT, 444.0, 30.0, geom[6]),
+            RouteStep("Arrive", "وصلت", "Dest", "وجهة", ManeuverType.ARRIVE, 0.0, 0.0, geom.last())
+        )
+        val route = NavigationRoute(
+            id = "r_mono",
+            originName = "Start",
+            destination = dest,
+            geometry = geom,
+            steps = steps,
+            totalDistanceMeters = 1110.0,
+            totalDurationSeconds = 75.0,
+            transportMode = TransportMode.DRIVING,
+            preference = RoutePreference.FASTEST,
+            source = RouteSource.ONLINE_OSRM
+        )
+        // Driver at 60+ km/h already passed Step 1 (geom[2]) and is between geom[3] and geom[4] (~390m along route)
+        val posPastStep1 = GeoPoint(24.8035, 46.6500)
+        val (stepIdx, distToNext) = com.example.viewmodel.SaudiGpsViewModel.computeActiveStepIndex(
+            route = route,
+            currentSnap = null,
+            currentStepIndex = 0,
+            rawPos = posPastStep1
+        )
+        assertEquals("Must advance past Step 0 directly to Step 1 (Anas Ibn Malik Rd)", 1, stepIdx)
+        assertTrue("Remaining distance to Step 2 should be ~250-300m, was $distToNext", distToNext in 220.0..330.0)
+
+        // Wrong-way driving on the EXACT same road (snapDistanceMeters == 4 m < 15 m!) must trigger reroute!
+        assertTrue(
+            com.example.viewmodel.SaudiGpsViewModel.isOffRouteOrWrongWay(
+                snapDistanceMeters = 4.0,
+                headingDiffDeg = 165f,
+                speedKmh = 29f,
+                isWalking = false,
+                consecutiveWrongWayTicks = 2
+            )
+        )
+        assertFalse(
+            "Correct-direction driving on road must NOT trigger wrong-way reroute",
+            com.example.viewmodel.SaudiGpsViewModel.isOffRouteOrWrongWay(
+                snapDistanceMeters = 4.0,
+                headingDiffDeg = 12f,
+                speedKmh = 60f,
+                isWalking = false,
+                consecutiveWrongWayTicks = 0
+            )
+        )
+    }
+
+    @Test
+    fun `AppUpdateChecker compares versionCode and semver accurately and parses version json`() {
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(8, "6.0.0", 9, "6.0.1"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(8, "6.0.0", 8, "6.1.0"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(9, "6.0.1", 9, "6.0.1"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(10, "6.1.0", 9, "6.0.1"))
+
+        val parsed = com.example.engine.AppUpdateChecker.parseVersionJson(
+            """{"versionCode":9,"versionName":"6.0.1","downloadUrl":"https://albrhe1466-dotcom.github.io/Saudi-GPS/","notesAr":"تحديث جديد","notesEn":"New update"}"""
+        )
+        assertNotNull(parsed)
+        assertEquals(9, parsed!!.versionCode)
+        assertEquals("6.0.1", parsed.versionName)
+        assertEquals("https://albrhe1466-dotcom.github.io/Saudi-GPS/", parsed.downloadUrl)
+    }
+
+    @Test
+    fun `LiveNeighborhoodPoiEngine classifies cemeteries in ArcGIS and OSM landuse tags`() {
+        assertEquals(
+            PlaceCategory.CEMETERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory("Cemetery", "Al Owd Cemetery")
+        )
+        assertEquals(
+            PlaceCategory.CEMETERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory("Landmark", "مقبرة الشمال")
+        )
+        assertEquals(
+            PlaceCategory.CEMETERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "مقبرة النسيم", landuse = "cemetery")
+        )
+        assertEquals(
+            PlaceCategory.CEMETERY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("grave_yard", "", "", "", "Al-Baqi")
+        )
+        assertTrue(
+            "Offline SaudiAtlasData must bundle major Saudi cemeteries",
+            com.example.data.saudi.SaudiAtlasData.allPlaces.count { it.category == PlaceCategory.CEMETERY } >= 6
+        )
+    }
+
+    @Test
+    fun `official Riyadh Metro has exact 85 unique stations, Yellow line Governmental and Military complexes, and curved trackPoints`() {
+        assertEquals(85, com.example.data.saudi.RiyadhMetroData.uniqueStationCount)
+        assertEquals(85, com.example.data.saudi.RiyadhMetroData.uniqueStations.size)
+
+        val yellow = com.example.data.saudi.RiyadhMetroData.lines.first { it.id == "metro_yellow" }
+        val yellowNames = yellow.stations.map { it.nameEn }
+        assertTrue(yellowNames.contains("PNU"))
+        assertTrue(yellowNames.contains("Governmental Complex"))
+        assertTrue(yellowNames.contains("Military Medical Complex"))
+        assertTrue(yellowNames.contains("Airport T5"))
+        assertTrue(yellow.trackPoints.size > yellow.stations.size + 10)
+
+        val green = com.example.data.saudi.RiyadhMetroData.lines.first { it.id == "metro_green" }
+        val greenNames = green.stations.map { it.nameEn }
+        assertTrue(greenNames.contains("Salahuddin"))
+        assertTrue(greenNames.contains("National Hospital"))
+
+        val purple = com.example.data.saudi.RiyadhMetroData.lines.first { it.id == "metro_purple" }
+        assertTrue(purple.trackPoints.size > purple.stations.size + 10)
+
+        val scratch = DoubleArray(6)
+        assertTrue(com.example.data.saudi.RiyadhMetroData.sampleTrackSegment(3, 0.5f, scratch))
+        assertTrue(GeoMath.isInsideSaudiArabia(GeoPoint(scratch[0], scratch[1])))
     }
 }
 

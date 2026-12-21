@@ -97,7 +97,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 val b3 = async {
                     runCatching {
                         queryArcGisCategories(
-                            categories = "Park,Mosque,Gas Station,School,College,Hospital,Clinic,Pharmacy,Hotel,Bus Station,Metro Station,Airport",
+                            categories = "Park,Mosque,Cemetery,Gas Station,School,College,University,Hospital,Clinic,Pharmacy,Hotel,Bus Station,Metro Station,Airport",
                             center = center,
                             searchExtent = extent,
                             langCode = langCode,
@@ -160,7 +160,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -229,7 +229,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
         )
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .header("Accept", "application/json")
             .build()
 
@@ -265,7 +265,8 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                     shop = tags.optString("shop"),
                     leisure = tags.optString("leisure"),
                     highway = tags.optString("highway"),
-                    name = bestName
+                    name = bestName,
+                    landuse = tags.optString("landuse")
                 ) ?: continue
 
                 val pt: GeoPoint = if (el.optString("type") == "node") {
@@ -393,13 +394,16 @@ class LiveNeighborhoodPoiEngine(context: Context) {
             shop: String,
             leisure: String,
             highway: String,
-            name: String
+            name: String,
+            landuse: String = ""
         ): PlaceCategory? {
             val am = amenity.lowercase()
             val sh = shop.lowercase()
             val le = leisure.lowercase()
             val hw = highway.lowercase()
+            val lu = landuse.lowercase()
             return when {
+                lu == "cemetery" || am == "grave_yard" -> PlaceCategory.CEMETERY
                 am == "cafe" || sh == "coffee" || sh == "tea" -> PlaceCategory.CAFE
                 sh in setOf("convenience", "supermarket", "grocery", "greengrocer", "mini_market", "general") ->
                     PlaceCategory.GROCERY
@@ -414,7 +418,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 sh == "mall" || sh == "department_store" -> PlaceCategory.MALL
                 le == "park" || le == "garden" -> PlaceCategory.PARK
                 hw == "bus_stop" || am == "bus_station" -> PlaceCategory.BUS_STOP
-                else -> classifyArcGisCategory("$am $sh $le $hw", name)
+                else -> classifyArcGisCategory("$am $sh $le $hw $lu", name)
             }
         }
 
@@ -440,6 +444,9 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 t.contains("school") || t.contains("education") ||
                     n.contains("school") || n.contains("academy") || n.contains("مدرسة") || n.contains("أكاديمية") ->
                     PlaceCategory.SCHOOL
+                t.contains("cemetery") || t.contains("grave") || t.contains("burial") ||
+                    n.contains("cemetery") || n.contains("graveyard") || n.contains("مقبرة") || n.contains("مقابر") || n.contains("مقبره") ->
+                    PlaceCategory.CEMETERY
                 t.contains("mosque") || t.contains("worship") || n.contains("mosque") || n.contains("مسجد") ||
                     (n.contains("جامع") && !n.contains("جامعة") && !n.contains("الجامعي")) ->
                     PlaceCategory.MOSQUE

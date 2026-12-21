@@ -73,6 +73,7 @@ val PoiFuelColor = Color(0xFF0369A1)         // Petrol Azure for Fuel Stations
 val PoiAirportColor = Color(0xFF0284C7)      // Aviation Sky Blue for Airports
 val PoiMetroColor = Color(0xFF1565C0)        // Metro Royal Blue for Metro & Rail Stations
 val PoiBusStopColor = Color(0xFF00895A)      // Riyadh Bus Emerald for Bus Stops
+val PoiCemeteryColor = Color(0xFF4E5D57)     // Calm Slate-Sage for Cemeteries
 val PoiTourismColor = Color(0xFF9A6700)      // Desert Gold for Landmarks
 
 // Traffic & Alert Semantic Colors
