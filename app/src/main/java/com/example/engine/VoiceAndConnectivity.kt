@@ -384,18 +384,26 @@ class VoiceGuidanceEngine(context: Context) {
         return buffer
     }
 
-    private fun buildAlertAnnouncement(
+    internal fun buildAlertAnnouncement(
         type: HazardType,
         distanceMeters: Double?,
         language: AppLanguage
     ): String {
-        val distTextAr = distanceMeters?.let {
-            val rounded = ((it / 50.0).toInt() * 50).coerceAtLeast(50)
-            "بعد $rounded متر، "
+        val distTextAr = distanceMeters?.let { meters ->
+            val safe = meters.coerceAtLeast(10.0)
+            when {
+                safe < 100.0 -> "على بُعد ${Math.round(safe)} متراً، "
+                safe < 1000.0 -> "على بُعد ${Math.round(safe / 10.0) * 10} متراً، "
+                else -> "على بُعد ${String.format(Locale.US, "%.1f", safe / 1000.0)} كيلومتر، "
+            }
         } ?: ""
-        val distTextEn = distanceMeters?.let {
-            val rounded = ((it / 50.0).toInt() * 50).coerceAtLeast(50)
-            "In $rounded meters, "
+        val distTextEn = distanceMeters?.let { meters ->
+            val safe = meters.coerceAtLeast(10.0)
+            when {
+                safe < 100.0 -> "${Math.round(safe)} meters ahead, "
+                safe < 1000.0 -> "${Math.round(safe / 10.0) * 10} meters ahead, "
+                else -> "${String.format(Locale.US, "%.1f", safe / 1000.0)} kilometers ahead, "
+            }
         } ?: ""
 
         return if (language == AppLanguage.ARABIC) {

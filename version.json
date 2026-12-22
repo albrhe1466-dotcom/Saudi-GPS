@@ -1,8 +1,8 @@
 {
-  "versionCode": 15,
-  "versionName": "6.0.7",
+  "versionCode": 16,
+  "versionName": "6.0.8",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إضافة عداد السرعة الدائري المباشر على Android Auto، ومزامنة الوضع الواقعي (الأقمار الصناعية) تلقائياً مع إعدادات الهاتف، ودعم Dashboard Trip وأوامر الصوت للملاحة.",
-  "notesEn": "Added live circular Speedometer on Android Auto, automatic Realistic Satellite Mode mirroring from Phone Settings, and full Dashboard Trip + voice NAVIGATE compliance."
+  "notesAr": "تحديث نظام الازدحام المروري الحي (أزرق/أصفر/أحمر) عبر سرعة GPS الفعلية وبيانات OpenStreetMap، وتوسيع كاميرات ساهر إلى 80 كاميرا مع صوت الرادار وتنبيه الحوادث بالأمتار الدقيقة، وإصلاح تحريك خريطة Android Auto وإظهار «إعادة التمركز» في الشاشة المقسّمة بتصميم عصري 2026.",
+  "notesEn": "Live Blue/Yellow/Red traffic from real GPS speed + OSM Overpass roadworks, 80 real Saudi Saher cameras with radar beep & exact-meter crash alerts, fixed Android Auto panning + Coolwalk split-screen Recenter pill, and sleek 2026 car UI."
 }

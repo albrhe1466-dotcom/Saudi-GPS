@@ -138,6 +138,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     private val locationEngine = SaudiLocationEngine(appContext)
     private val routingEngine = HybridRoutingEngine()
     val searchEngine = SaudiPlaceSearchEngine()
+    private val trafficEngine = LiveTrafficEngine()
     private val voiceEngine = VoiceGuidanceEngine(appContext)
     private val connectivityObserver = ConnectivityObserver(appContext)
     private val database = SaudiGpsDatabase.getInstance(appContext)
@@ -149,6 +150,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     @Volatile
     private var isOnline: Boolean = true
     private var wrongWayTicks = 0
+    private var carSlowTrafficTicks = 0
+    private val announcedCarRadarIds = HashSet<String>()
+    private var lastCarAlertId: String? = null
     private var lastRerouteMs = 0L
     private var navManagerStarted = false
     private var rerouteJob: Job? = null
@@ -165,6 +169,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     override fun onCreate(owner: LifecycleOwner) {
         LocalStreetGraph.init(appContext)
         OfflineRouteCache.init(appContext)
+        mapRenderer.onSurfaceRecenterClick = { recenterMap() }
         mapRenderer.attach()
         runCatching {
             carContext.getCarService(NavigationManager::class.java)
@@ -260,6 +265,12 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             }.getOrDefault(emptyList())
             val chosen = routes.firstOrNull() ?: return@launch
             wrongWayTicks = 0
+            carSlowTrafficTicks = 0
+            announcedCarRadarIds.clear()
+            lastCarAlertId = null
+            scope.launch(Dispatchers.IO) {
+                trafficEngine.refreshRouteCorridorHazards(origin, isOnline && !settings.forceOfflineMode)
+            }
             val navSnap = snap.copy(
                 isNavigating = true,
                 activeRoute = chosen,
@@ -288,6 +299,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             return
         }
         wrongWayTicks = 0
+        carSlowTrafficTicks = 0
+        announcedCarRadarIds.clear()
+        lastCarAlertId = null
         val next = _state.value.copy(
             isNavigating = false,
             activeRoute = null,
@@ -470,16 +484,58 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
 
         val avgSpeedMps = (route.totalDistanceMeters / route.totalDurationSeconds.coerceAtLeast(1.0)).coerceIn(2.0, 35.0)
         val remDur = (remDist / avgSpeedMps).coerceIn(60.0, 72.0 * 3600.0)
+
+        carSlowTrafficTicks = when {
+            route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..34f -> carSlowTrafficTicks + 1
+            speedKmh >= 42f -> 0
+            else -> carSlowTrafficTicks
+        }
+        val updatedRoute = if (route.transportMode == TransportMode.DRIVING && rawSnap != null) {
+            val probedSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+                geometry = route.geometry,
+                currentSpans = route.trafficSpans,
+                currentStep = route.steps.getOrNull(stepIdx),
+                snappedSegmentIndex = rawSnap.segmentIndex,
+                realGpsSpeedKmh = speedKmh,
+                consecutiveSlowTicks = carSlowTrafficTicks
+            )
+            if (probedSpans != route.trafficSpans) route.copy(trafficSpans = probedSpans) else route
+        } else {
+            route
+        }
+
         val alerts = SaudiGpsViewModel.computeOnRouteAlerts(
-            route = route,
+            route = updatedRoute,
             currentLocation = rawPos,
             currentSnap = rawSnap,
-            reports = snap.communityReports,
-            maxForwardMeters = 600.0
+            reports = snap.communityReports + trafficEngine.liveRoadReports.value,
+            maxForwardMeters = 750.0,
+            maxLateralMeters = 65.0,
+            speedCameras = trafficEngine.allKnownSpeedCameras()
         )
+        val topAlert = alerts.firstOrNull()?.toProximityAlert()
+        if (topAlert != null && topAlert.id != lastCarAlertId) {
+            lastCarAlertId = topAlert.id
+            val shouldBeep = if (topAlert.type == HazardType.SPEED_CAMERA) {
+                announcedCarRadarIds.add(topAlert.id)
+            } else {
+                true
+            }
+            if (shouldBeep) {
+                voiceEngine.playHazardAlert(
+                    type = topAlert.type,
+                    distanceMeters = topAlert.distanceMeters,
+                    language = snap.language,
+                    speakVoice = !snap.isVoiceMuted && topAlert.type != HazardType.SPEED_CAMERA,
+                    dedupeKey = "car_prox_${topAlert.id}"
+                )
+            }
+        } else if (topAlert == null) {
+            lastCarAlertId = null
+        }
 
         if (stepIdx != snap.currentStepIndex && !snap.isVoiceMuted) {
-            route.steps.getOrNull(stepIdx)?.instruction(snap.language)?.let { cue ->
+            updatedRoute.steps.getOrNull(stepIdx)?.instruction(snap.language)?.let { cue ->
                 voiceEngine.speak(cue, snap.language, isOnline, "car_step_$stepIdx")
             }
         }
@@ -488,11 +544,12 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             currentLocation = rawSnap?.takeIf { it.distanceMeters <= 18.0 }?.snappedPoint ?: loc,
             headingDegrees = forwardHeading,
             speedKmh = speedKmh,
+            activeRoute = updatedRoute,
             currentStepIndex = stepIdx,
             remainingDistanceMeters = remDist,
             remainingDurationSeconds = remDur,
             distanceToNextStepMeters = distToStep,
-            activeRoadAlert = alerts.firstOrNull()?.toProximityAlert(),
+            activeRoadAlert = topAlert,
             onRouteAlerts = alerts
         )
         _state.value = next

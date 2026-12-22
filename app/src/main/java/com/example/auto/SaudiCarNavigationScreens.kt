@@ -37,6 +37,7 @@ class SaudiCarNavigationScreen(
 ) : Screen(carContext), DefaultLifecycleObserver {
 
     private var stateJob: Job? = null
+    private var lastTemplateKey: String? = null
 
     init {
         lifecycle.addObserver(this)
@@ -44,10 +45,27 @@ class SaudiCarNavigationScreen(
 
     override fun onStart(owner: LifecycleOwner) {
         stateJob = lifecycleScope.launch {
-            controller.state.collect {
-                invalidate()
+            controller.state.collect { snap ->
+                val key = buildTemplateInvalidationKey(snap)
+                if (key != lastTemplateKey) {
+                    lastTemplateKey = key
+                    invalidate()
+                }
             }
         }
+    }
+
+    private fun buildTemplateInvalidationKey(snap: CarNavigationSnapshot): String = buildString {
+        append(snap.language.code).append('|')
+        append(snap.distanceUnit.name).append('|')
+        append(snap.isNavigating).append('|')
+        append(snap.isVoiceMuted).append('|')
+        append(snap.activeRoute?.id ?: "").append('|')
+        append(snap.currentStepIndex).append('|')
+        append((snap.distanceToNextStepMeters / 10.0).toInt()).append('|')
+        append((snap.remainingDistanceMeters / 50.0).toInt()).append('|')
+        append((snap.remainingDurationSeconds / 30.0).toInt()).append('|')
+        append(snap.activeRoadAlert?.id ?: "")
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -110,7 +128,15 @@ internal fun buildNavigationTemplate(
                     .build()
             )
     } else {
+        // Put إعادة التمركز / Recenter in Slot 1 so Android Auto Coolwalk split-screen NEVER drops it!
         actionStripBuilder
+            .addAction(
+                Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
+                    .setTitle(if (isAr) "إعادة التمركز" else "Recenter")
+                    .setOnClickListener { onRecenter() }
+                    .build()
+            )
             .addAction(
                 Action.Builder()
                     .setIcon(carIcon(context, R.drawable.ic_car_search))
@@ -123,13 +149,6 @@ internal fun buildNavigationTemplate(
                     .setIcon(carIcon(context, R.drawable.ic_car_saved))
                     .setTitle(if (isAr) "المحفوظة" else "Saved")
                     .setOnClickListener { onSaved() }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
-                    .setTitle(if (isAr) "إعادة التمركز" else "Recenter")
-                    .setOnClickListener { onRecenter() }
                     .build()
             )
     }
@@ -154,6 +173,12 @@ internal fun buildNavigationTemplate(
             .addAction(Action.PAN)
             .addAction(
                 Action.Builder()
+                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
+                    .setOnClickListener { onRecenter() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
                     .setIcon(carIcon(context, R.drawable.ic_car_zoom_in))
                     .setOnClickListener { onZoomIn() }
                     .build()
@@ -162,12 +187,6 @@ internal fun buildNavigationTemplate(
                 Action.Builder()
                     .setIcon(carIcon(context, R.drawable.ic_car_zoom_out))
                     .setOnClickListener { onZoomOut() }
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
-                    .setOnClickListener { onRecenter() }
                     .build()
             )
             .build()

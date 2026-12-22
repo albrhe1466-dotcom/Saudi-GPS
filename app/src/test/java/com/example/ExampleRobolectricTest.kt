@@ -779,8 +779,8 @@ class ExampleRobolectricTest {
         assertNotNull(idleTemplate.mapActionStrip)
         assertEquals(4, idleTemplate.actionStrip!!.actions.size)
         assertTrue(
-            "Idle Arabic actionStrip must show إعادة التمركز button",
-            idleTemplate.actionStrip!!.actions.any { it.title?.toString() == "إعادة التمركز" }
+            "Idle Arabic actionStrip must show إعادة التمركز button in Slot 0 for Coolwalk split-screen",
+            idleTemplate.actionStrip!!.actions.first().title?.toString() == "إعادة التمركز"
         )
 
         val idleEnTemplate = com.example.auto.buildNavigationTemplate(
@@ -852,14 +852,114 @@ class ExampleRobolectricTest {
             activeTemplate.actionStrip!!.actions.any { it.title?.toString() == "إيقاف" }
         )
         assertTrue(
-            "Active Arabic actionStrip must show إعادة التمركز button",
-            activeTemplate.actionStrip!!.actions.any { it.title?.toString() == "إعادة التمركز" }
+            "Active Arabic actionStrip must show إعادة التمركز button in Slot 1",
+            activeTemplate.actionStrip!!.actions[1].title?.toString() == "إعادة التمركز"
         )
         assertEquals(4, activeTemplate.mapActionStrip!!.actions.size)
         assertTrue(
             "MapActionStrip actions must remain strictly icon-only",
             activeTemplate.mapActionStrip!!.actions.all { it.title?.toString().isNullOrEmpty() }
         )
+    }
+
+    @Test
+    fun `v6_0_8 exact-meter crash voice alerts, Saher camera expansion, live GPS traffic probe, and Android Auto manual pan hold`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // 1. Expanded Saudi Saher speed camera database (>= 60 real locations including Anas Ibn Malik & King Salman)
+        val cams = com.example.data.saudi.SaudiAtlasData.knownSpeedCameras
+        assertTrue("Expected >= 60 Saudi Saher cameras, got ${cams.size}", cams.size >= 60)
+        assertTrue(cams.any { it.roadEn.contains("Anas Ibn Malik", ignoreCase = true) })
+        assertTrue(cams.any { it.roadEn.contains("King Salman", ignoreCase = true) })
+
+        // 2. Real exact-meter crash voice announcements (no coarse 50m truncation!)
+        val voiceEngine = com.example.engine.VoiceGuidanceEngine(context)
+        try {
+            val ar182 = voiceEngine.buildAlertAnnouncement(
+                com.example.model.HazardType.CRASH,
+                182.0,
+                com.example.model.AppLanguage.ARABIC
+            )
+            val ar64 = voiceEngine.buildAlertAnnouncement(
+                com.example.model.HazardType.CRASH,
+                64.0,
+                com.example.model.AppLanguage.ARABIC
+            )
+            assertTrue("182m crash warning must report 180m (nearest 10m), was: $ar182", ar182.contains("180"))
+            assertTrue("64m crash warning must report exact 64m (<100m), was: $ar64", ar64.contains("64"))
+        } finally {
+            voiceEngine.shutdown()
+        }
+
+        // 3. Live real-GPS traffic probe flips major arterial Blue -> Red -> Yellow -> Blue & protects residential streets
+        val geom = (0..10).map { i -> com.example.model.GeoPoint(24.7100 + i * 0.0009, 46.6700) }
+        val arterialStep = com.example.model.RouteStep(
+            instructionEn = "Continue on King Fahd Rd",
+            instructionAr = "استمر على طريق الملك فهد",
+            roadNameEn = "King Fahd Rd",
+            roadNameAr = "طريق الملك فهد",
+            maneuver = com.example.model.ManeuverType.STRAIGHT,
+            distanceMeters = 900.0,
+            durationSeconds = 50.0,
+            location = geom.first()
+        )
+        val initialSpans = listOf(com.example.model.RouteTrafficSpan(0, geom.lastIndex, com.example.model.RouteLaneCondition.CLEAR_BLUE))
+        val redSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = initialSpans,
+            currentStep = arterialStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 10f,
+            consecutiveSlowTicks = 4
+        )
+        assertTrue("10 km/h real GPS must trigger HEAVY_RED", redSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        val yellowSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = redSpans,
+            currentStep = arterialStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 24f,
+            consecutiveSlowTicks = 4
+        )
+        assertTrue("24 km/h real GPS must trigger MILD_YELLOW", yellowSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+        val clearedSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = yellowSpans,
+            currentStep = arterialStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 55f,
+            consecutiveSlowTicks = 0
+        )
+        assertTrue("55 km/h real GPS must restore CLEAR_BLUE", clearedSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
+        val residentialStep = arterialStep.copy(roadNameEn = "Street 417", roadNameAr = "شارع رقم 417")
+        val unchangedRes = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = initialSpans,
+            currentStep = residentialStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 10f,
+            consecutiveSlowTicks = 5
+        )
+        assertTrue("Residential streets must stay CLEAR_BLUE", unchangedRes.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
+        // 4. Android Auto speed limit sign extraction + tappable recenter pill hit-testing
+        val camAlert = com.example.model.ProximityRoadAlert(
+            id = "cam_1",
+            type = com.example.model.HazardType.SPEED_CAMERA,
+            distanceMeters = 240.0,
+            titleAr = "كاميرا سرعة (ساهر) • 100 كم/س",
+            titleEn = "Speed Camera • 100 km/h",
+            subtitleAr = "طريق أنس بن مالك",
+            subtitleEn = "Anas Ibn Malik Rd",
+            location = com.example.model.GeoPoint(24.8255, 46.6675)
+        )
+        assertEquals(100, com.example.auto.extractSpeedLimitKmh(camAlert))
+
+        val pillRect = android.graphics.RectF(100f, 300f, 260f, 342f)
+        assertTrue(com.example.auto.isTapInsideRecenterPill(pillRect, 180f, 320f))
+        assertTrue("14px touch padding should count as a hit", com.example.auto.isTapInsideRecenterPill(pillRect, 90f, 320f))
+        assertFalse(com.example.auto.isTapInsideRecenterPill(pillRect, 10f, 10f))
+        assertFalse(com.example.auto.isTapInsideRecenterPill(android.graphics.RectF(), 180f, 320f))
     }
 
     @Test

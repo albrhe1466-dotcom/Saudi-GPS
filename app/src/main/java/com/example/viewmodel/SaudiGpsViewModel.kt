@@ -195,6 +195,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private var lastProcessedFixMillis = 0L
     private var hasCenteredOnFirstGpsFix = false
     private var consecutiveWrongWayTicks = 0
+    private var consecutiveTrafficSlowTicks = 0
     private val announcedRadarIds = mutableSetOf<String>()
 
     private var lastAppliedRealisticMode: Boolean? = null
@@ -1185,6 +1186,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         voiceEngine.resetDedupe()
         announcedRadarIds.clear()
         consecutiveWrongWayTicks = 0
+        consecutiveTrafficSlowTicks = 0
 
         val navLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
         val startZoom = if (route.transportMode == TransportMode.WALKING) 17.8 else 17.4
@@ -1221,9 +1223,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), latestNavState)
         com.example.service.SaudiNavigationForegroundService.startOrUpdate(getApplication(), latestNavState)
 
-        // Offload heavy polyline snap + 600m radar/accident scan strictly to Dispatchers.Default!
-        val reportsSnapshot = state.communityReports
+        // Offload heavy polyline snap + 750m radar/accident scan strictly to Dispatchers.Default!
+        val reportsSnapshot = state.communityReports + trafficEngine.liveRoadReports.value
         val telemetrySnapshot = state.gpsTelemetry
+        viewModelScope.launch(Dispatchers.IO) {
+            trafficEngine.refreshRouteCorridorHazards(focusPoint, state.isEffectivelyOnline)
+        }
         viewModelScope.launch(Dispatchers.Default) {
             val initialSnap = GeoMath.snapToPolyline(focusPoint, route.geometry)
             val refinedHeading = computeRouteForwardHeading(
@@ -1238,7 +1243,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentLocation = focusPoint,
                 currentSnap = initialSnap,
                 reports = reportsSnapshot,
-                maxForwardMeters = 600.0
+                maxForwardMeters = 750.0,
+                maxLateralMeters = 65.0,
+                speedCameras = trafficEngine.allKnownSpeedCameras()
             )
             withContext(Dispatchers.Main) {
                 val curSession = _uiState.value.activeSession ?: return@withContext
@@ -1289,6 +1296,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         arrivalCloseJob?.cancel()
         announcedRadarIds.clear()
         consecutiveWrongWayTicks = 0
+        consecutiveTrafficSlowTicks = 0
         locationEngine.setActiveNavigationMode(false)
         locationEngine.updateMapMatchingContext(emptyList(), _uiState.value.settings.mapMatchingEnabled)
         val realistic = _uiState.value.settings.realisticModeEnabled
@@ -1504,7 +1512,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             if (session.hasArrived) return@launch
 
             val route = session.activeRoute
-            val reportsSnapshot = state.communityReports
+            val reportsSnapshot = state.communityReports + trafficEngine.liveRoadReports.value
 
             // Run ALL polyline snapping, distance accumulation, forward heading, and radar scan on Dispatchers.Default!
             val rawPos = telemetry.rawLocation ?: currentLocation
@@ -1564,12 +1572,33 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     consecutiveWrongWayTicks = nextWrongWayTicks
                 )
 
+                val nextSlowTrafficTicks = when {
+                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..34f ->
+                        consecutiveTrafficSlowTicks + 1
+                    speedKmh >= 42f -> 0
+                    else -> consecutiveTrafficSlowTicks
+                }
+                val liveTrafficSpans = if (!isWalking && route.transportMode == TransportMode.DRIVING && rawSnap != null) {
+                    SaudiRoadGraph.applyLiveGpsTrafficProbe(
+                        geometry = route.geometry,
+                        currentSpans = route.trafficSpans,
+                        currentStep = route.steps.getOrNull(stepIdx),
+                        snappedSegmentIndex = rawSnap.segmentIndex,
+                        realGpsSpeedKmh = speedKmh,
+                        consecutiveSlowTicks = nextSlowTrafficTicks
+                    )
+                } else {
+                    route.trafficSpans
+                }
+
                 val onRouteAlerts = computeOnRouteAlerts(
                     route = route,
                     currentLocation = rawPos,
                     currentSnap = rawSnap,
                     reports = reportsSnapshot,
-                    maxForwardMeters = 600.0
+                    maxForwardMeters = 750.0,
+                    maxLateralMeters = 65.0,
+                    speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
                 val nearbyAlert = onRouteAlerts.firstOrNull()?.toProximityAlert()
                 NavProgressSnapshot(
@@ -1583,7 +1612,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     onRouteAlerts = onRouteAlerts,
                     snappedSegmentIndex = rawSnap?.segmentIndex ?: 0,
                     snappedArrowPoint = if (rawSnap != null && rawSnap.distanceMeters <= 22.0) rawSnap.snappedPoint else null,
-                    wrongWayTicks = nextWrongWayTicks
+                    wrongWayTicks = nextWrongWayTicks,
+                    slowTrafficTicks = nextSlowTrafficTicks,
+                    updatedTrafficSpans = liveTrafficSpans
                 )
             }
 
@@ -1623,6 +1654,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
 
             consecutiveWrongWayTicks = computed.wrongWayTicks
+            consecutiveTrafficSlowTicks = computed.slowTrafficTicks
 
             if (computed.offRoute && state.settings.autoRerouteEnabled) {
                 val now = System.currentTimeMillis()
@@ -1677,8 +1709,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
             _uiState.update { s ->
                 val liveSession = s.activeSession ?: return@update s
+                val updatedRoute = if (computed.updatedTrafficSpans != liveSession.activeRoute.trafficSpans) {
+                    liveSession.activeRoute.copy(trafficSpans = computed.updatedTrafficSpans)
+                } else {
+                    liveSession.activeRoute
+                }
                 s.copy(
                     activeSession = liveSession.copy(
+                        activeRoute = updatedRoute,
                         currentStepIndex = computed.stepIdx,
                         remainingDistanceMeters = computed.remDist,
                         remainingDurationSeconds = computed.remDur,
@@ -1706,7 +1744,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val onRouteAlerts: List<RouteBoundAlert>,
         val snappedSegmentIndex: Int,
         val snappedArrowPoint: GeoPoint?,
-        val wrongWayTicks: Int
+        val wrongWayTicks: Int,
+        val slowTrafficTicks: Int,
+        val updatedTrafficSpans: List<RouteTrafficSpan>
     )
 
     private fun completeArrivalAndCloseAfterDelay() {
@@ -1752,6 +1792,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     ) {
         rerouteJob?.cancel()
         consecutiveWrongWayTicks = 0
+        consecutiveTrafficSlowTicks = 0
         rerouteJob = viewModelScope.launch {
             val state = _uiState.value
             val session = state.activeSession ?: return@launch

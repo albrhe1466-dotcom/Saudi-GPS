@@ -2,17 +2,21 @@ package com.example.auto
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.Surface
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
+import com.example.data.saudi.RoadClass
 import com.example.data.saudi.SaudiAtlasData
+import com.example.data.saudi.SaudiRoadGraph
 import com.example.engine.TileCacheManager
 import com.example.model.*
 import kotlin.math.*
@@ -34,20 +38,40 @@ internal fun computeCarSpeedDisplay(
     return value to unitLabel
 }
 
+internal fun extractSpeedLimitKmh(alert: ProximityRoadAlert?): Int? {
+    if (alert == null || alert.type != HazardType.SPEED_CAMERA) return null
+    val match = Regex("(\\d{2,3})").find(alert.titleEn.ifBlank { alert.titleAr })
+    return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 40..160 }
+}
+
+internal fun isTapInsideRecenterPill(rect: RectF, x: Float, y: Float): Boolean {
+    if (rect.isEmpty) return false
+    val pad = 14f
+    return x >= rect.left - pad &&
+        x <= rect.right + pad &&
+        y >= rect.top - pad &&
+        y <= rect.bottom + pad
+}
+
 /**
- * Hardware-accelerated Android Auto `SurfaceCallback` map renderer.
+ * Hardware-accelerated 2026 Modern Android Auto `SurfaceCallback` map renderer.
  *
- * - Mirrors Phone Settings' Realistic Satellite Mode automatically on Android Auto (with instant
- *   offline street fallback when satellite tiles aren't cached).
- * - Renders a live circular Speedometer safely inside Android Auto's unobstructed `stableArea`.
- * - Works 100% offline using `saudi_offline_pack.pak` + disk tile cache + daylight/night vector grid.
- * - Zero per-frame object allocations in the draw loop using reusable Paint, Path, and RectF buffers.
+ * - 1:1 finger-locked manual panning (`TILE_SIZE_PX = 320.0`, zero backwards fling teleport!).
+ * - Mirrors Phone Settings' Realistic Satellite Mode automatically (with offline street fallback).
+ * - Renders real `SaudiRoadGraph` highways/arterials underneath tiles (zero 2015 wireframe grid!).
+ * - Renders layered Blue/Yellow/Red traffic route ribbon with shadow + glossy highlight.
+ * - Renders rich custom 2D vector POI icons, Saher speed-camera radar silhouettes, crash warnings,
+ *   a floating frosted live Alert Pill with exact real meters, a sleek circular Speedometer dial
+ *   with speed-limit sign, and a tappable on-surface `إعادة التمركز` / `Recenter` pill for
+ *   Android Auto Coolwalk split-screen.
  */
 class SaudiCarMapRenderer(
     private val carContext: CarContext,
     private val tileCacheManager: TileCacheManager,
     private val isOnlineProvider: () -> Boolean
 ) : SurfaceCallback {
+
+    var onSurfaceRecenterClick: (() -> Unit)? = null
 
     private var surface: Surface? = null
     private var surfaceWidth = 0
@@ -63,19 +87,38 @@ class SaudiCarMapRenderer(
 
     // Reusable drawing primitives (zero per-frame allocations)
     private val bgPaint = Paint()
-    private val gridMajorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 3f }
-    private val gridMinorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.2f }
+    private val roadCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val roadCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val routeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.argb(72, 0, 0, 0)
+    }
     private val routeCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = Color.parseColor("#103F8A")
     }
     private val routeCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+    private val routeHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.argb(66, 255, 255, 255)
     }
     private val circleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val circleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -90,22 +133,30 @@ class SaudiCarMapRenderer(
         strokeJoin = Paint.Join.ROUND
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 22f
+        textSize = 21f
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
+    private val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
     private val nightScrimPaint = Paint().apply {
-        color = Color.argb(62, 10, 20, 18)
+        color = Color.argb(56, 8, 18, 15)
     }
     private val speedShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(72, 0, 0, 0)
+        color = Color.argb(82, 0, 0, 0)
     }
     private val speedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val speedTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+    }
     private val speedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 4.5f
+        strokeWidth = 5.5f
+        strokeCap = Paint.Cap.ROUND
     }
     private val speedValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -115,13 +166,21 @@ class SaudiCarMapRenderer(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
+    private val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     private val routePath = Path()
     private val segPath = Path()
     private val arrowPath = Path()
     private val arrowSidePath = Path()
     private val pinTailPath = Path()
+    private val iconPath = Path()
+    private val conePath = Path()
     private val dstRect = RectF()
+    private val gaugeRect = RectF()
+    private val pillRect = RectF()
+    internal val recenterPillRect = RectF()
     private val drawnPoiXs = FloatArray(48)
     private val drawnPoiYs = FloatArray(48)
 
@@ -180,6 +239,17 @@ class SaudiCarMapRenderer(
 
     fun isFollowingGps(): Boolean = followGps
 
+    internal fun getPanCenterForTest(): GeoPoint = panCenter
+
+    internal fun handleRecenterTap(x: Float, y: Float): Boolean {
+        val hit = isTapInsideRecenterPill(recenterPillRect, x, y)
+        if (hit) {
+            val cb = onSurfaceRecenterClick
+            if (cb != null) cb.invoke() else recenter()
+        }
+        return hit
+    }
+
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         surface = surfaceContainer.surface
         surfaceWidth = surfaceContainer.width
@@ -212,7 +282,6 @@ class SaudiCarMapRenderer(
         if (surfaceWidth <= 0 || surfaceHeight <= 0) return
         followGps = false
         val bearingRad = Math.toRadians(currentBearingDeg().toDouble())
-        val scale = 2.0.pow(zoomLevel) * 256.0
         val wx = GeoMath.lonToWorldX(panCenter.longitude, zoomLevel)
         val wy = GeoMath.latToWorldY(panCenter.latitude, zoomLevel)
         val cosB = cos(bearingRad)
@@ -221,26 +290,30 @@ class SaudiCarMapRenderer(
         val dy = distanceY.toDouble()
         val rdx = dx * cosB - dy * sinB
         val rdy = dx * sinB + dy * cosB
-        val newWx = wx + rdx / 256.0
-        val newWy = wy + rdy / 256.0
+        // True 1:1 finger-locked pan matching drawn TILE_SIZE_PX (320.0)
+        val newWx = wx + rdx / TILE_SIZE_PX
+        val newWy = wy + rdy / TILE_SIZE_PX
         val lon = GeoMath.worldXToLon(newWx, zoomLevel).coerceIn(32.5, 57.5)
         val lat = GeoMath.worldYToLat(newWy, zoomLevel).coerceIn(14.5, 34.0)
         panCenter = GeoPoint(lat, lon)
         requestRedraw()
-        @Suppress("UNUSED_VARIABLE")
-        val unusedScale = scale
     }
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
         if (scaleFactor <= 0.01f) return
+        followGps = false
         val delta = (ln(scaleFactor.toDouble()) / ln(2.0)).coerceIn(-0.8, 0.8)
         zoomLevel = (zoomLevel + delta).coerceIn(6.0, 18.0)
         requestRedraw()
     }
 
     override fun onFling(velocityX: Float, velocityY: Float) {
-        // Gentle inertial nudge without runaway pan while driving
-        onScroll(-velocityX * 0.08f, -velocityY * 0.08f)
+        // Strictly manual map control: NO backwards or runaway fling teleport!
+        // When the driver lifts their finger, the map stops at the exact spot they chose.
+    }
+
+    override fun onClick(x: Float, y: Float) {
+        handleRecenterTap(x, y)
     }
 
     private fun currentBearingDeg(): Float =
@@ -290,34 +363,32 @@ class SaudiCarMapRenderer(
         val center = if (followGps) snap.currentLocation else panCenter
         val centerWx = GeoMath.lonToWorldX(center.longitude, zoomLevel)
         val centerWy = GeoMath.latToWorldY(center.latitude, zoomLevel)
-        val tileSizePx = 320.0
 
         val isRealistic = snap.realisticModeEnabled
         val highContrastLightText = isDark || isRealistic
 
-        // 1. Base background (mirrors Realistic Satellite Mode when enabled in Phone Settings)
+        // 1. Sleek 2026 map base (modern muted slate/sand tones — no 2015 flat grid!)
         bgPaint.color = when {
-            isRealistic -> Color.parseColor("#1A211C")
-            isDark -> Color.parseColor("#182220")
-            else -> Color.parseColor("#F3EFE6")
+            isRealistic -> Color.parseColor("#18201B")
+            isDark -> Color.parseColor("#121C19")
+            else -> Color.parseColor("#ECE7DA")
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        // Helper lambdas for fast zero-alloc Mercator projection
         fun projectX(lat: Double, lon: Double): Float {
-            val dx = (GeoMath.lonToWorldX(lon, zoomLevel) - centerWx) * tileSizePx
-            val dy = (GeoMath.latToWorldY(lat, zoomLevel) - centerWy) * tileSizePx
+            val dx = (GeoMath.lonToWorldX(lon, zoomLevel) - centerWx) * TILE_SIZE_PX
+            val dy = (GeoMath.latToWorldY(lat, zoomLevel) - centerWy) * TILE_SIZE_PX
             return (pivotX + dx * cosB - dy * sinB).toFloat()
         }
 
         fun projectY(lat: Double, lon: Double): Float {
-            val dx = (GeoMath.lonToWorldX(lon, zoomLevel) - centerWx) * tileSizePx
-            val dy = (GeoMath.latToWorldY(lat, zoomLevel) - centerWy) * tileSizePx
+            val dx = (GeoMath.lonToWorldX(lon, zoomLevel) - centerWx) * TILE_SIZE_PX
+            val dy = (GeoMath.latToWorldY(lat, zoomLevel) - centerWy) * TILE_SIZE_PX
             return (pivotY + dx * sinB + dy * cosB).toFloat()
         }
 
-        // 2. Offline daylight vector street grid fallback (visible immediately before tiles arrive)
-        drawVectorGrid(canvas, center, highContrastLightText, ::projectX, ::projectY)
+        // 2. Real SaudiRoadGraph arterial/highway vector road backdrop (instant offline roads!)
+        drawRealVectorRoadBackdrop(canvas, w, h, highContrastLightText, ::projectX, ::projectY)
 
         // 3. Map tiles: Realistic Satellite (with offline Standard street fallback) OR Standard street map
         val primaryLayer = selectCarMapLayer(isRealistic)
@@ -334,7 +405,7 @@ class SaudiCarMapRenderer(
         val tileZ = floor(zoomLevel).toInt().coerceIn(5, primaryProvider.maxZoom)
         val maxTile = (1 shl tileZ) - 1
         val scaleDiff = 2.0.pow(zoomLevel - tileZ)
-        val spanPx = (scaleDiff * tileSizePx).toFloat()
+        val spanPx = (scaleDiff * TILE_SIZE_PX).toFloat()
         val anchorX = floor(GeoMath.lonToWorldX(center.longitude, tileZ.toDouble())).toInt()
         val anchorY = floor(GeoMath.latToWorldY(center.latitude, tileZ.toDouble())).toInt()
         val radius = 3
@@ -361,8 +432,8 @@ class SaudiCarMapRenderer(
                         allowNetwork = false
                     )
                 } ?: continue
-                val left = (pivotX + (tx * scaleDiff - centerWx) * tileSizePx).toFloat()
-                val top = (pivotY + (ty * scaleDiff - centerWy) * tileSizePx).toFloat()
+                val left = (pivotX + (tx * scaleDiff - centerWx) * TILE_SIZE_PX).toFloat()
+                val top = (pivotY + (ty * scaleDiff - centerWy) * TILE_SIZE_PX).toFloat()
                 dstRect.set(left - 0.5f, top - 0.5f, left + spanPx + 0.5f, top + spanPx + 0.5f)
                 canvas.drawBitmap(resolved.bitmap, resolved.srcRect, dstRect, bitmapPaint)
             }
@@ -373,35 +444,19 @@ class SaudiCarMapRenderer(
             canvas.drawRect(0f, 0f, w, h, nightScrimPaint)
         }
 
-        // 4. Active Route (Blue clear / Yellow mild / Red heavy traffic)
+        // 4. Layered 2026 Active Route Ribbon (Blue Clear / Yellow Mild / Red Heavy Traffic)
         val route = snap.activeRoute
         if (route != null && route.geometry.size >= 2) {
-            drawRoutePolyline(canvas, route, w, h, ::projectX, ::projectY)
+            drawRoutePolyline(canvas, route, ::projectX, ::projectY)
         }
 
-        // 5. Saudi Vector POI Pinpoints (custom 2D vector icons — zero emojis!)
+        // 5. Custom 2D Vector POI Pinpoints (zero plain dots, zero emojis!)
         if (!snap.isNavigating || zoomLevel >= 14.5) {
             drawCarPois(canvas, snap, w, h, highContrastLightText, ::projectX, ::projectY)
         }
 
-        // 6. On-route Speed Cameras & Hazards
-        val alerts = snap.onRouteAlerts
-        for (alert in alerts) {
-            val ax = projectX(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
-            val ay = projectY(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
-            if (ax < -40f || ax > w + 40f || ay < -40f || ay > h + 40f) continue
-            val color = when (alert.type) {
-                HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
-                HazardType.CRASH, HazardType.SLOWDOWN -> Color.parseColor("#C93B2B")
-                HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color.parseColor("#D97724")
-            }
-            circleFillPaint.color = Color.WHITE
-            canvas.drawCircle(ax, ay, 18f, circleFillPaint)
-            circleFillPaint.color = color
-            canvas.drawCircle(ax, ay, 14f, circleFillPaint)
-            glyphPaint.color = Color.WHITE
-            canvas.drawCircle(ax, ay, 5f, glyphPaint)
-        }
+        // 6. On-route Saher Speed Cameras & Crash / Hazard Badges
+        drawCarRoadAlerts(canvas, snap, w, h, ::projectX, ::projectY)
 
         // 7. Destination Pin (active route OR preview pin)
         val pinTarget = previewPlace ?: route?.destination
@@ -413,22 +468,249 @@ class SaudiCarMapRenderer(
             }
         }
 
-        // 8. Heading-up Navigation Chevron Arrow (or live GPS puck when idle)
+        // 8. Heading-up 3D Navigation Chevron Arrow with soft light cone (or modern GPS puck)
         val gx = projectX(snap.currentLocation.latitude, snap.currentLocation.longitude)
         val gy = projectY(snap.currentLocation.latitude, snap.currentLocation.longitude)
         if (snap.isNavigating) {
             drawNavChevron(canvas, gx, gy, snap.headingDegrees - bearingDeg)
         } else {
-            circleFillPaint.color = Color.argb(46, 29, 116, 245)
-            canvas.drawCircle(gx, gy, 30f, circleFillPaint)
+            circleFillPaint.color = Color.argb(40, 26, 115, 232)
+            canvas.drawCircle(gx, gy, 32f, circleFillPaint)
+            circleFillPaint.color = Color.argb(80, 0, 0, 0)
+            canvas.drawCircle(gx, gy + 2f, 15.5f, circleFillPaint)
             circleFillPaint.color = Color.WHITE
             canvas.drawCircle(gx, gy, 15f, circleFillPaint)
-            circleFillPaint.color = Color.parseColor("#1D74F5")
-            canvas.drawCircle(gx, gy, 11f, circleFillPaint)
+            circleFillPaint.color = Color.parseColor("#1A73E8")
+            canvas.drawCircle(gx, gy, 10.5f, circleFillPaint)
         }
 
-        // 9. Live Circular Speedometer safely inside Android Auto's unobstructed stableArea
+        // 9. Floating Frosted Live Alert Pill (Speed Camera / Crash exact real meters)
+        snap.activeRoadAlert?.let { alert ->
+            drawCarAlertBanner(canvas, alert, snap, w, h, highContrastLightText)
+        }
+
+        // 10. Sleek 2026 Circular Speedometer Dial + Saher Speed-Limit Sign
         drawCarSpeedometer(canvas, snap, w, h, isDark, isRealistic)
+
+        // 11. On-Surface Tappable `إعادة التمركز` / `Recenter` Pill (always reachable in Coolwalk split-screen!)
+        drawCarRecenterPill(canvas, snap, w, h, highContrastLightText)
+    }
+
+    private fun drawRealVectorRoadBackdrop(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        darkBase: Boolean,
+        projectX: (Double, Double) -> Float,
+        projectY: (Double, Double) -> Float
+    ) {
+        val casingColor = if (darkBase) Color.parseColor("#21322D") else Color.parseColor("#D4CCC0")
+        val highwayColor = if (darkBase) Color.parseColor("#355248") else Color.parseColor("#F5D799")
+        val arterialColor = if (darkBase) Color.parseColor("#2B403A") else Color.parseColor("#FFFFFF")
+
+        val pad = 120f
+        val nodes = SaudiRoadGraph.nodes
+        for (edge in SaudiRoadGraph.edges) {
+            val from = nodes[edge.fromId]?.point ?: continue
+            val to = nodes[edge.toId]?.point ?: continue
+            val x1 = projectX(from.latitude, from.longitude)
+            val y1 = projectY(from.latitude, from.longitude)
+            val x2 = projectX(to.latitude, to.longitude)
+            val y2 = projectY(to.latitude, to.longitude)
+            if (max(x1, x2) < -pad || min(x1, x2) > w + pad || max(y1, y2) < -pad || min(y1, y2) > h + pad) continue
+
+            val isHwy = edge.roadClass == RoadClass.HIGHWAY || edge.roadClass == RoadClass.ELEVATED_BRIDGE
+            segPath.rewind()
+            segPath.moveTo(x1, y1)
+            for (wp in edge.waypoints) {
+                segPath.lineTo(projectX(wp.latitude, wp.longitude), projectY(wp.latitude, wp.longitude))
+            }
+            segPath.lineTo(x2, y2)
+
+            roadCasingPaint.color = casingColor
+            roadCasingPaint.strokeWidth = if (isHwy) 12f else 8f
+            canvas.drawPath(segPath, roadCasingPaint)
+
+            roadCorePaint.color = if (isHwy) highwayColor else arterialColor
+            roadCorePaint.strokeWidth = if (isHwy) 8f else 5f
+            canvas.drawPath(segPath, roadCorePaint)
+        }
+    }
+
+    private fun drawRoutePolyline(
+        canvas: Canvas,
+        route: NavigationRoute,
+        projectX: (Double, Double) -> Float,
+        projectY: (Double, Double) -> Float
+    ) {
+        val geom = route.geometry
+        routePath.rewind()
+        for (i in geom.indices) {
+            val x = projectX(geom[i].latitude, geom[i].longitude)
+            val y = projectY(geom[i].latitude, geom[i].longitude)
+            if (i == 0) routePath.moveTo(x, y) else routePath.lineTo(x, y)
+        }
+
+        // Soft drop shadow for 2026 depth
+        routeShadowPaint.strokeWidth = 24f
+        canvas.drawPath(routePath, routeShadowPaint)
+
+        val spans = route.trafficSpans
+        if (spans.isEmpty()) {
+            routeCasingPaint.strokeWidth = 20f
+            routeCasingPaint.color = Color.parseColor("#0D47A1")
+            canvas.drawPath(routePath, routeCasingPaint)
+            routeCorePaint.strokeWidth = 14.5f
+            routeCorePaint.color = Color.parseColor("#1A73E8")
+            canvas.drawPath(routePath, routeCorePaint)
+            routeHighlightPaint.strokeWidth = 3.2f
+            canvas.drawPath(routePath, routeHighlightPaint)
+            return
+        }
+
+        for (span in spans) {
+            val s = span.startIndex.coerceIn(0, geom.lastIndex - 1)
+            val e = span.endIndex.coerceIn(s + 1, geom.lastIndex)
+            segPath.rewind()
+            for (i in s..e) {
+                val x = projectX(geom[i].latitude, geom[i].longitude)
+                val y = projectY(geom[i].latitude, geom[i].longitude)
+                if (i == s) segPath.moveTo(x, y) else segPath.lineTo(x, y)
+            }
+            val (coreHex, casingHex) = when (span.condition) {
+                RouteLaneCondition.CLEAR_BLUE -> "#1A73E8" to "#0D47A1"
+                RouteLaneCondition.MILD_YELLOW -> "#F9AB00" to "#B26A00"
+                RouteLaneCondition.HEAVY_RED -> "#E53935" to "#8E1B14"
+            }
+            routeCasingPaint.strokeWidth = 20f
+            routeCasingPaint.color = Color.parseColor(casingHex)
+            canvas.drawPath(segPath, routeCasingPaint)
+            routeCorePaint.strokeWidth = 14.5f
+            routeCorePaint.color = Color.parseColor(coreHex)
+            canvas.drawPath(segPath, routeCorePaint)
+        }
+        routeHighlightPaint.strokeWidth = 3.2f
+        canvas.drawPath(routePath, routeHighlightPaint)
+    }
+
+    private fun drawCarRoadAlerts(
+        canvas: Canvas,
+        snap: CarNavigationSnapshot,
+        w: Float,
+        h: Float,
+        projectX: (Double, Double) -> Float,
+        projectY: (Double, Double) -> Float
+    ) {
+        val alerts = snap.onRouteAlerts
+        for (alert in alerts) {
+            val ax = projectX(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
+            val ay = projectY(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
+            if (ax < -40f || ax > w + 40f || ay < -40f || ay > h + 40f) continue
+            val badgeColor = when (alert.type) {
+                HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
+                HazardType.CRASH, HazardType.SLOWDOWN -> Color.parseColor("#D93025")
+                HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color.parseColor("#D97724")
+            }
+            // Soft outer glow
+            circleFillPaint.color = Color.argb(60, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor))
+            canvas.drawCircle(ax, ay, 24f, circleFillPaint)
+            // White ring + vivid badge
+            circleFillPaint.color = Color.argb(72, 0, 0, 0)
+            canvas.drawCircle(ax, ay + 2f, 18.5f, circleFillPaint)
+            circleFillPaint.color = Color.WHITE
+            canvas.drawCircle(ax, ay, 18f, circleFillPaint)
+            circleFillPaint.color = badgeColor
+            canvas.drawCircle(ax, ay, 14.5f, circleFillPaint)
+
+            if (alert.type == HazardType.SPEED_CAMERA) {
+                // Crisp angled white Saher radar camera silhouette
+                canvas.save()
+                canvas.rotate(22f, ax, ay)
+                glyphPaint.color = Color.WHITE
+                canvas.drawRoundRect(ax - 7f, ay - 5f, ax + 5f, ay + 3f, 2f, 2f, glyphPaint)
+                canvas.drawRoundRect(ax + 4f, ay - 3.5f, ax + 8f, ay + 1.5f, 1f, 1f, glyphPaint)
+                glyphStrokePaint.strokeWidth = 2f
+                canvas.drawLine(ax - 2f, ay + 3f, ax - 5f, ay + 7f, glyphStrokePaint)
+                canvas.restore()
+            } else {
+                // Crisp white warning triangle + exclamation mark
+                iconPath.rewind()
+                iconPath.moveTo(ax, ay - 7.5f)
+                iconPath.lineTo(ax + 7.5f, ay + 6f)
+                iconPath.lineTo(ax - 7.5f, ay + 6f)
+                iconPath.close()
+                glyphPaint.color = Color.WHITE
+                canvas.drawPath(iconPath, glyphPaint)
+                circleFillPaint.color = badgeColor
+                canvas.drawRect(ax - 1.1f, ay - 2.5f, ax + 1.1f, ay + 2f, circleFillPaint)
+                canvas.drawCircle(ax, ay + 4f, 1.3f, circleFillPaint)
+            }
+        }
+    }
+
+    private fun drawCarAlertBanner(
+        canvas: Canvas,
+        alert: ProximityRoadAlert,
+        snap: CarNavigationSnapshot,
+        w: Float,
+        h: Float,
+        darkBase: Boolean
+    ) {
+        val safe = stableArea?.takeIf { it.width() > 80 && it.height() > 80 }
+            ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
+        val topY = (safe?.top?.toFloat() ?: 0f) + 14f
+        val centerX = safe?.exactCenterX() ?: (w * 0.5f)
+        val badgeColor = when (alert.type) {
+            HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
+            HazardType.CRASH, HazardType.SLOWDOWN -> Color.parseColor("#D93025")
+            HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color.parseColor("#D97724")
+        }
+        val isAr = snap.language == AppLanguage.ARABIC
+        val title = when (alert.type) {
+            HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+            HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
+            HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
+            HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
+            HazardType.LANE_CLOSURE -> if (isAr) "مسار مغلق" else "Lane Closed"
+        }
+        val distLabel = GeoMath.formatDistance(alert.distanceMeters, snap.distanceUnit, snap.language)
+        pillTextPaint.textSize = 20f
+        val textW = pillTextPaint.measureText("$title  •  $distLabel")
+        val pillW = (textW + 66f).coerceIn(190f, (w - 32f).coerceAtLeast(190f))
+        val pillH = 44f
+        val left = (centerX - pillW * 0.5f).coerceIn(14f, (w - pillW - 14f).coerceAtLeast(14f))
+        val top = topY.coerceIn(10f, (h - pillH - 96f).coerceAtLeast(10f))
+
+        pillRect.set(left, top + 2f, left + pillW, top + pillH + 2f)
+        circleFillPaint.color = Color.argb(72, 0, 0, 0)
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, circleFillPaint)
+
+        pillRect.set(left, top, left + pillW, top + pillH)
+        speedBgPaint.color = if (darkBase) Color.argb(242, 20, 32, 28) else Color.argb(248, 255, 254, 250)
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, speedBgPaint)
+        circleStrokePaint.strokeWidth = 2.6f
+        circleStrokePaint.color = badgeColor
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, circleStrokePaint)
+
+        val iconCx = left + 24f
+        val iconCy = top + pillH * 0.5f
+        circleFillPaint.color = badgeColor
+        canvas.drawCircle(iconCx, iconCy, 14f, circleFillPaint)
+        glyphPaint.color = Color.WHITE
+        if (alert.type == HazardType.SPEED_CAMERA) {
+            canvas.drawRoundRect(iconCx - 6f, iconCy - 4f, iconCx + 5f, iconCy + 3f, 1.8f, 1.8f, glyphPaint)
+        } else {
+            iconPath.rewind()
+            iconPath.moveTo(iconCx, iconCy - 6.5f)
+            iconPath.lineTo(iconCx + 6.5f, iconCy + 5f)
+            iconPath.lineTo(iconCx - 6.5f, iconCy + 5f)
+            iconPath.close()
+            canvas.drawPath(iconPath, glyphPaint)
+        }
+
+        pillTextPaint.textAlign = Paint.Align.LEFT
+        pillTextPaint.color = if (darkBase) Color.WHITE else Color.parseColor("#14231D")
+        canvas.drawText("$title  •  $distLabel", left + 48f, iconCy + 7f, pillTextPaint)
     }
 
     private fun drawCarSpeedometer(
@@ -454,7 +736,7 @@ class SaudiCarMapRenderer(
             safeBottom = h
         }
 
-        val radius = (min(w, h) * 0.095f).coerceIn(38f, 52f)
+        val radius = (min(w, h) * 0.105f).coerceIn(38f, 54f)
         val rawCx = if (snap.language == AppLanguage.ARABIC) {
             safeLeft + radius + 16f
         } else {
@@ -464,113 +746,110 @@ class SaudiCarMapRenderer(
         val cy = (safeBottom - radius - 16f).coerceIn(radius + 12f, (h - radius - 12f).coerceAtLeast(radius + 12f))
 
         val (speedVal, unitText) = computeCarSpeedDisplay(snap.speedKmh, snap.distanceUnit, snap.language)
-        val hasActiveCamera = snap.onRouteAlerts.any { it.type == HazardType.SPEED_CAMERA }
+        val speedLimit = extractSpeedLimitKmh(snap.activeRoadAlert)
+        val overLimit = speedLimit != null && snap.speedKmh > speedLimit + 2f
         val ringColor = when {
-            snap.speedKmh >= 125f || (hasActiveCamera && snap.speedKmh > 60f) -> Color.parseColor("#C93B2B")
-            snap.speedKmh >= 100f -> Color.parseColor("#D97724")
-            else -> Color.parseColor("#0A6B4F")
+            overLimit || snap.speedKmh >= 125f -> Color.parseColor("#E53935")
+            snap.speedKmh >= 100f -> Color.parseColor("#F9AB00")
+            else -> Color.parseColor("#0A8A65")
         }
 
         val darkDial = isDark || isRealistic
-        speedBgPaint.color = if (darkDial) Color.argb(238, 20, 35, 29) else Color.argb(244, 255, 254, 250)
+        speedBgPaint.color = if (darkDial) Color.argb(242, 18, 30, 26) else Color.argb(248, 255, 254, 250)
+        speedTrackPaint.color = if (darkDial) Color.argb(90, 255, 255, 255) else Color.argb(42, 20, 35, 29)
         speedRingPaint.color = ringColor
         speedValuePaint.color = if (darkDial) Color.WHITE else Color.parseColor("#14231D")
-        speedUnitPaint.color = if (darkDial) Color.parseColor("#CBE0D6") else Color.parseColor("#4E5D57")
+        speedUnitPaint.color = if (darkDial) Color.parseColor("#C2DDD1") else Color.parseColor("#4E5D57")
 
-        canvas.drawCircle(cx, cy + 3f, radius + 1f, speedShadowPaint)
+        canvas.drawCircle(cx, cy + 4f, radius + 2f, speedShadowPaint)
         canvas.drawCircle(cx, cy, radius, speedBgPaint)
-        canvas.drawCircle(cx, cy, radius - 2.2f, speedRingPaint)
 
-        speedValuePaint.textSize = radius * 0.68f
-        speedUnitPaint.textSize = radius * 0.30f
+        // Modern 270-degree outer arc gauge
+        val inset = 5.5f
+        gaugeRect.set(cx - radius + inset, cy - radius + inset, cx + radius - inset, cy + radius - inset)
+        canvas.drawArc(gaugeRect, 135f, 270f, false, speedTrackPaint)
+        val sweep = (snap.speedKmh / 140f).coerceIn(0.06f, 1f) * 270f
+        canvas.drawArc(gaugeRect, 135f, sweep, false, speedRingPaint)
+
+        speedValuePaint.textSize = radius * 0.72f
+        speedUnitPaint.textSize = radius * 0.29f
         canvas.drawText(speedVal.toString(), cx, cy + radius * 0.14f, speedValuePaint)
-        canvas.drawText(unitText, cx, cy + radius * 0.50f, speedUnitPaint)
-    }
+        canvas.drawText(unitText, cx, cy + radius * 0.52f, speedUnitPaint)
 
-    private fun drawVectorGrid(
-        canvas: Canvas,
-        center: GeoPoint,
-        isDark: Boolean,
-        projectX: (Double, Double) -> Float,
-        projectY: (Double, Double) -> Float
-    ) {
-        val step = 0.008
-        val span = step * 5
-        val sLat = floor((center.latitude - span) / step) * step
-        val eLat = center.latitude + span
-        val sLon = floor((center.longitude - span) / step) * step
-        val eLon = center.longitude + span
-        gridMajorPaint.color = if (isDark) Color.parseColor("#2A3B36") else Color.parseColor("#FFFFFF")
-        gridMinorPaint.color = if (isDark) Color.parseColor("#212E2A") else Color.parseColor("#E3DDD0")
-
-        var lat = sLat
-        var i = 0
-        while (lat <= eLat) {
-            val paint = if (i % 2 == 0) gridMajorPaint else gridMinorPaint
-            canvas.drawLine(projectX(lat, sLon), projectY(lat, sLon), projectX(lat, eLon), projectY(lat, eLon), paint)
-            lat += step
-            i++
-        }
-        var lon = sLon
-        var j = 0
-        while (lon <= eLon) {
-            val paint = if (j % 2 == 0) gridMajorPaint else gridMinorPaint
-            canvas.drawLine(projectX(sLat, lon), projectY(sLat, lon), projectX(eLat, lon), projectY(eLat, lon), paint)
-            lon += step
-            j++
+        // Optional Saher Speed-Limit Sign tucked beside the speedometer when approaching a camera
+        if (speedLimit != null) {
+            val slR = radius * 0.44f
+            val slCx = if (snap.language == AppLanguage.ARABIC) cx + radius + slR + 8f else cx - radius - slR - 8f
+            val slCy = cy + radius - slR
+            if (slCx in (slR + 6f)..(w - slR - 6f)) {
+                canvas.drawCircle(slCx, slCy + 2f, slR + 1f, speedShadowPaint)
+                circleFillPaint.color = Color.WHITE
+                canvas.drawCircle(slCx, slCy, slR, circleFillPaint)
+                circleStrokePaint.strokeWidth = 3.8f
+                circleStrokePaint.color = Color.parseColor("#D93025")
+                canvas.drawCircle(slCx, slCy, slR - 1.9f, circleStrokePaint)
+                pillTextPaint.textAlign = Paint.Align.CENTER
+                pillTextPaint.textSize = slR * 0.85f
+                pillTextPaint.color = Color.parseColor("#14231D")
+                canvas.drawText(speedLimit.toString(), slCx, slCy + slR * 0.30f, pillTextPaint)
+            }
         }
     }
 
-    private fun drawRoutePolyline(
+    private fun drawCarRecenterPill(
         canvas: Canvas,
-        route: NavigationRoute,
+        snap: CarNavigationSnapshot,
         w: Float,
         h: Float,
-        projectX: (Double, Double) -> Float,
-        projectY: (Double, Double) -> Float
+        darkBase: Boolean
     ) {
-        val geom = route.geometry
-        routePath.rewind()
-        var started = false
-        for (i in geom.indices) {
-            val x = projectX(geom[i].latitude, geom[i].longitude)
-            val y = projectY(geom[i].latitude, geom[i].longitude)
-            if (!started) {
-                routePath.moveTo(x, y)
-                started = true
-            } else {
-                routePath.lineTo(x, y)
-            }
-        }
-        routeCasingPaint.strokeWidth = 17f
-        canvas.drawPath(routePath, routeCasingPaint)
-
-        val spans = route.trafficSpans
-        if (spans.isEmpty()) {
-            routeCorePaint.strokeWidth = 12f
-            routeCorePaint.color = Color.parseColor("#1A73E8")
-            canvas.drawPath(routePath, routeCorePaint)
+        val isCompactSplit = w <= 560f
+        if (followGps && !isCompactSplit) {
+            recenterPillRect.setEmpty()
             return
         }
-        routeCorePaint.strokeWidth = 12f
-        for (span in spans) {
-            val s = span.startIndex.coerceIn(0, geom.lastIndex - 1)
-            val e = span.endIndex.coerceIn(s + 1, geom.lastIndex)
-            segPath.rewind()
-            for (i in s..e) {
-                val x = projectX(geom[i].latitude, geom[i].longitude)
-                val y = projectY(geom[i].latitude, geom[i].longitude)
-                if (i == s) segPath.moveTo(x, y) else segPath.lineTo(x, y)
-            }
-            routeCorePaint.color = when (span.condition) {
-                RouteLaneCondition.CLEAR_BLUE -> Color.parseColor("#1A73E8")
-                RouteLaneCondition.MILD_YELLOW -> Color.parseColor("#F9AB00")
-                RouteLaneCondition.HEAVY_RED -> Color.parseColor("#D93025")
-            }
-            canvas.drawPath(segPath, routeCorePaint)
+        val safe = stableArea?.takeIf { it.width() > 80 && it.height() > 80 }
+            ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
+        val safeLeft = safe?.left?.toFloat() ?: 0f
+        val safeRight = safe?.right?.toFloat() ?: w
+        val safeBottom = safe?.bottom?.toFloat() ?: h
+
+        val isAr = snap.language == AppLanguage.ARABIC
+        val text = if (isAr) "إعادة التمركز" else "Recenter"
+        pillTextPaint.textSize = if (isCompactSplit) 18f else 20f
+        val pillW = (pillTextPaint.measureText(text) + 52f).coerceIn(124f, 198f)
+        val pillH = if (isCompactSplit) 38f else 42f
+        val left = if (isAr) {
+            (safeRight - pillW - 14f).coerceIn(12f, (w - pillW - 12f).coerceAtLeast(12f))
+        } else {
+            (safeLeft + 14f).coerceIn(12f, (w - pillW - 12f).coerceAtLeast(12f))
         }
-        @Suppress("UNUSED_VARIABLE")
-        val unused = w + h
+        val top = (safeBottom - pillH - 16f).coerceIn(12f, (h - pillH - 12f).coerceAtLeast(12f))
+
+        recenterPillRect.set(left, top, left + pillW, top + pillH)
+        pillRect.set(left, top + 2f, left + pillW, top + pillH + 2f)
+        circleFillPaint.color = Color.argb(72, 0, 0, 0)
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, circleFillPaint)
+
+        speedBgPaint.color = if (darkBase) Color.argb(244, 10, 107, 79) else Color.argb(248, 255, 254, 250)
+        canvas.drawRoundRect(recenterPillRect, pillH * 0.5f, pillH * 0.5f, speedBgPaint)
+        circleStrokePaint.strokeWidth = 2f
+        circleStrokePaint.color = if (darkBase) Color.parseColor("#E5BD64") else Color.parseColor("#0A6B4F")
+        canvas.drawRoundRect(recenterPillRect, pillH * 0.5f, pillH * 0.5f, circleStrokePaint)
+
+        // Small crosshair dot
+        val iconColor = if (darkBase) Color.WHITE else Color.parseColor("#0A6B4F")
+        val icx = left + 22f
+        val icy = top + pillH * 0.5f
+        circleStrokePaint.strokeWidth = 2f
+        circleStrokePaint.color = iconColor
+        canvas.drawCircle(icx, icy, 6.5f, circleStrokePaint)
+        circleFillPaint.color = iconColor
+        canvas.drawCircle(icx, icy, 2.4f, circleFillPaint)
+
+        pillTextPaint.textAlign = Paint.Align.LEFT
+        pillTextPaint.color = iconColor
+        canvas.drawText(text, left + 36f, icy + 6.5f, pillTextPaint)
     }
 
     private fun drawCarPois(
@@ -578,7 +857,7 @@ class SaudiCarMapRenderer(
         snap: CarNavigationSnapshot,
         w: Float,
         h: Float,
-        isDark: Boolean,
+        darkBase: Boolean,
         projectX: (Double, Double) -> Float,
         projectY: (Double, Double) -> Float
     ) {
@@ -588,15 +867,15 @@ class SaudiCarMapRenderer(
             SaudiAtlasData.mapPoiPlaces
         }
         var count = 0
-        val minDistSq = 68f * 68f
-        labelPaint.color = if (isDark) Color.WHITE else Color.parseColor("#15201B")
-        labelPaint.setShadowLayer(5f, 0f, 0f, if (isDark) Color.BLACK else Color.WHITE)
+        val minDistSq = 72f * 72f
+        labelPaint.color = if (darkBase) Color.WHITE else Color.parseColor("#15201B")
+        labelPaint.setShadowLayer(6f, 0f, 0f, if (darkBase) Color.BLACK else Color.WHITE)
 
         for (poi in pool) {
             if (count >= drawnPoiXs.size) break
             val x = projectX(poi.location.latitude, poi.location.longitude)
             val y = projectY(poi.location.latitude, poi.location.longitude)
-            if (x < 24f || x > w - 24f || y < 24f || y > h - 24f) continue
+            if (x < 28f || x > w - 28f || y < 28f || y > h - 28f) continue
 
             var crowded = false
             for (k in 0 until count) {
@@ -632,35 +911,107 @@ class SaudiCarMapRenderer(
                 else -> Color.parseColor("#9A6700")
             }
 
+            // Soft drop shadow + crisp white ring + tinted circular badge
+            circleFillPaint.color = Color.argb(65, 0, 0, 0)
+            canvas.drawCircle(x, y + 2f, 15.5f, circleFillPaint)
             circleFillPaint.color = Color.WHITE
-            canvas.drawCircle(x, y, 14f, circleFillPaint)
+            canvas.drawCircle(x, y, 15f, circleFillPaint)
             circleFillPaint.color = color
-            canvas.drawCircle(x, y, 11.5f, circleFillPaint)
+            canvas.drawCircle(x, y, 12.2f, circleFillPaint)
 
-            // Crisp custom 2D vector center marks (zero emojis)
-            glyphStrokePaint.strokeWidth = 2.4f
-            when (poi.category) {
-                PlaceCategory.HOSPITAL -> {
-                    canvas.drawLine(x - 5f, y, x + 5f, y, glyphStrokePaint)
-                    canvas.drawLine(x, y - 5f, x, y + 5f, glyphStrokePaint)
-                }
-                PlaceCategory.MOSQUE -> {
-                    canvas.drawArc(x - 5f, y - 4f, x + 5f, y + 5f, 180f, 180f, true, glyphPaint)
-                }
-                PlaceCategory.CEMETERY -> {
-                    canvas.drawLine(x - 4f, y + 4f, x + 4f, y + 4f, glyphStrokePaint)
-                    canvas.drawArc(x - 3.5f, y - 5f, x + 3.5f, y + 2f, 180f, 180f, false, glyphStrokePaint)
-                }
-                else -> {
-                    canvas.drawCircle(x, y, 3.8f, glyphPaint)
-                }
-            }
+            drawPoiVectorGlyph(canvas, x, y, poi.category)
 
             if (zoomLevel >= 15.0) {
                 val label = poi.displayName(snap.language).let {
                     if (it.length > 18) it.take(17) + "…" else it
                 }
-                canvas.drawText(label, x + 18f, y + 7f, labelPaint)
+                canvas.drawText(label, x + 20f, y + 7f, labelPaint)
+            }
+        }
+    }
+
+    private fun drawPoiVectorGlyph(canvas: Canvas, x: Float, y: Float, category: PlaceCategory) {
+        glyphPaint.color = Color.WHITE
+        glyphStrokePaint.color = Color.WHITE
+        glyphStrokePaint.strokeWidth = 2.0f
+        when (category) {
+            PlaceCategory.HOSPITAL -> {
+                canvas.drawLine(x - 5f, y, x + 5f, y, glyphStrokePaint)
+                canvas.drawLine(x, y - 5f, x, y + 5f, glyphStrokePaint)
+            }
+            PlaceCategory.PHARMACY -> {
+                canvas.save()
+                canvas.rotate(-35f, x, y)
+                canvas.drawRoundRect(x - 5.5f, y - 2.6f, x + 5.5f, y + 2.6f, 2.6f, 2.6f, glyphStrokePaint)
+                canvas.drawLine(x, y - 2.6f, x, y + 2.6f, glyphStrokePaint)
+                canvas.restore()
+            }
+            PlaceCategory.MOSQUE -> {
+                canvas.drawArc(x - 5.2f, y - 4.5f, x + 5.2f, y + 5.2f, 180f, 180f, true, glyphPaint)
+                canvas.drawLine(x, y - 7f, x, y - 4f, glyphStrokePaint)
+            }
+            PlaceCategory.RESTAURANT -> {
+                canvas.drawLine(x - 3f, y - 5f, x - 3f, y + 5f, glyphStrokePaint)
+                canvas.drawLine(x + 3f, y - 5f, x + 3f, y + 5f, glyphStrokePaint)
+                canvas.drawLine(x - 5f, y - 2f, x - 1f, y - 2f, glyphStrokePaint)
+            }
+            PlaceCategory.CAFE -> {
+                canvas.drawRoundRect(x - 4.8f, y - 2f, x + 3.2f, y + 4.5f, 1.5f, 1.5f, glyphPaint)
+                canvas.drawArc(x + 2f, y - 1f, x + 6f, y + 3f, -90f, 180f, false, glyphStrokePaint)
+            }
+            PlaceCategory.FUEL -> {
+                canvas.drawRoundRect(x - 4.5f, y - 5f, x + 2.5f, y + 5f, 1.2f, 1.2f, glyphPaint)
+                canvas.drawLine(x + 3.5f, y - 3f, x + 5.5f, y + 3f, glyphStrokePaint)
+            }
+            PlaceCategory.MALL -> {
+                canvas.drawRect(x - 4.5f, y - 2f, x + 4.5f, y + 5f, glyphPaint)
+                canvas.drawArc(x - 2.8f, y - 6f, x + 2.8f, y + 0.5f, 180f, 180f, false, glyphStrokePaint)
+            }
+            PlaceCategory.GROCERY -> {
+                canvas.drawLine(x - 5.5f, y - 3f, x + 4.5f, y - 3f, glyphStrokePaint)
+                canvas.drawLine(x - 4f, y - 3f, x - 2.5f, y + 3f, glyphStrokePaint)
+                canvas.drawLine(x + 4.5f, y - 3f, x + 3f, y + 3f, glyphStrokePaint)
+                canvas.drawLine(x - 2.5f, y + 3f, x + 3f, y + 3f, glyphStrokePaint)
+            }
+            PlaceCategory.PARK -> {
+                canvas.drawCircle(x, y - 1.5f, 4.4f, glyphPaint)
+                canvas.drawLine(x, y + 2.5f, x, y + 6f, glyphStrokePaint)
+            }
+            PlaceCategory.SCHOOL, PlaceCategory.UNIVERSITY -> {
+                iconPath.rewind()
+                iconPath.moveTo(x, y - 4.5f)
+                iconPath.lineTo(x + 6f, y - 1f)
+                iconPath.lineTo(x, y + 2.5f)
+                iconPath.lineTo(x - 6f, y - 1f)
+                iconPath.close()
+                canvas.drawPath(iconPath, glyphPaint)
+                canvas.drawLine(x + 5f, y, x + 5f, y + 4.5f, glyphStrokePaint)
+            }
+            PlaceCategory.BOOKSTORE -> {
+                canvas.drawRect(x - 5f, y - 4f, x + 5f, y + 4f, glyphStrokePaint)
+                canvas.drawLine(x, y - 4f, x, y + 4f, glyphStrokePaint)
+            }
+            PlaceCategory.AIRPORT -> {
+                canvas.drawLine(x, y - 5.5f, x, y + 5.5f, glyphStrokePaint)
+                canvas.drawLine(x - 5.5f, y - 0.5f, x + 5.5f, y - 0.5f, glyphStrokePaint)
+                canvas.drawLine(x - 2.5f, y + 4f, x + 2.5f, y + 4f, glyphStrokePaint)
+            }
+            PlaceCategory.RAILWAY -> {
+                canvas.drawLine(x - 4f, y + 4.5f, x - 4f, y - 4.5f, glyphStrokePaint)
+                canvas.drawLine(x + 4f, y + 4.5f, x + 4f, y - 4.5f, glyphStrokePaint)
+                canvas.drawLine(x - 4f, y - 4.5f, x, y + 1f, glyphStrokePaint)
+                canvas.drawLine(x + 4f, y - 4.5f, x, y + 1f, glyphStrokePaint)
+            }
+            PlaceCategory.BUS_STOP -> {
+                canvas.drawRoundRect(x - 4.5f, y - 5f, x + 4.5f, y + 4f, 1.5f, 1.5f, glyphStrokePaint)
+                canvas.drawLine(x - 4.5f, y, x + 4.5f, y, glyphStrokePaint)
+            }
+            PlaceCategory.CEMETERY -> {
+                canvas.drawLine(x - 4.5f, y + 4.5f, x + 4.5f, y + 4.5f, glyphStrokePaint)
+                canvas.drawArc(x - 3.6f, y - 5f, x + 3.6f, y + 2f, 180f, 180f, false, glyphStrokePaint)
+            }
+            else -> {
+                canvas.drawCircle(x, y, 3.6f, glyphPaint)
             }
         }
     }
@@ -670,53 +1021,75 @@ class SaudiCarMapRenderer(
         x: Float,
         y: Float,
         label: String,
-        isDark: Boolean
+        darkBase: Boolean
     ) {
-        val headY = y - 28f
+        val headY = y - 30f
+        circleFillPaint.color = Color.argb(60, 0, 0, 0)
+        canvas.drawOval(x - 10f, y - 3f, x + 10f, y + 4f, circleFillPaint)
+
         pinTailPath.rewind()
         pinTailPath.moveTo(x, y)
-        pinTailPath.lineTo(x - 13f, headY + 5f)
-        pinTailPath.lineTo(x + 13f, headY + 5f)
+        pinTailPath.lineTo(x - 14f, headY + 5f)
+        pinTailPath.lineTo(x + 14f, headY + 5f)
         pinTailPath.close()
         circleFillPaint.color = Color.parseColor("#C9382B")
         canvas.drawPath(pinTailPath, circleFillPaint)
         circleFillPaint.color = Color.parseColor("#E5BD64")
-        canvas.drawCircle(x, headY, 17f, circleFillPaint)
+        canvas.drawCircle(x, headY, 18f, circleFillPaint)
         circleFillPaint.color = Color.parseColor("#C9382B")
-        canvas.drawCircle(x, headY, 14f, circleFillPaint)
+        canvas.drawCircle(x, headY, 14.5f, circleFillPaint)
         circleFillPaint.color = Color.WHITE
-        canvas.drawCircle(x, headY, 5f, circleFillPaint)
+        canvas.drawCircle(x, headY, 5.2f, circleFillPaint)
 
-        labelPaint.color = if (isDark) Color.WHITE else Color.parseColor("#15201B")
-        labelPaint.setShadowLayer(6f, 0f, 0f, if (isDark) Color.BLACK else Color.WHITE)
-        canvas.drawText(label, x + 22f, headY + 7f, labelPaint)
+        labelPaint.color = if (darkBase) Color.WHITE else Color.parseColor("#15201B")
+        labelPaint.setShadowLayer(6f, 0f, 0f, if (darkBase) Color.BLACK else Color.WHITE)
+        canvas.drawText(label, x + 24f, headY + 7f, labelPaint)
     }
 
     private fun drawNavChevron(canvas: Canvas, x: Float, y: Float, headingDeg: Float) {
-        val rx = 28f
-        val ry = 20f
-        circleFillPaint.color = Color.argb(56, 0, 0, 0)
+        canvas.save()
+        canvas.rotate(headingDeg, x, y)
+
+        // Subtle modern forward heading light cone
+        conePaint.shader = LinearGradient(
+            x, y - 10f, x, y - 82f,
+            Color.argb(85, 26, 115, 232),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+        conePath.rewind()
+        conePath.moveTo(x - 8f, y - 10f)
+        conePath.lineTo(x - 36f, y - 82f)
+        conePath.lineTo(x + 36f, y - 82f)
+        conePath.lineTo(x + 8f, y - 10f)
+        conePath.close()
+        canvas.drawPath(conePath, conePaint)
+        canvas.restore()
+
+        val rx = 30f
+        val ry = 21f
+        circleFillPaint.color = Color.argb(72, 0, 0, 0)
         canvas.drawOval(x - rx, y - ry + 4f, x + rx, y + ry + 4f, circleFillPaint)
         circleFillPaint.color = Color.parseColor("#FFFEFA")
         canvas.drawOval(x - rx, y - ry, x + rx, y + ry, circleFillPaint)
-        circleStrokePaint.strokeWidth = 2.2f
+        circleStrokePaint.strokeWidth = 2.4f
         circleStrokePaint.color = Color.parseColor("#C59632")
         canvas.drawOval(x - rx, y - ry, x + rx, y + ry, circleStrokePaint)
 
         canvas.save()
         canvas.rotate(headingDeg, x, y)
-        val tipY = y - 16f
+        val tipY = y - 17f
         val wingY = y + 12f
-        val wingX = 14f
+        val wingX = 14.5f
         val notchY = y + 5f
 
         arrowSidePath.rewind()
         arrowSidePath.moveTo(x - wingX, wingY)
         arrowSidePath.lineTo(x, notchY)
         arrowSidePath.lineTo(x + wingX, wingY)
-        arrowSidePath.lineTo(x + wingX, wingY + 4f)
-        arrowSidePath.lineTo(x, notchY + 4f)
-        arrowSidePath.lineTo(x - wingX, wingY + 4f)
+        arrowSidePath.lineTo(x + wingX, wingY + 4.5f)
+        arrowSidePath.lineTo(x, notchY + 4.5f)
+        arrowSidePath.lineTo(x - wingX, wingY + 4.5f)
         arrowSidePath.close()
         circleFillPaint.color = Color.parseColor("#0D4BB8")
         canvas.drawPath(arrowSidePath, circleFillPaint)
@@ -733,5 +1106,9 @@ class SaudiCarMapRenderer(
         circleStrokePaint.color = Color.WHITE
         canvas.drawPath(arrowPath, circleStrokePaint)
         canvas.restore()
+    }
+
+    companion object {
+        private const val TILE_SIZE_PX = 320.0
     }
 }

@@ -776,7 +776,12 @@ object SaudiRoadGraph {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val isPeakHour = hour in 7..9 || hour in 16..20
 
-        for (step in steps) {
+        val stepNearestIndices = steps.map { step ->
+            geometry.indices.minByOrNull { GeoMath.distanceMeters(geometry[it], step.location) } ?: 0
+        }
+
+        for (sIdx in steps.indices) {
+            val step = steps[sIdx]
             if (step.maneuver == ManeuverType.ARRIVE || step.maneuver == ManeuverType.DEPART) continue
             val nameLower = "${step.roadNameEn} ${step.roadNameAr}".lowercase()
             // Explicitly exempt narrow residential / numbered side streets (e.g. "شارع رقم 492", "Street 417")
@@ -789,7 +794,7 @@ object SaudiRoadGraph {
                 (nameLower.startsWith("طريق ") && step.distanceMeters < 900.0)
             if (isLocalResidential) continue
 
-            val isMajorArterial = step.distanceMeters >= 1_100.0 ||
+            val isMajorArterial = step.distanceMeters >= 500.0 ||
                 nameLower.contains("king ") || nameLower.contains("الملك") ||
                 nameLower.contains("ring") || nameLower.contains("الدائري") ||
                 nameLower.contains("highway") || nameLower.contains("expressway") ||
@@ -799,25 +804,33 @@ object SaudiRoadGraph {
                 nameLower.contains("corniche") || nameLower.contains("الكورنيش") ||
                 nameLower.contains("olaya") || nameLower.contains("العليا") ||
                 nameLower.contains("thumamah") || nameLower.contains("الثمامة") ||
+                nameLower.contains("anas ") || nameLower.contains("أنس") ||
+                nameLower.contains("othman") || nameLower.contains("عثمان") ||
+                nameLower.contains("abu bakr") || nameLower.contains("أبو بكر") ||
                 nameLower.contains("prince ") || nameLower.contains("الأمير")
 
-            // Only major arterial stretches >= 900m can trigger speed-based traffic spans;
+            // Only major arterial stretches >= 500m can trigger speed-based traffic spans;
             // short connectors & narrow neighborhood turns NEVER show fake traffic!
-            if (!isMajorArterial || step.distanceMeters < 900.0 || step.durationSeconds <= 15.0) continue
+            if (!isMajorArterial || step.distanceMeters < 500.0 || step.durationSeconds <= 15.0) continue
 
             val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
             val cond = when {
-                speedKmh < 14.0 -> RouteLaneCondition.HEAVY_RED
-                speedKmh < 24.0 -> RouteLaneCondition.MILD_YELLOW
-                isPeakHour && speedKmh < 34.0 && step.distanceMeters >= 1_300.0 -> RouteLaneCondition.MILD_YELLOW
+                speedKmh < 18.0 -> RouteLaneCondition.HEAVY_RED
+                speedKmh < 30.0 -> RouteLaneCondition.MILD_YELLOW
+                isPeakHour && speedKmh < 38.0 && step.distanceMeters >= 800.0 -> RouteLaneCondition.MILD_YELLOW
                 else -> RouteLaneCondition.CLEAR_BLUE
             }
             if (cond != RouteLaneCondition.CLEAR_BLUE) {
-                val nearestIdx = geometry.indices.minByOrNull {
-                    GeoMath.distanceMeters(geometry[it], step.location)
-                } ?: continue
-                val from = nearestIdx.coerceAtLeast(0)
-                val to = (nearestIdx + 2).coerceAtMost(segmentConditions.lastIndex)
+                val from = stepNearestIndices[sIdx].coerceIn(0, segmentConditions.lastIndex)
+                val nextStepStart = if (sIdx + 1 < stepNearestIndices.size) {
+                    stepNearestIndices[sIdx + 1]
+                } else {
+                    from + 12
+                }
+                val to = nextStepStart.coerceIn(
+                    (from + 2).coerceAtMost(segmentConditions.lastIndex),
+                    (from + 25).coerceAtMost(segmentConditions.lastIndex)
+                )
                 for (i in from..to) {
                     if (cond.ordinal > segmentConditions[i].ordinal) {
                         segmentConditions[i] = cond
@@ -849,6 +862,72 @@ object SaudiRoadGraph {
         }
 
         // Merge consecutive identical spans cleanly
+        return mergeConditionArray(segmentConditions, geometry.size)
+    }
+
+    /**
+     * Real-GPS Traffic Probe (100% genuine GPS speed, ZERO simulation, works offline!):
+     * - Marks the road ahead of the driver as MILD_YELLOW (16..34 km/h) or HEAVY_RED (< 16 km/h)
+     *   when the driver experiences sustained congestion on a non-residential road.
+     * - Restores CLEAR_BLUE when real GPS speed climbs >= 42 km/h.
+     */
+    fun applyLiveGpsTrafficProbe(
+        geometry: List<GeoPoint>,
+        currentSpans: List<RouteTrafficSpan>,
+        currentStep: RouteStep?,
+        snappedSegmentIndex: Int,
+        realGpsSpeedKmh: Float,
+        consecutiveSlowTicks: Int
+    ): List<RouteTrafficSpan> {
+        if (geometry.size < 2 || currentStep == null) return currentSpans
+        if (currentStep.maneuver == ManeuverType.ARRIVE) return currentSpans
+        val lastSeg = geometry.lastIndex - 1
+        if (lastSeg <= 1 || snappedSegmentIndex >= lastSeg - 1) return currentSpans
+
+        val nameLower = "${currentStep.roadNameEn} ${currentStep.roadNameAr}".lowercase()
+        val isResidential = nameLower.contains("شارع رقم") ||
+            nameLower.contains("street ") ||
+            nameLower.contains("st ") ||
+            nameLower.contains("lane") ||
+            nameLower.contains("alley")
+        if (isResidential) return currentSpans
+
+        val targetCondition: RouteLaneCondition = when {
+            realGpsSpeedKmh >= 42f -> RouteLaneCondition.CLEAR_BLUE
+            consecutiveSlowTicks >= 3 && realGpsSpeedKmh < 16f -> RouteLaneCondition.HEAVY_RED
+            consecutiveSlowTicks >= 3 && realGpsSpeedKmh in 16f..34f -> RouteLaneCondition.MILD_YELLOW
+            else -> return currentSpans
+        }
+
+        val segmentConditions = Array(geometry.size - 1) { RouteLaneCondition.CLEAR_BLUE }
+        for (span in currentSpans) {
+            val s = span.startIndex.coerceIn(0, lastSeg)
+            val e = (span.endIndex - 1).coerceIn(s, lastSeg)
+            for (i in s..e) segmentConditions[i] = span.condition
+        }
+
+        val from = snappedSegmentIndex.coerceIn(0, lastSeg)
+        var to = from
+        var distAccum = 0.0
+        while (to < lastSeg && (to - from) < 12 && distAccum < 600.0) {
+            distAccum += GeoMath.distanceMeters(geometry[to], geometry[to + 1])
+            to++
+        }
+
+        var changed = false
+        for (i in from..to) {
+            if (segmentConditions[i] != targetCondition) {
+                segmentConditions[i] = targetCondition
+                changed = true
+            }
+        }
+        return if (changed) mergeConditionArray(segmentConditions, geometry.size) else currentSpans
+    }
+
+    private fun mergeConditionArray(
+        segmentConditions: Array<RouteLaneCondition>,
+        geometrySize: Int
+    ): List<RouteTrafficSpan> {
         val merged = mutableListOf<RouteTrafficSpan>()
         var spanStart = 0
         var currentCond = segmentConditions[0]
@@ -859,7 +938,7 @@ object SaudiRoadGraph {
                 currentCond = segmentConditions[i]
             }
         }
-        merged.add(RouteTrafficSpan(spanStart, geometry.size - 1, currentCond))
+        merged.add(RouteTrafficSpan(spanStart, geometrySize - 1, currentCond))
         return merged
     }
 

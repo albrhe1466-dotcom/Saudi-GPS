@@ -1312,9 +1312,21 @@ class HybridRoutingEngine : RoutingProvider {
             else step.copy(durationSeconds = (step.durationSeconds * scaleRatio).coerceAtLeast(5.0))
         }
 
+        val updatedSpans = if (route.transportMode == TransportMode.DRIVING || route.transportMode == TransportMode.BUS) {
+            val recalc = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+                route.geometry,
+                scaledSteps,
+                emptyList()
+            )
+            if (route.trafficSpans.any { it.condition != RouteLaneCondition.CLEAR_BLUE }) route.trafficSpans else recalc
+        } else {
+            route.trafficSpans
+        }
+
         return route.copy(
             totalDurationSeconds = calibratedDur.coerceAtLeast(60.0),
-            steps = scaledSteps
+            steps = scaledSteps,
+            trafficSpans = updatedSpans
         )
     }
 
