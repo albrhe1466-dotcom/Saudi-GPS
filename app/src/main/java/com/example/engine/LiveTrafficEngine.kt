@@ -38,6 +38,9 @@ class LiveTrafficEngine {
     private val _liveRoadReports = MutableStateFlow<List<CommunityReport>>(emptyList())
     val liveRoadReports: StateFlow<List<CommunityReport>> = _liveRoadReports.asStateFlow()
 
+    private val _liveSegments = MutableStateFlow<List<TrafficSegment>>(emptyList())
+    val liveSegments: StateFlow<List<TrafficSegment>> = _liveSegments.asStateFlow()
+
     fun allKnownSpeedCameras(): List<SaudiSpeedCamera> {
         val base = SaudiAtlasData.knownSpeedCameras
         val live = cachedLiveCameras
@@ -59,31 +62,81 @@ class LiveTrafficEngine {
             refreshRouteCorridorHazards(center, isOnline = true)
         }
         val activeSegments = cachedSegments.toList()
-        if (activeSegments.isNotEmpty() && (isOnline || !activeSegments.isEmpty())) {
-            if (!isOnline) {
-                return TrafficStatus.Unavailable(
-                    reasonEn = "Offline mode — showing locally saved community road reports & real-GPS traffic.",
-                    reasonAr = "وضع عدم الاتصال — يتم عرض بلاغات الطريق المحلية وحركة المرور الفعلية من GPS."
-                )
-            }
+        if (activeSegments.isNotEmpty() && isOnline) {
             return TrafficStatus.Available(
-                providerName = "OpenStreetMap Live Roadworks & GPS Flow",
+                providerName = "OpenStreetMap Live Roadworks & Corridor Traffic",
                 segments = activeSegments,
                 lastUpdatedMillis = System.currentTimeMillis()
             )
         }
         return TrafficStatus.Unavailable(
             reasonEn = if (isOnline) {
-                "Clear roads reported — monitoring live GPS speed, Saher cameras & community alerts."
+                "Showing full-route Blue/Yellow/Red traffic, live Saher cameras & community road reports."
             } else {
-                "Offline mode — monitoring live GPS speed, bundled Saher cameras & saved alerts."
+                "Offline mode — showing full-route Saudi traffic profile, bundled Saher cameras & saved alerts."
             },
             reasonAr = if (isOnline) {
-                "الطرق سالكة حالياً — تتم مراقبة سرعة GPS الفعلية وكاميرات ساهر والبلاغات الحية."
+                "يتم عرض حركة المرور على كامل المسار (أزرق/أصفر/أحمر) وكاميرات ساهر والبلاغات الحية."
             } else {
-                "وضع عدم الاتصال — تتم مراقبة سرعة GPS الفعلية وكاميرات ساهر المحفوظة والبلاغات."
+                "وضع عدم الاتصال — يتم عرض حركة المرور على كامل المسار وكاميرات ساهر المحفوظة والبلاغات."
             }
         )
+    }
+
+    /**
+     * Scans the ENTIRE route corridor from start to destination (sampling checkpoints every ~10 km,
+     * up to 4 unique Overpass cells) so roadworks, lane closures, and speed cameras miles ahead
+     * show immediately when navigation starts or when the user zooms out to inspect the road.
+     */
+    suspend fun refreshFullRouteCorridor(
+        geometry: List<GeoPoint>,
+        isOnline: Boolean
+    ): List<CommunityReport> {
+        if (geometry.isEmpty()) return cachedLiveReports.toList()
+        if (!isOnline) return cachedLiveReports.toList()
+
+        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 10_500.0, maxCells = 4)
+        for (pt in checkpoints) {
+            refreshRouteCorridorHazards(pt, isOnline = true)
+        }
+        val now = System.currentTimeMillis()
+        cachedLiveReports.removeAll { it.isExpired(now) }
+        val active = cachedLiveReports.toList()
+        _liveRoadReports.value = active
+        return active
+    }
+
+    internal fun sampleCorridorCheckpoints(
+        geometry: List<GeoPoint>,
+        spacingMeters: Double = 10_500.0,
+        maxCells: Int = 4
+    ): List<GeoPoint> {
+        if (geometry.isEmpty()) return emptyList()
+        val chosen = mutableListOf<GeoPoint>()
+        val seenCells = HashSet<String>()
+
+        fun tryAdd(pt: GeoPoint) {
+            if (chosen.size >= maxCells) return
+            val key = "${floor(pt.latitude / 0.08).toInt()}_${floor(pt.longitude / 0.08).toInt()}"
+            if (seenCells.add(key)) {
+                chosen.add(pt)
+            }
+        }
+
+        tryAdd(geometry.first())
+        var accum = 0.0
+        for (i in 1 until geometry.size) {
+            accum += GeoMath.distanceMeters(geometry[i - 1], geometry[i])
+            if (accum >= spacingMeters) {
+                tryAdd(geometry[i])
+                accum = 0.0
+                if (chosen.size >= maxCells - 1) break
+            }
+        }
+        if (geometry.size > 1) {
+            tryAdd(geometry.last())
+        }
+        return chosen
     }
 
     /**
@@ -112,9 +165,10 @@ class LiveTrafficEngine {
             val query = "[out:json][timeout:6];(" +
                 "node[\"highway\"=\"speed_camera\"]($south,$west,$north,$east);" +
                 "node[\"enforcement\"=\"maxspeed\"]($south,$west,$north,$east);" +
+                "node[\"enforcement\"=\"traffic_signals\"]($south,$west,$north,$east);" +
                 "way[\"highway\"=\"construction\"]($south,$west,$north,$east);" +
                 "node[\"barrier\"=\"block\"]($south,$west,$north,$east);" +
-                ");out center 60;"
+                ");out center 80;"
             val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return@withContext
 
             val endpoints = listOf(
@@ -168,11 +222,12 @@ class LiveTrafficEngine {
             val enforcement = tags.optString("enforcement")
             val barrier = tags.optString("barrier")
 
-            if (highway == "speed_camera" || enforcement == "maxspeed") {
+            if (highway == "speed_camera" || enforcement == "maxspeed" || enforcement == "traffic_signals") {
+                val defaultLimit = if (enforcement == "traffic_signals") 80 else 100
                 val maxSpeed = tags.optString("maxspeed")
                     .filter { it.isDigit() }
                     .toIntOrNull()
-                    ?.coerceIn(40, 140) ?: 100
+                    ?.coerceIn(40, 140) ?: defaultLimit
                 newCameras.add(
                     SaudiSpeedCamera(
                         id = "osm_cam_$osmId",
@@ -245,6 +300,7 @@ class LiveTrafficEngine {
         if (newSegments.isNotEmpty()) {
             val existingSegIds = cachedSegments.map { it.id }.toSet()
             newSegments.filterNot { it.id in existingSegIds }.forEach { cachedSegments.add(it) }
+            _liveSegments.value = cachedSegments.toList()
         }
         true
     }.getOrDefault(false)

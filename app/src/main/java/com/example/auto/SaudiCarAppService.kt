@@ -263,14 +263,14 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                     driverHeadingDeg = snap.headingDegrees.takeIf { snap.speedKmh >= 5f }
                 )
             }.getOrDefault(emptyList())
-            val chosen = routes.firstOrNull() ?: return@launch
+            val rawChosen = routes.firstOrNull() ?: return@launch
+            val reportsNow = snap.communityReports + trafficEngine.liveRoadReports.value
+            val chosen = enrichCarRouteWithTraffic(rawChosen, reportsNow)
+            val allowNet = isOnline && !settings.forceOfflineMode
             wrongWayTicks = 0
             carSlowTrafficTicks = 0
             announcedCarRadarIds.clear()
             lastCarAlertId = null
-            scope.launch(Dispatchers.IO) {
-                trafficEngine.refreshRouteCorridorHazards(origin, isOnline && !settings.forceOfflineMode)
-            }
             val navSnap = snap.copy(
                 isNavigating = true,
                 activeRoute = chosen,
@@ -283,6 +283,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             _state.value = navSnap
             mapRenderer.updateSnapshot(navSnap)
             syncNavigationManager(navSnap)
+            refreshCarRouteCorridorTrafficAsync(chosen.id, chosen.geometry, allowNet)
 
             if (!navSnap.isVoiceMuted) {
                 chosen.steps.firstOrNull()?.instruction(navSnap.language)?.let { cue ->
@@ -509,11 +510,11 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             currentLocation = rawPos,
             currentSnap = rawSnap,
             reports = snap.communityReports + trafficEngine.liveRoadReports.value,
-            maxForwardMeters = 750.0,
-            maxLateralMeters = 65.0,
+            maxForwardMeters = 50_000.0,
+            maxLateralMeters = 45.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
-        val topAlert = alerts.firstOrNull()?.toProximityAlert()
+        val topAlert = alerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
         if (topAlert != null && topAlert.id != lastCarAlertId) {
             lastCarAlertId = topAlert.id
             val shouldBeep = if (topAlert.type == HazardType.SPEED_CAMERA) {
@@ -572,7 +573,11 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                     driverHeadingDeg = headingDeg
                 )
             }.getOrDefault(emptyList())
-            val chosen = routes.firstOrNull() ?: return@launch
+            val rawChosen = routes.firstOrNull() ?: return@launch
+            val chosen = enrichCarRouteWithTraffic(
+                rawChosen,
+                snap.communityReports + trafficEngine.liveRoadReports.value
+            )
             wrongWayTicks = 0
             val next = _state.value.copy(
                 activeRoute = chosen,
@@ -584,6 +589,56 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             _state.value = next
             mapRenderer.updateSnapshot(next)
             syncNavigationManager(next)
+            refreshCarRouteCorridorTrafficAsync(chosen.id, chosen.geometry, isOnline)
+        }
+    }
+
+    private fun enrichCarRouteWithTraffic(
+        route: NavigationRoute,
+        reports: List<CommunityReport>
+    ): NavigationRoute {
+        val classified = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = route.geometry,
+            steps = route.steps,
+            activeReports = reports
+        )
+        val merged = com.example.data.saudi.SaudiRoadGraph.mergeTrafficSpans(
+            geometrySize = route.geometry.size,
+            base = route.trafficSpans,
+            overlay = classified
+        )
+        return if (merged != route.trafficSpans) route.copy(trafficSpans = merged) else route
+    }
+
+    private fun refreshCarRouteCorridorTrafficAsync(
+        routeId: String,
+        geometry: List<GeoPoint>,
+        allowNet: Boolean
+    ) {
+        if (!allowNet || geometry.size < 2) return
+        scope.launch(Dispatchers.IO) {
+            val corridorReports = trafficEngine.refreshFullRouteCorridor(geometry, isOnline = true)
+            val current = _state.value
+            val active = current.activeRoute ?: return@launch
+            if (active.id != routeId) return@launch
+            val allReports = current.communityReports + corridorReports
+            val updated = enrichCarRouteWithTraffic(active, allReports)
+            val refreshedAlerts = SaudiGpsViewModel.computeOnRouteAlerts(
+                route = updated,
+                currentLocation = current.currentLocation,
+                reports = allReports,
+                maxForwardMeters = 50_000.0,
+                maxLateralMeters = 45.0,
+                speedCameras = trafficEngine.allKnownSpeedCameras()
+            )
+            val topAlert = refreshedAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
+            val next = current.copy(
+                activeRoute = updated,
+                onRouteAlerts = refreshedAlerts,
+                activeRoadAlert = topAlert ?: current.activeRoadAlert
+            )
+            _state.value = next
+            mapRenderer.updateSnapshot(next)
         }
     }
 

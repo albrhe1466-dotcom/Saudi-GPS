@@ -139,7 +139,12 @@ class HybridRoutingEngine : RoutingProvider {
         val excludeQuery = if (excludeParams.isNotEmpty()) "&exclude=$excludeParams" else ""
         val bearingsParam = buildOsrmBearingsParam(driverHeadingDeg, options.transportMode)
         val coords = "${origin.longitude},${origin.latitude};${destination.location.longitude},${destination.location.latitude}"
-        val baseQuery = "?overview=full&geometries=geojson&steps=true&alternatives=true$excludeQuery"
+        val annotationsParam = if (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS) {
+            "&annotations=speed,duration,distance"
+        } else {
+            ""
+        }
+        val baseQuery = "?overview=full&geometries=geojson&steps=true&alternatives=true$annotationsParam$excludeQuery"
 
         val baseUrls = when (options.transportMode) {
             TransportMode.WALKING -> listOf(
@@ -456,10 +461,29 @@ class HybridRoutingEngine : RoutingProvider {
             }
 
             val rawSteps = mutableListOf<RouteStep>()
+            val rawSegSpeeds = mutableListOf<Double>()
             val legs = r.optJSONArray("legs")
             if (legs != null) {
                 for (l in 0 until legs.length()) {
-                    val legSteps = legs.getJSONObject(l).optJSONArray("steps") ?: continue
+                    val legObj = legs.getJSONObject(l)
+                    val annotation = legObj.optJSONObject("annotation")
+                    val speedsArr = annotation?.optJSONArray("speed")
+                    val durationsArr = annotation?.optJSONArray("duration")
+                    val distancesArr = annotation?.optJSONArray("distance")
+                    if (speedsArr != null && speedsArr.length() > 0) {
+                        for (k in 0 until speedsArr.length()) {
+                            rawSegSpeeds.add(speedsArr.optDouble(k, Double.NaN))
+                        }
+                    } else if (durationsArr != null && distancesArr != null) {
+                        val n = minOf(durationsArr.length(), distancesArr.length())
+                        for (k in 0 until n) {
+                            val d = distancesArr.optDouble(k, 0.0)
+                            val t = durationsArr.optDouble(k, 0.0)
+                            rawSegSpeeds.add(if (t > 0.2 && d > 0.0) d / t else Double.NaN)
+                        }
+                    }
+
+                    val legSteps = legObj.optJSONArray("steps") ?: continue
                     for (s in 0 until legSteps.length()) {
                         val stepObj = legSteps.getJSONObject(s)
                         val nameRaw = stepObj.optString("name").trim()
@@ -499,15 +523,19 @@ class HybridRoutingEngine : RoutingProvider {
             val cleanSteps = collapseRedundantSteps(rawSteps, destination)
 
             if (geometry.size >= 2) {
+                var prependedVertices = 0
                 // Anchor route ends seamlessly to exact GPS origin & destination pinpoint:
                 // direct snap only within 14m, otherwise orthogonal 90° street-grid connector (never diagonal over houses!)
                 if (originPoint != null) {
                     val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
                     if (startGap in 3.0..14.0) {
                         geometry.add(0, originPoint)
+                        prependedVertices = 1
                     } else if (startGap in 14.0..45.0) {
                         val conn = SaudiRoadGraph.buildOrthogonalGridPoints(originPoint, geometry.first())
-                        geometry.addAll(0, conn.dropLast(1))
+                        val prefix = conn.dropLast(1)
+                        geometry.addAll(0, prefix)
+                        prependedVertices = prefix.size
                     }
                 }
                 val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
@@ -517,11 +545,33 @@ class HybridRoutingEngine : RoutingProvider {
                     val conn = SaudiRoadGraph.buildOrthogonalGridPoints(geometry.last(), destination.location)
                     geometry.addAll(conn.drop(1))
                 }
+
+                val alignedSegSpeeds: DoubleArray? = if (rawSegSpeeds.isNotEmpty() &&
+                    (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS)
+                ) {
+                    DoubleArray(geometry.size - 1) { idx ->
+                        val srcIdx = idx - prependedVertices
+                        if (srcIdx in rawSegSpeeds.indices) rawSegSpeeds[srcIdx] else Double.NaN
+                    }
+                } else {
+                    null
+                }
+
                 val hasRealHighway = cleanSteps.any {
                     it.roadNameEn.contains("Highway", ignoreCase = true) ||
                         it.roadNameEn.contains("Expressway", ignoreCase = true) ||
                         it.roadNameEn.contains("Ring Road", ignoreCase = true) ||
                         it.roadNameEn.contains("Motorway", ignoreCase = true)
+                }
+                val initialSpans = if (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS) {
+                    SaudiRoadGraph.classifyTrafficSpans(
+                        geometry = geometry,
+                        steps = cleanSteps,
+                        activeReports = emptyList(),
+                        segmentSpeedsMps = alignedSegSpeeds
+                    )
+                } else {
+                    listOf(RouteTrafficSpan(0, (geometry.size - 1).coerceAtLeast(1), RouteLaneCondition.CLEAR_BLUE))
                 }
                 val baseRoute = NavigationRoute(
                     id = "route_${options.transportMode.id}_${i}_${System.currentTimeMillis()}",
@@ -542,7 +592,7 @@ class HybridRoutingEngine : RoutingProvider {
                     hasHighways = !options.avoidHighways && options.transportMode == TransportMode.DRIVING && hasRealHighway,
                     labelEn = routeVariantLabel(options.transportMode, i, isAr = false),
                     labelAr = routeVariantLabel(options.transportMode, i, isAr = true),
-                    trafficSpans = SaudiRoadGraph.classifyTrafficSpans(geometry, cleanSteps, emptyList())
+                    trafficSpans = initialSpans
                 )
                 parsed.add(calibrateRouteDurationAndTraffic(baseRoute))
             }

@@ -3,6 +3,6 @@
   "versionName": "6.0.8",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "تحديث نظام الازدحام المروري الحي (أزرق/أصفر/أحمر) عبر سرعة GPS الفعلية وبيانات OpenStreetMap، وتوسيع كاميرات ساهر إلى 80 كاميرا مع صوت الرادار وتنبيه الحوادث بالأمتار الدقيقة، وإصلاح تحريك خريطة Android Auto وإظهار «إعادة التمركز» في الشاشة المقسّمة بتصميم عصري 2026.",
-  "notesEn": "Live Blue/Yellow/Red traffic from real GPS speed + OSM Overpass roadworks, 80 real Saudi Saher cameras with radar beep & exact-meter crash alerts, fixed Android Auto panning + Coolwalk split-screen Recenter pill, and sleek 2026 car UI."
+  "notesAr": "إظهار حركة المرور على كامل المسار فور بدء الملاحة وعند التصغير (أزرق سالك / أصفر زحام خفيف / أحمر ازدحام) على الجوال وAndroid Auto، إزالة زر إعادة التمركز المكرر في Android Auto، وكاميرات ساهر الحقيقية وتنبيهات الحوادث بالأمتار الدقيقة.",
+  "notesEn": "Full-route Blue/Yellow/Red traffic shown immediately on navigation start and zoom-out (Phone & Android Auto), removed duplicate Android Auto Recenter button, accurate live OSM + Saher speed cameras, and exact-meter crash alerts."
 }

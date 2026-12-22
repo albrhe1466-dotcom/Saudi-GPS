@@ -196,7 +196,10 @@ fun SaudiInteractiveMap(
     onAlternativeRouteTapped: ((Int) -> Unit)? = null,
     onRouteAlerts: List<RouteBoundAlert> = emptyList(),
     activeRouteTrimIndex: Int = 0,
-    activeRouteTrimPoint: GeoPoint? = null
+    activeRouteTrimPoint: GeoPoint? = null,
+    showTrafficLayer: Boolean = false,
+    trafficSegments: List<TrafficSegment> = emptyList(),
+    speedCameras: List<SaudiSpeedCamera> = SaudiAtlasData.knownSpeedCameras
 ) {
     val density = LocalDensity.current
     // HiDPI tile scaling (~468px on xxhdpi phones): 4x fewer tiles to load, faster rendering, crisper streets!
@@ -734,8 +737,18 @@ fun SaudiInteractiveMap(
                 }
             }
 
+            // 5b. Live Traffic Overlay Segments (roadworks & nearby congested corridors when Traffic layer enabled)
+            if ((showTrafficLayer || activeLayer == MapLayer.TRAFFIC) && trafficSegments.isNotEmpty()) {
+                drawLiveTrafficOverlaySegments(
+                    projector = projector,
+                    segments = trafficSegments,
+                    segPath = drawBuffers.segRoutePath
+                )
+            }
+
             // 6. Active Navigation Route — Blue (Clear) / Yellow (Mild Traffic) / Red (Heavy Traffic)
-            //    Zero-allocation trim using precomputed ViewModel snappedSegmentIndex/snappedArrowPoint!
+            //    Always renders full remaining route traffic in 3-pass severity order (Blue -> Yellow -> Red)
+            //    so Yellow and Red traffic stretches stay unmistakably visible even when zoomed far out!
             if (activeRoute != null) {
                 drawTrafficColoredActiveRoute(
                     projector = projector,
@@ -788,14 +801,15 @@ fun SaudiInteractiveMap(
             }
 
             // 9. Speed Cameras & Road Incidents:
-            //    - During Active Navigation: ONLY on-route alerts <= 600 m ahead, seated INSIDE the route lane!
-            //    - During Browse Mode: known cameras & active reports across the viewport.
+            //    - During Active Navigation: ALL strictly on-route alerts ahead (snapped <= 45m), seated INSIDE the route lane!
+            //    - During Browse Mode: live OSM + bundled Saher cameras & active reports across the viewport.
             drawSaudiSpeedCamerasAndHazards(
                 projector = projector,
                 reports = communityReports,
                 pulse = browseAnims.hazardPulse.value,
                 isNavigating = isNavigating,
                 onRouteAlerts = onRouteAlerts,
+                speedCameras = speedCameras,
                 buffers = drawBuffers
             )
 
@@ -2253,7 +2267,8 @@ private fun buildCulledRoutePath(
     viewportW: Float,
     viewportH: Float,
     outPath: Path,
-    firstOverridePoint: GeoPoint? = null
+    firstOverridePoint: GeoPoint? = null,
+    forceMinSegment: Boolean = false
 ): Boolean {
     outPath.rewind()
     if (endIndex <= startIndex || points.size < 2) return false
@@ -2268,6 +2283,7 @@ private fun buildCulledRoutePath(
     var prevScreen = projector.project(firstOverridePoint ?: points[startIndex])
     var lastAddedX = prevScreen.x
     var lastAddedY = prevScreen.y
+    val minStepSq = if (forceMinSegment) 1.5f else 7.5f
 
     for (i in (startIndex + 1)..endIndex) {
         val currScreen = projector.project(points[i])
@@ -2294,7 +2310,7 @@ private fun buildCulledRoutePath(
 
         val dx = currScreen.x - lastAddedX
         val dy = currScreen.y - lastAddedY
-        if (isLast || (dx * dx + dy * dy) >= 7.5f) {
+        if (isLast || (dx * dx + dy * dy) >= minStepSq) {
             outPath.lineTo(currScreen.x, currScreen.y)
             lastAddedX = currScreen.x
             lastAddedY = currScreen.y
@@ -2303,6 +2319,42 @@ private fun buildCulledRoutePath(
         prevScreen = currScreen
     }
     return hasSegment
+}
+
+private fun DrawScope.drawLiveTrafficOverlaySegments(
+    projector: MapProjector,
+    segments: List<TrafficSegment>,
+    segPath: Path
+) {
+    for (seg in segments) {
+        if (seg.points.size < 2) continue
+        if (!buildCulledRoutePath(
+                projector = projector,
+                points = seg.points,
+                startIndex = 0,
+                endIndex = seg.points.lastIndex,
+                viewportW = size.width,
+                viewportH = size.height,
+                outPath = segPath,
+                forceMinSegment = true
+            )
+        ) continue
+        val (coreColor, edgeColor) = when (seg.level) {
+            TrafficLevel.FLOWING -> Color(0xFF1A73E8) to Color(0xFF1252B3)
+            TrafficLevel.MODERATE -> Color(0xFFFFB300) to Color(0xFFA86400)
+            TrafficLevel.HEAVY, TrafficLevel.SEVERE -> Color(0xFFE53935) to Color(0xFF8B0000)
+        }
+        drawPath(
+            path = segPath,
+            color = edgeColor.copy(alpha = 0.85f),
+            style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = segPath,
+            color = coreColor.copy(alpha = 0.92f),
+            style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
 }
 
 private fun DrawScope.drawTrafficColoredActiveRoute(
@@ -2403,63 +2455,96 @@ private fun DrawScope.drawTrafficColoredActiveRoute(
     )
     if (!anyVisible) return
 
-    // 1. Sleek navy-slate outer casing that hugs the road lane cleanly without obscuring side streets
+    // 3-PASS SEVERITY Z-ORDER TRAFFIC RENDERING:
+    // Pass 1: Full-route base Clear Blue (road open / no traffic) — continuous gap-free ribbon
     drawPath(
         path = fullPath,
-        color = Color(0xFF103F8A).copy(alpha = 0.88f),
-        style = Stroke(width = widthPx + 3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        color = Color(0xFF103F8A).copy(alpha = 0.90f),
+        style = Stroke(width = widthPx + 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
+    drawPath(
+        path = fullPath,
+        color = Color(0xFF1252B3),
+        style = Stroke(width = widthPx + 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    )
+    drawPath(
+        path = fullPath,
+        color = Color(0xFF1A73E8),
+        style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
-    // 2. Per-segment traffic coloring:
-    //    BLUE = Clear / No traffic
-    //    YELLOW = Mild traffic (verified arterial slowdown)
-    //    RED = Heavy traffic (verified arterial jam / on-route crash)
     val spans = route.trafficSpans
-    if (spans.isEmpty() || (spans.size == 1 && spans[0].condition == RouteLaneCondition.CLEAR_BLUE)) {
-        drawPath(
-            path = fullPath,
-            color = Color(0xFF1252B3),
-            style = Stroke(width = widthPx + 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = fullPath,
-            color = Color(0xFF1A73E8),
-            style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    } else {
+    if (spans.isNotEmpty()) {
+        // Pass 2: Mild Traffic (Vivid Yellow/Amber — clears soon) ON TOP of Blue so Blue caps NEVER hide it when zoomed out!
         for (span in spans) {
+            if (span.condition != RouteLaneCondition.MILD_YELLOW) continue
             if (span.endIndex <= safeStart || span.startIndex >= safeEnd) continue
             val start = span.startIndex.coerceIn(safeStart, safeEnd - 1)
             val end = span.endIndex.coerceIn(start + 1, safeEnd)
             val spanFirstOverride = if (start == safeStart) overrideStart else null
-            if (!buildCulledRoutePath(projector, points, start, end, size.width, size.height, segPath, spanFirstOverride)) {
-                continue
-            }
-            val (coreColor, edgeColor) = when (span.condition) {
-                RouteLaneCondition.CLEAR_BLUE -> Color(0xFF1A73E8) to Color(0xFF1252B3)
-                RouteLaneCondition.MILD_YELLOW -> Color(0xFFF9AB00) to Color(0xFFB87900)
-                RouteLaneCondition.HEAVY_RED -> Color(0xFFD93025) to Color(0xFF8E1B14)
-            }
+            if (!buildCulledRoutePath(
+                    projector = projector,
+                    points = points,
+                    startIndex = start,
+                    endIndex = end,
+                    viewportW = size.width,
+                    viewportH = size.height,
+                    outPath = segPath,
+                    firstOverridePoint = spanFirstOverride,
+                    forceMinSegment = true
+                )
+            ) continue
             drawPath(
                 path = segPath,
-                color = edgeColor,
-                style = Stroke(width = widthPx + 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = Color(0xFFA86400),
+                style = Stroke(width = widthPx + 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = segPath,
-                color = coreColor,
-                style = Stroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = Color(0xFFFFB300),
+                style = Stroke(width = widthPx + 0.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        // Pass 3: Heavy Traffic (Vivid Red — real traffic jam / delay) ON TOP OF EVERYTHING so jams ALWAYS pop at any zoom!
+        for (span in spans) {
+            if (span.condition != RouteLaneCondition.HEAVY_RED) continue
+            if (span.endIndex <= safeStart || span.startIndex >= safeEnd) continue
+            val start = span.startIndex.coerceIn(safeStart, safeEnd - 1)
+            val end = span.endIndex.coerceIn(start + 1, safeEnd)
+            val spanFirstOverride = if (start == safeStart) overrideStart else null
+            if (!buildCulledRoutePath(
+                    projector = projector,
+                    points = points,
+                    startIndex = start,
+                    endIndex = end,
+                    viewportW = size.width,
+                    viewportH = size.height,
+                    outPath = segPath,
+                    firstOverridePoint = spanFirstOverride,
+                    forceMinSegment = true
+                )
+            ) continue
+            drawPath(
+                path = segPath,
+                color = Color(0xFF8B0000),
+                style = Stroke(width = widthPx + 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = segPath,
+                color = Color(0xFFE53935),
+                style = Stroke(width = widthPx + 0.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
     }
 
-    // 3. Forward-flow guide dashes (browse preview only; disabled during driving for locked 60–120fps)
+    // 4. Subtle forward-flow guide dashes on browse preview only
     if (animateFlowDashes) {
         drawPath(
             path = fullPath,
-            color = Color.White.copy(alpha = 0.42f),
+            color = Color.White.copy(alpha = 0.34f),
             style = Stroke(
-                width = widthPx * 0.22f,
+                width = widthPx * 0.20f,
                 cap = StrokeCap.Round,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 52f), -dashPhase)
             )
@@ -2691,9 +2776,10 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
     pulse: Float,
     isNavigating: Boolean = false,
     onRouteAlerts: List<RouteBoundAlert> = emptyList(),
+    speedCameras: List<SaudiSpeedCamera> = SaudiAtlasData.knownSpeedCameras,
     buffers: MapDrawBuffers
 ) {
-    // Active Navigation: strictly show ONLY snapped on-route alerts <= 600 m ahead,
+    // Active Navigation: strictly show ONLY snapped on-route alerts ahead (<= 45m lateral),
     // seated directly INSIDE the blue/yellow/red route lane (ZERO off-route side-street cameras!).
     if (isNavigating) {
         for (alert in onRouteAlerts) {
@@ -2704,9 +2790,9 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
         return
     }
 
-    // Browse Mode: Known Saudi Highway Speed Cameras & Active Community Reports
+    // Browse Mode: Real Live OSM + Bundled Saudi Saher Speed Cameras & Active Road Reports
     if (projector.zoom >= 11.2) {
-        for (cam in SaudiAtlasData.knownSpeedCameras) {
+        for (cam in speedCameras) {
             val p = projector.project(cam.location)
             if (!projector.isVisible(p)) continue
             drawRoadAlertBadge(p, HazardType.SPEED_CAMERA, pulse, buffers)

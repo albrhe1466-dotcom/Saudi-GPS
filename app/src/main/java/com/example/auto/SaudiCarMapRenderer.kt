@@ -224,7 +224,15 @@ class SaudiCarMapRenderer(
         requestRedraw()
     }
 
+    private var isInPanMode = false
+
+    fun setPanMode(enabled: Boolean) {
+        isInPanMode = enabled
+        requestRedraw()
+    }
+
     fun zoomBy(delta: Double) {
+        followGps = false
         zoomLevel = (zoomLevel + delta).coerceIn(6.0, 18.0)
         requestRedraw()
     }
@@ -551,24 +559,27 @@ class SaudiCarMapRenderer(
             if (i == 0) routePath.moveTo(x, y) else routePath.lineTo(x, y)
         }
 
-        // Soft drop shadow for 2026 depth
+        // 3-PASS SEVERITY Z-ORDER TRAFFIC RENDERING (matches phone map!):
+        // Pass 0: Soft drop shadow for depth
         routeShadowPaint.strokeWidth = 24f
         canvas.drawPath(routePath, routeShadowPaint)
 
-        val spans = route.trafficSpans
-        if (spans.isEmpty()) {
-            routeCasingPaint.strokeWidth = 20f
-            routeCasingPaint.color = Color.parseColor("#0D47A1")
-            canvas.drawPath(routePath, routeCasingPaint)
-            routeCorePaint.strokeWidth = 14.5f
-            routeCorePaint.color = Color.parseColor("#1A73E8")
-            canvas.drawPath(routePath, routeCorePaint)
-            routeHighlightPaint.strokeWidth = 3.2f
-            canvas.drawPath(routePath, routeHighlightPaint)
-            return
-        }
+        // Pass 1: Full-route Clear Blue base (road empty / flowing smoothly)
+        routeCasingPaint.strokeWidth = 20f
+        routeCasingPaint.color = Color.parseColor("#0D47A1")
+        canvas.drawPath(routePath, routeCasingPaint)
+        routeCorePaint.strokeWidth = 14.5f
+        routeCorePaint.color = Color.parseColor("#1A73E8")
+        canvas.drawPath(routePath, routeCorePaint)
+        routeHighlightPaint.strokeWidth = 3.0f
+        canvas.drawPath(routePath, routeHighlightPaint)
 
+        val spans = route.trafficSpans
+        if (spans.isEmpty()) return
+
+        // Pass 2: Mild Traffic (Vivid Yellow/Amber — clears soon) ON TOP of Blue so Blue caps never cover it!
         for (span in spans) {
+            if (span.condition != RouteLaneCondition.MILD_YELLOW) continue
             val s = span.startIndex.coerceIn(0, geom.lastIndex - 1)
             val e = span.endIndex.coerceIn(s + 1, geom.lastIndex)
             segPath.rewind()
@@ -577,20 +588,32 @@ class SaudiCarMapRenderer(
                 val y = projectY(geom[i].latitude, geom[i].longitude)
                 if (i == s) segPath.moveTo(x, y) else segPath.lineTo(x, y)
             }
-            val (coreHex, casingHex) = when (span.condition) {
-                RouteLaneCondition.CLEAR_BLUE -> "#1A73E8" to "#0D47A1"
-                RouteLaneCondition.MILD_YELLOW -> "#F9AB00" to "#B26A00"
-                RouteLaneCondition.HEAVY_RED -> "#E53935" to "#8E1B14"
-            }
-            routeCasingPaint.strokeWidth = 20f
-            routeCasingPaint.color = Color.parseColor(casingHex)
+            routeCasingPaint.strokeWidth = 21f
+            routeCasingPaint.color = Color.parseColor("#A86400")
             canvas.drawPath(segPath, routeCasingPaint)
-            routeCorePaint.strokeWidth = 14.5f
-            routeCorePaint.color = Color.parseColor(coreHex)
+            routeCorePaint.strokeWidth = 15.5f
+            routeCorePaint.color = Color.parseColor("#FFB300")
             canvas.drawPath(segPath, routeCorePaint)
         }
-        routeHighlightPaint.strokeWidth = 3.2f
-        canvas.drawPath(routePath, routeHighlightPaint)
+
+        // Pass 3: Heavy Traffic (Vivid Red — real traffic jam / delay) ON TOP OF EVERYTHING so jams stand out at every zoom!
+        for (span in spans) {
+            if (span.condition != RouteLaneCondition.HEAVY_RED) continue
+            val s = span.startIndex.coerceIn(0, geom.lastIndex - 1)
+            val e = span.endIndex.coerceIn(s + 1, geom.lastIndex)
+            segPath.rewind()
+            for (i in s..e) {
+                val x = projectX(geom[i].latitude, geom[i].longitude)
+                val y = projectY(geom[i].latitude, geom[i].longitude)
+                if (i == s) segPath.moveTo(x, y) else segPath.lineTo(x, y)
+            }
+            routeCasingPaint.strokeWidth = 22f
+            routeCasingPaint.color = Color.parseColor("#8B0000")
+            canvas.drawPath(segPath, routeCasingPaint)
+            routeCorePaint.strokeWidth = 16.0f
+            routeCorePaint.color = Color.parseColor("#E53935")
+            canvas.drawPath(segPath, routeCorePaint)
+        }
     }
 
     private fun drawCarRoadAlerts(
@@ -803,11 +826,13 @@ class SaudiCarMapRenderer(
         h: Float,
         darkBase: Boolean
     ) {
-        val isCompactSplit = w <= 560f
-        if (followGps && !isCompactSplit) {
+        // Only show on-surface Recenter pill in Pan Mode (when AA hides the main ActionStrip)
+        // so there is ALWAYS strictly 1 Recenter button on screen, never 2!
+        if (!isInPanMode || followGps) {
             recenterPillRect.setEmpty()
             return
         }
+        val isCompactSplit = w <= 560f
         val safe = stableArea?.takeIf { it.width() > 80 && it.height() > 80 }
             ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
         val safeLeft = safe?.left?.toFloat() ?: 0f

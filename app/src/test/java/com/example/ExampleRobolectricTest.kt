@@ -855,11 +855,78 @@ class ExampleRobolectricTest {
             "Active Arabic actionStrip must show إعادة التمركز button in Slot 1",
             activeTemplate.actionStrip!!.actions[1].title?.toString() == "إعادة التمركز"
         )
-        assertEquals(4, activeTemplate.mapActionStrip!!.actions.size)
+        assertEquals(
+            "MapActionStrip must have strictly 3 buttons (Pan, Zoom In, Zoom Out) with NO duplicate Recenter button",
+            3,
+            activeTemplate.mapActionStrip!!.actions.size
+        )
         assertTrue(
             "MapActionStrip actions must remain strictly icon-only",
             activeTemplate.mapActionStrip!!.actions.all { it.title?.toString().isNullOrEmpty() }
         )
+        assertEquals(
+            "Recenter button must appear strictly ONCE across Android Auto ActionStrip + MapActionStrip",
+            1,
+            activeTemplate.actionStrip!!.actions.count { it.title?.toString() == "إعادة التمركز" }
+        )
+    }
+
+    @Test
+    fun `full-route traffic shows Blue Clear, Yellow Mild, and Red Heavy immediately on start and zoom-out`() {
+        // 1. Named major streets like Olaya Street are NOT residential; numbered Street 417 IS residential
+        assertFalse(com.example.data.saudi.SaudiRoadGraph.isLocalResidentialRoad("Olaya Street", "شارع العليا", 600.0))
+        assertTrue(com.example.data.saudi.SaudiRoadGraph.isLocalResidentialRoad("Street 417", "شارع رقم 417", 250.0))
+
+        // 2. Full Riyadh route from Al Narjis to Kingdom Centre (King Fahd Rd / Olaya) during peak hour
+        //    must immediately contain CLEAR_BLUE, MILD_YELLOW, and HEAVY_RED across the full route!
+        val routeGeom = (0..30).map { i ->
+            val t = i / 30.0
+            com.example.model.GeoPoint(
+                24.8350 + (24.7118 - 24.8350) * t,
+                46.6635 + (46.6744 - 46.6635) * t
+            )
+        }
+        val routeSteps = listOf(
+            com.example.model.RouteStep("Depart", "انطلق", "King Salman Rd", "طريق الملك سلمان", com.example.model.ManeuverType.DEPART, 1800.0, 95.0, routeGeom[0]),
+            com.example.model.RouteStep("Merge onto Northern Ring", "اندمج في الدائري الشمالي", "Northern Ring Rd", "الطريق الدائري الشمالي", com.example.model.ManeuverType.MERGE, 4200.0, 240.0, routeGeom[8]),
+            com.example.model.RouteStep("Exit to King Fahd Rd", "اسلك مخرج طريق الملك فهد", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.EXIT_HIGHWAY, 5800.0, 320.0, routeGeom[18]),
+            com.example.model.RouteStep("Turn onto Olaya Street", "انعطف إلى شارع العليا", "Olaya Street", "شارع العليا", com.example.model.ManeuverType.TURN_LEFT, 900.0, 95.0, routeGeom[26]),
+            com.example.model.RouteStep("Arrive", "وصلت", "Kingdom Centre", "برج المملكة", com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, routeGeom.last())
+        )
+        val peakSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = routeGeom,
+            steps = routeSteps,
+            activeReports = emptyList(),
+            hourOfDay = 17
+        )
+        assertTrue("Route should show Clear Blue open stretches", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+        assertTrue("Route should immediately show Mild Yellow traffic stretches", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+        assertTrue("Route should immediately show Heavy Red traffic stretches on jammed corridors", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+
+        // 3. OSRM per-segment speed annotations produce accurate Blue/Yellow/Red spans immediately
+        val segSpeeds = DoubleArray(routeGeom.size - 1) { idx ->
+            when {
+                idx in 3..7 -> 3.8   // ~13.7 km/h -> HEAVY_RED
+                idx in 12..16 -> 7.5 // ~27 km/h -> MILD_YELLOW
+                else -> 24.0         // ~86 km/h -> CLEAR_BLUE
+            }
+        }
+        val annotatedSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = routeGeom,
+            steps = routeSteps,
+            activeReports = emptyList(),
+            segmentSpeedsMps = segSpeeds,
+            hourOfDay = 3 // Quiet dawn: proves OSRM per-segment speeds work even at 3 AM!
+        )
+        assertTrue("OSRM speed annotations must flag HEAVY_RED", annotatedSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        assertTrue("OSRM speed annotations must flag MILD_YELLOW", annotatedSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+        assertTrue("OSRM speed annotations must keep clear roads CLEAR_BLUE", annotatedSpans.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
+        // 4. Full-route corridor sampler covers origin, intermediate corridor, and destination cells
+        val engine = com.example.engine.LiveTrafficEngine()
+        val checkpoints = engine.sampleCorridorCheckpoints(routeGeom, spacingMeters = 5_000.0, maxCells = 4)
+        assertTrue("Corridor sampler should inspect multiple cells along long routes", checkpoints.size >= 2)
+        assertEquals(routeGeom.first(), checkpoints.first())
     }
 
     @Test

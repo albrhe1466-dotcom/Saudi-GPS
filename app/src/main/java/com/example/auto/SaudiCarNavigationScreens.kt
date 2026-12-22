@@ -83,7 +83,8 @@ class SaudiCarNavigationScreen(
             onStop = { controller.stopNavigation() },
             onZoomIn = { controller.mapRenderer.zoomBy(0.8) },
             onZoomOut = { controller.mapRenderer.zoomBy(-0.8) },
-            onRecenter = { controller.recenterMap() }
+            onRecenter = { controller.recenterMap() },
+            onPanModeChanged = { inPan -> controller.mapRenderer.setPanMode(inPan) }
         )
     }
 }
@@ -98,7 +99,8 @@ internal fun buildNavigationTemplate(
     onStop: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
-    onRecenter: () -> Unit
+    onRecenter: () -> Unit,
+    onPanModeChanged: (Boolean) -> Unit = {}
 ): NavigationTemplate {
     val isAr = snap.language == AppLanguage.ARABIC
     val actionStripBuilder = ActionStrip.Builder()
@@ -128,7 +130,8 @@ internal fun buildNavigationTemplate(
                     .build()
             )
     } else {
-        // Put إعادة التمركز / Recenter in Slot 1 so Android Auto Coolwalk split-screen NEVER drops it!
+        // Single Recenter button in Slot 1 so Android Auto Coolwalk split-screen NEVER drops it
+        // (duplicate icon-only Recenter removed from MapActionStrip!).
         actionStripBuilder
             .addAction(
                 Action.Builder()
@@ -168,15 +171,10 @@ internal fun buildNavigationTemplate(
         .setActionStrip(actionStripBuilder.build())
 
     // ACTIONS_CONSTRAINTS_MAP allows ZERO custom titles -> strictly ICON-ONLY buttons!
+    // Keeps ONLY Pan, Zoom In, and Zoom Out (no duplicate Recenter button!).
     if (carAppApiLevel >= 2) {
         val mapStrip = ActionStrip.Builder()
             .addAction(Action.PAN)
-            .addAction(
-                Action.Builder()
-                    .setIcon(carIcon(context, R.drawable.ic_car_recenter))
-                    .setOnClickListener { onRecenter() }
-                    .build()
-            )
             .addAction(
                 Action.Builder()
                     .setIcon(carIcon(context, R.drawable.ic_car_zoom_in))
@@ -191,6 +189,7 @@ internal fun buildNavigationTemplate(
             )
             .build()
         builder.setMapActionStrip(mapStrip)
+        builder.setPanModeListener { isInPanMode -> onPanModeChanged(isInPanMode) }
     }
 
     if (snap.isNavigating && snap.activeRoute != null) {

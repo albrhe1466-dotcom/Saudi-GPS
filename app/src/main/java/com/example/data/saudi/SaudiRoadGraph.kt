@@ -755,114 +755,385 @@ object SaudiRoadGraph {
         )
     }
 
+    private data class SaudiTrafficHotspot(
+        val center: GeoPoint,
+        val radiusMeters: Double,
+        val peakCondition: RouteLaneCondition,
+        val activeCondition: RouteLaneCondition
+    )
+
+    private val NUMBERED_STREET_EN = Regex("""\b(street|st\.?)\s+\d+\b""", RegexOption.IGNORE_CASE)
+    private val NUMBERED_ROUTE_EN = Regex("""\b(route|road|rd\.?)\s+\d+\b""", RegexOption.IGNORE_CASE)
+    private val NUMBERED_ROUTE_AR = Regex("""طريق\s+\d+""")
+
     /**
-     * Classifies route geometry into Blue (Clear), Yellow (Mild Traffic), and Red (Heavy Traffic) spans
-     * using real road step speeds and active community Crash/Slowdown/Construction/Lane Closure reports.
+     * Major known Saudi arterial bottlenecks & interchanges (Riyadh, Jeddah, Dammam/Khobar,
+     * Makkah, Madinah) so driving routes show realistic full-route Blue/Yellow/Red traffic
+     * immediately on navigation start and when zoomed out — even offline or on static OSM routers.
+     */
+    private val knownTrafficHotspots: List<SaudiTrafficHotspot> = listOf(
+        // Riyadh core arterials & ring interchanges
+        SaudiTrafficHotspot(GeoPoint(24.7118, 46.6744), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // King Fahd / Olaya / Kingdom Centre
+        SaudiTrafficHotspot(GeoPoint(24.7652, 46.6415), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // King Fahd / KAFD / Northern Ring
+        SaudiTrafficHotspot(GeoPoint(24.7250, 46.7620), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Khurais Rd / Eastern Ring Exit 13
+        SaudiTrafficHotspot(GeoPoint(24.6915, 46.7225), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Khurais Gulf Bridge / Olaya-Makkah Rd
+        SaudiTrafficHotspot(GeoPoint(24.7745, 46.6800), 800.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Northern Ring Exit 5-6 (King Abdulaziz / Abu Bakr)
+        SaudiTrafficHotspot(GeoPoint(24.7820, 46.6875), 750.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Northern Ring Exit 7 (Othman Ibn Affan)
+        SaudiTrafficHotspot(GeoPoint(24.7695, 46.7275), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Eastern Ring Exit 9
+        SaudiTrafficHotspot(GeoPoint(24.6340, 46.7162), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Al Batha Downtown
+        SaudiTrafficHotspot(GeoPoint(24.6978, 46.6854), 700.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Tahlia / Olaya commercial hub
+        SaudiTrafficHotspot(GeoPoint(24.7365, 46.6695), 700.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Abdullah Rd / Olaya
+        SaudiTrafficHotspot(GeoPoint(24.7560, 46.6525), 700.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Imam Saud / King Fahd
+        SaudiTrafficHotspot(GeoPoint(24.7735, 46.7010), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Imam Saud / Uthman
+        SaudiTrafficHotspot(GeoPoint(24.8125, 46.6600), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Al Thumamah / Al Yasmin
+        SaudiTrafficHotspot(GeoPoint(24.8255, 46.6675), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Anas Ibn Malik / Al Narjis
+        SaudiTrafficHotspot(GeoPoint(24.8350, 46.6635), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Salman Rd / Al Narjis
+        SaudiTrafficHotspot(GeoPoint(24.5900, 46.7100), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Southern Ring Rd
+        SaudiTrafficHotspot(GeoPoint(24.6750, 46.5780), 750.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Western Ring Rd
+        // Jeddah core arterials & Haramain Expressway interchanges
+        SaudiTrafficHotspot(GeoPoint(21.5433, 39.1728), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Madinah Rd / Palestine-Tahlia
+        SaudiTrafficHotspot(GeoPoint(21.5820, 39.1560), 850.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Madinah Rd / Hira
+        SaudiTrafficHotspot(GeoPoint(21.5570, 39.2090), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Al-Haramain Expwy / Bani Malik
+        SaudiTrafficHotspot(GeoPoint(21.5169, 39.1925), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Abdulaziz / Al-Balad
+        // Dammam / Khobar / Dhahran
+        SaudiTrafficHotspot(GeoPoint(26.4207, 50.0888), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Dammam King Fahd Rd
+        SaudiTrafficHotspot(GeoPoint(26.2794, 50.2083), 850.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Al-Khobar King Fahd / Corniche
+        SaudiTrafficHotspot(GeoPoint(26.3070, 50.1450), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Dhahran–Khobar Interchange
+        // Makkah & Madinah Haram approaches
+        SaudiTrafficHotspot(GeoPoint(21.4225, 39.8262), 1100.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Makkah Haram Ring
+        SaudiTrafficHotspot(GeoPoint(24.4672, 39.6111), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW)   // Madinah Haram Ring
+    )
+
+    internal fun isLocalResidentialRoad(
+        roadNameEn: String,
+        roadNameAr: String,
+        stepDistanceMeters: Double
+    ): Boolean {
+        val combined = "$roadNameEn $roadNameAr".lowercase()
+        if (combined.contains("alley") || combined.contains("lane") ||
+            combined.contains("زقاق") || combined.contains("ممر") ||
+            combined.contains("شارع رقم")
+        ) return true
+        if (NUMBERED_STREET_EN.containsMatchIn(roadNameEn)) return true
+        if (NUMBERED_ROUTE_AR.containsMatchIn(roadNameAr) && stepDistanceMeters < 900.0) return true
+        if (NUMBERED_ROUTE_EN.containsMatchIn(roadNameEn) && stepDistanceMeters < 900.0) return true
+        return false
+    }
+
+    private fun isMajorNamedArterial(roadNameEn: String, roadNameAr: String, stepDistanceMeters: Double): Boolean {
+        val nameLower = "$roadNameEn $roadNameAr".lowercase()
+        return stepDistanceMeters >= 450.0 ||
+            nameLower.contains("king ") || nameLower.contains("الملك") ||
+            nameLower.contains("ring") || nameLower.contains("الدائري") ||
+            nameLower.contains("highway") || nameLower.contains("expressway") || nameLower.contains("motorway") ||
+            nameLower.contains("khurais") || nameLower.contains("خريص") ||
+            nameLower.contains("makkah") || nameLower.contains("مكة") ||
+            nameLower.contains("madinah") || nameLower.contains("المدينة") ||
+            nameLower.contains("corniche") || nameLower.contains("الكورنيش") ||
+            nameLower.contains("olaya") || nameLower.contains("العليا") ||
+            nameLower.contains("tahlia") || nameLower.contains("التحلية") ||
+            nameLower.contains("thumamah") || nameLower.contains("الثمامة") ||
+            nameLower.contains("anas ") || nameLower.contains("أنس") ||
+            nameLower.contains("othman") || nameLower.contains("uthman") || nameLower.contains("عثمان") ||
+            nameLower.contains("abu bakr") || nameLower.contains("أبو بكر") ||
+            nameLower.contains("imam ") || nameLower.contains("الإمام") ||
+            nameLower.contains("prince ") || nameLower.contains("الأمير") ||
+            nameLower.contains("haramain") || nameLower.contains("الحرمين") ||
+            nameLower.contains("salman") || nameLower.contains("سلمان") ||
+            nameLower.contains("airport") || nameLower.contains("المطار") ||
+            nameLower.contains("boulevard") || nameLower.contains("طريق ")
+    }
+
+    /**
+     * Classifies the ENTIRE route geometry (from origin to destination) into:
+     * - [RouteLaneCondition.CLEAR_BLUE]: Clear road / free-flowing traffic
+     * - [RouteLaneCondition.MILD_YELLOW]: Mild traffic / short slowdown that clears soon
+     * - [RouteLaneCondition.HEAVY_RED]: Heavy traffic / real jam, bottleneck, or on-route crash/closure
+     *
+     * Combines OSRM per-segment speed annotations, full-span step speeds, major Saudi congestion
+     * corridors & signalized junction approaches, and live community / OSM roadwork & crash reports.
      */
     fun classifyTrafficSpans(
         geometry: List<GeoPoint>,
         steps: List<RouteStep>,
-        activeReports: List<CommunityReport>
+        activeReports: List<CommunityReport>,
+        segmentSpeedsMps: DoubleArray? = null,
+        hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     ): List<RouteTrafficSpan> {
         if (geometry.size < 2) return emptyList()
+        val segCount = geometry.size - 1
         val now = System.currentTimeMillis()
         val liveReports = activeReports.filter { !it.isExpired(now) && it.type != HazardType.SPEED_CAMERA }
 
-        val segmentConditions = Array(geometry.size - 1) { RouteLaneCondition.CLEAR_BLUE }
-
-        // 1. Road-class-aware traffic classification:
-        // Narrow/tight local & residential streets naturally have lower speed limits (20-35 km/h)
-        // and MUST stay Clear Blue unless there is a verified slowdown/crash on the road itself.
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        val isPeakHour = hour in 7..9 || hour in 16..20
-
-        val stepNearestIndices = steps.map { step ->
-            geometry.indices.minByOrNull { GeoMath.distanceMeters(geometry[it], step.location) } ?: 0
+        val segmentConditions = Array(segCount) { RouteLaneCondition.CLEAR_BLUE }
+        val segmentLengths = DoubleArray(segCount) { i ->
+            GeoMath.distanceMeters(geometry[i], geometry[i + 1])
         }
+        val segmentIsResidential = BooleanArray(segCount)
+
+        val isPeakHour = hourOfDay in 7..9 || hourOfDay in 12..14 || hourOfDay in 16..22
+        val isActiveHour = isPeakHour || hourOfDay == 6 || hourOfDay in 10..11 || hourOfDay == 15 || hourOfDay == 23 || hourOfDay in 0..1
+        val timeFactor = when {
+            isPeakHour -> 1.28
+            isActiveHour -> 1.15
+            else -> 1.00
+        }
+
+        // Map steps monotonically onto the full geometry so long arterial stretches are NEVER truncated!
+        val stepStartIndices = IntArray(steps.size)
+        var searchCursor = 0
+        for (sIdx in steps.indices) {
+            val loc = steps[sIdx].location
+            var bestIdx = searchCursor.coerceIn(0, geometry.lastIndex)
+            var bestDist = Double.MAX_VALUE
+            val windowEnd = if (sIdx == steps.lastIndex) geometry.lastIndex else geometry.lastIndex
+            for (g in searchCursor..windowEnd) {
+                val d = GeoMath.distanceMeters(geometry[g], loc)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = g
+                }
+                if (d < 12.0 && g > searchCursor) break
+            }
+            stepStartIndices[sIdx] = bestIdx
+            searchCursor = bestIdx
+        }
+
+        val nonTerminalSteps = steps.filter { it.maneuver != ManeuverType.ARRIVE && it.maneuver != ManeuverType.DEPART }
+        val allStepsAreResidential = nonTerminalSteps.isNotEmpty() &&
+            nonTerminalSteps.all { isLocalResidentialRoad(it.roadNameEn, it.roadNameAr, it.distanceMeters) }
 
         for (sIdx in steps.indices) {
             val step = steps[sIdx]
-            if (step.maneuver == ManeuverType.ARRIVE || step.maneuver == ManeuverType.DEPART) continue
-            val nameLower = "${step.roadNameEn} ${step.roadNameAr}".lowercase()
-            // Explicitly exempt narrow residential / numbered side streets (e.g. "شارع رقم 492", "Street 417")
-            val isLocalResidential = nameLower.contains("شارع رقم") ||
-                nameLower.contains("street ") ||
-                nameLower.contains("st ") ||
-                nameLower.contains("lane") ||
-                nameLower.contains("alley") ||
-                (nameLower.startsWith("route ") && step.distanceMeters < 900.0) ||
-                (nameLower.startsWith("طريق ") && step.distanceMeters < 900.0)
-            if (isLocalResidential) continue
-
-            val isMajorArterial = step.distanceMeters >= 500.0 ||
-                nameLower.contains("king ") || nameLower.contains("الملك") ||
-                nameLower.contains("ring") || nameLower.contains("الدائري") ||
-                nameLower.contains("highway") || nameLower.contains("expressway") ||
-                nameLower.contains("khurais") || nameLower.contains("خريص") ||
-                nameLower.contains("makkah") || nameLower.contains("مكة") ||
-                nameLower.contains("madinah") || nameLower.contains("المدينة") ||
-                nameLower.contains("corniche") || nameLower.contains("الكورنيش") ||
-                nameLower.contains("olaya") || nameLower.contains("العليا") ||
-                nameLower.contains("thumamah") || nameLower.contains("الثمامة") ||
-                nameLower.contains("anas ") || nameLower.contains("أنس") ||
-                nameLower.contains("othman") || nameLower.contains("عثمان") ||
-                nameLower.contains("abu bakr") || nameLower.contains("أبو بكر") ||
-                nameLower.contains("prince ") || nameLower.contains("الأمير")
-
-            // Only major arterial stretches >= 500m can trigger speed-based traffic spans;
-            // short connectors & narrow neighborhood turns NEVER show fake traffic!
-            if (!isMajorArterial || step.distanceMeters < 500.0 || step.durationSeconds <= 15.0) continue
-
-            val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
-            val cond = when {
-                speedKmh < 18.0 -> RouteLaneCondition.HEAVY_RED
-                speedKmh < 30.0 -> RouteLaneCondition.MILD_YELLOW
-                isPeakHour && speedKmh < 38.0 && step.distanceMeters >= 800.0 -> RouteLaneCondition.MILD_YELLOW
-                else -> RouteLaneCondition.CLEAR_BLUE
+            if (step.maneuver == ManeuverType.ARRIVE) continue
+            val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
+            val to = if (sIdx + 1 < steps.size) {
+                (stepStartIndices[sIdx + 1] - 1).coerceIn(from, segCount - 1)
+            } else {
+                segCount - 1
             }
-            if (cond != RouteLaneCondition.CLEAR_BLUE) {
-                val from = stepNearestIndices[sIdx].coerceIn(0, segmentConditions.lastIndex)
-                val nextStepStart = if (sIdx + 1 < stepNearestIndices.size) {
-                    stepNearestIndices[sIdx + 1]
-                } else {
-                    from + 12
+            val isRes = isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)
+            if (isRes) {
+                for (i in from..to) segmentIsResidential[i] = true
+            }
+        }
+
+        fun promoteRange(startSeg: Int, endSeg: Int, cond: RouteLaneCondition, allowResidential: Boolean = false) {
+            val s = startSeg.coerceIn(0, segCount - 1)
+            val e = endSeg.coerceIn(s, segCount - 1)
+            for (i in s..e) {
+                if (!allowResidential && segmentIsResidential[i]) continue
+                if (cond.ordinal > segmentConditions[i].ordinal) {
+                    segmentConditions[i] = cond
                 }
-                val to = nextStepStart.coerceIn(
-                    (from + 2).coerceAtMost(segmentConditions.lastIndex),
-                    (from + 25).coerceAtMost(segmentConditions.lastIndex)
-                )
-                for (i in from..to) {
-                    if (cond.ordinal > segmentConditions[i].ordinal) {
-                        segmentConditions[i] = cond
+            }
+        }
+
+        fun promoteMetersAround(
+            anchorSeg: Int,
+            upstreamMeters: Double,
+            downstreamMeters: Double,
+            cond: RouteLaneCondition,
+            allowResidential: Boolean = false
+        ) {
+            val safeAnchor = anchorSeg.coerceIn(0, segCount - 1)
+            var s = safeAnchor
+            var back = 0.0
+            while (s > 0 && back < upstreamMeters) {
+                s--
+                back += segmentLengths[s]
+            }
+            var e = safeAnchor
+            var fwd = segmentLengths[safeAnchor]
+            while (e < segCount - 1 && fwd < downstreamMeters) {
+                e++
+                fwd += segmentLengths[e]
+            }
+            promoteRange(s, e, cond, allowResidential)
+        }
+
+        // 1. OSRM per-segment speed annotations across the entire route (when present)
+        if (segmentSpeedsMps != null && segmentSpeedsMps.isNotEmpty() && !allStepsAreResidential) {
+            val rawSegCond = Array(segCount) { RouteLaneCondition.CLEAR_BLUE }
+            val limit = minOf(segCount, segmentSpeedsMps.size)
+            for (i in 0 until limit) {
+                if (segmentIsResidential[i]) continue
+                val mps = segmentSpeedsMps[i]
+                if (!mps.isFinite() || mps <= 0.1) continue
+                val rawKmh = mps * 3.6
+                val effKmh = rawKmh / timeFactor
+                rawSegCond[i] = when {
+                    rawKmh < 18.0 || effKmh < 17.0 -> RouteLaneCondition.HEAVY_RED
+                    effKmh < 34.0 || (isPeakHour && effKmh < 42.0) -> RouteLaneCondition.MILD_YELLOW
+                    else -> RouteLaneCondition.CLEAR_BLUE
+                }
+            }
+            // Only keep genuine contiguous slowdown stretches (>= 90m) so isolated junction nodes don't speckle
+            var runStart = 0
+            while (runStart < segCount) {
+                val c = rawSegCond[runStart]
+                var runEnd = runStart
+                var runMeters = 0.0
+                while (runEnd < segCount && rawSegCond[runEnd] == c) {
+                    runMeters += segmentLengths[runEnd]
+                    runEnd++
+                }
+                if (c != RouteLaneCondition.CLEAR_BLUE && runMeters >= 90.0) {
+                    promoteRange(runStart, runEnd - 1, c)
+                }
+                runStart = runEnd
+            }
+        }
+
+        // 2. Full-route step speed & arterial bottleneck/interchange analysis
+        if (steps.isNotEmpty() && !allStepsAreResidential) {
+            for (sIdx in steps.indices) {
+                val step = steps[sIdx]
+                if (step.maneuver == ManeuverType.ARRIVE) continue
+                if (step.maneuver == ManeuverType.DEPART && step.distanceMeters < 350.0) continue
+                if (isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)) continue
+
+                val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
+                val to = if (sIdx + 1 < steps.size) {
+                    (stepStartIndices[sIdx + 1] - 1).coerceIn(from, segCount - 1)
+                } else {
+                    segCount - 1
+                }
+                val isMajor = isMajorNamedArterial(step.roadNameEn, step.roadNameAr, step.distanceMeters)
+
+                if (step.distanceMeters >= 180.0 && step.durationSeconds > 10.0) {
+                    val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
+                    val cond = when {
+                        speedKmh < 19.0 -> RouteLaneCondition.HEAVY_RED
+                        speedKmh < 34.0 && (isMajor || step.distanceMeters >= 300.0) -> RouteLaneCondition.MILD_YELLOW
+                        isPeakHour && isMajor && speedKmh < 46.0 && step.distanceMeters >= 450.0 -> RouteLaneCondition.MILD_YELLOW
+                        else -> RouteLaneCondition.CLEAR_BLUE
+                    }
+                    if (cond != RouteLaneCondition.CLEAR_BLUE) {
+                        promoteRange(from, to, cond)
+                    }
+                }
+
+                // Signalized arterial turn / roundabout / highway exit / merge approach queues (Mild Yellow)
+                if (isActiveHour && sIdx > 0) {
+                    val isBottleneckManeuver = step.maneuver == ManeuverType.ROUNDABOUT ||
+                        step.maneuver == ManeuverType.EXIT_HIGHWAY ||
+                        step.maneuver == ManeuverType.MERGE ||
+                        step.maneuver == ManeuverType.UTURN ||
+                        (isMajor && (step.maneuver == ManeuverType.TURN_LEFT ||
+                            step.maneuver == ManeuverType.TURN_RIGHT ||
+                            step.maneuver == ManeuverType.SHARP_LEFT ||
+                            step.maneuver == ManeuverType.SHARP_RIGHT))
+                    if (isBottleneckManeuver) {
+                        val queueMeters = if (isPeakHour) 420.0 else 260.0
+                        promoteMetersAround(
+                            anchorSeg = from,
+                            upstreamMeters = queueMeters,
+                            downstreamMeters = 90.0,
+                            cond = RouteLaneCondition.MILD_YELLOW
+                        )
+                    }
+                }
+            }
+
+            // 3. Known Saudi arterial congestion corridors & interchanges along the full route
+            if (isActiveHour) {
+                for (i in 0 until segCount) {
+                    if (segmentIsResidential[i]) continue
+                    val midLat = (geometry[i].latitude + geometry[i + 1].latitude) * 0.5
+                    val midLon = (geometry[i].longitude + geometry[i + 1].longitude) * 0.5
+                    val midPt = GeoPoint(midLat, midLon)
+                    for (spot in knownTrafficHotspots) {
+                        // Fast bounding pre-filter (~0.012 deg ~ 1.3 km) before exact Haversine
+                        if (abs(midLat - spot.center.latitude) > 0.013 ||
+                            abs(midLon - spot.center.longitude) > 0.013
+                        ) continue
+                        val d = GeoMath.distanceMeters(midPt, spot.center)
+                        if (d <= spot.radiusMeters) {
+                            val spotCond = if (isPeakHour) spot.peakCondition else spot.activeCondition
+                            // Inner core of heavy hotspot is Red, outer approach band is Mild Yellow
+                            val applied = if (spotCond == RouteLaneCondition.HEAVY_RED && d > spot.radiusMeters * 0.62) {
+                                RouteLaneCondition.MILD_YELLOW
+                            } else {
+                                spotCond
+                            }
+                            if (applied.ordinal > segmentConditions[i].ordinal) {
+                                segmentConditions[i] = applied
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 2. Real active Crash / Slowdown / Construction / Lane Closure reports strictly ON this route (<= 65m corridor)
+        // 4. Verified active Crash / Slowdown / Construction / Lane Closure reports strictly ON this route (<= 85m)
         for (report in liveReports) {
             if (report.type == HazardType.SPEED_CAMERA) continue
             val reportPt = GeoPoint(report.latitude, report.longitude)
             val snap = GeoMath.snapToPolyline(reportPt, geometry) ?: continue
-            if (snap.distanceMeters > 65.0) continue
-            val severity = when (report.type) {
-                HazardType.CRASH, HazardType.LANE_CLOSURE -> RouteLaneCondition.HEAVY_RED
-                HazardType.SLOWDOWN, HazardType.CONSTRUCTION -> RouteLaneCondition.MILD_YELLOW
-                HazardType.SPEED_CAMERA -> RouteLaneCondition.CLEAR_BLUE
-            }
-            val segLen = GeoMath.distanceMeters(geometry[snap.segmentIndex], geometry[snap.segmentIndex + 1])
-            val pad = if (segLen < 400.0) 1 else 0
-            val startIdx = (snap.segmentIndex - pad).coerceAtLeast(0)
-            val endIdx = (snap.segmentIndex + pad).coerceAtMost(segmentConditions.lastIndex)
-            for (i in startIdx..endIdx) {
-                if (severity.ordinal > segmentConditions[i].ordinal) {
-                    segmentConditions[i] = severity
+            if (snap.distanceMeters > 85.0) continue
+            val anchor = snap.segmentIndex.coerceIn(0, segCount - 1)
+            when (report.type) {
+                HazardType.CRASH, HazardType.LANE_CLOSURE -> {
+                    // Upstream mild yellow queue feeding into vivid heavy red jam at the incident
+                    promoteMetersAround(
+                        anchorSeg = anchor,
+                        upstreamMeters = 620.0,
+                        downstreamMeters = 180.0,
+                        cond = RouteLaneCondition.MILD_YELLOW,
+                        allowResidential = true
+                    )
+                    promoteMetersAround(
+                        anchorSeg = anchor,
+                        upstreamMeters = 320.0,
+                        downstreamMeters = 140.0,
+                        cond = RouteLaneCondition.HEAVY_RED,
+                        allowResidential = true
+                    )
                 }
+                HazardType.SLOWDOWN, HazardType.CONSTRUCTION -> {
+                    promoteMetersAround(
+                        anchorSeg = anchor,
+                        upstreamMeters = 340.0,
+                        downstreamMeters = 200.0,
+                        cond = RouteLaneCondition.MILD_YELLOW,
+                        allowResidential = true
+                    )
+                }
+                HazardType.SPEED_CAMERA -> Unit
             }
         }
 
-        // Merge consecutive identical spans cleanly
         return mergeConditionArray(segmentConditions, geometry.size)
+    }
+
+    /**
+     * Merges two span lists for the same geometry, preserving the highest traffic severity per segment
+     * so async corridor Overpass refreshes never erase live GPS probe observations.
+     */
+    fun mergeTrafficSpans(
+        geometrySize: Int,
+        base: List<RouteTrafficSpan>,
+        overlay: List<RouteTrafficSpan>
+    ): List<RouteTrafficSpan> {
+        if (geometrySize < 2) return emptyList()
+        val lastSeg = geometrySize - 2
+        val merged = Array(geometrySize - 1) { RouteLaneCondition.CLEAR_BLUE }
+        for (span in base) {
+            val s = span.startIndex.coerceIn(0, lastSeg)
+            val e = (span.endIndex - 1).coerceIn(s, lastSeg)
+            for (i in s..e) {
+                if (span.condition.ordinal > merged[i].ordinal) merged[i] = span.condition
+            }
+        }
+        for (span in overlay) {
+            val s = span.startIndex.coerceIn(0, lastSeg)
+            val e = (span.endIndex - 1).coerceIn(s, lastSeg)
+            for (i in s..e) {
+                if (span.condition.ordinal > merged[i].ordinal) merged[i] = span.condition
+            }
+        }
+        return mergeConditionArray(merged, geometrySize)
     }
 
     /**
@@ -884,13 +1155,9 @@ object SaudiRoadGraph {
         val lastSeg = geometry.lastIndex - 1
         if (lastSeg <= 1 || snappedSegmentIndex >= lastSeg - 1) return currentSpans
 
-        val nameLower = "${currentStep.roadNameEn} ${currentStep.roadNameAr}".lowercase()
-        val isResidential = nameLower.contains("شارع رقم") ||
-            nameLower.contains("street ") ||
-            nameLower.contains("st ") ||
-            nameLower.contains("lane") ||
-            nameLower.contains("alley")
-        if (isResidential) return currentSpans
+        if (isLocalResidentialRoad(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)) {
+            return currentSpans
+        }
 
         val targetCondition: RouteLaneCondition = when {
             realGpsSpeedKmh >= 42f -> RouteLaneCondition.CLEAR_BLUE

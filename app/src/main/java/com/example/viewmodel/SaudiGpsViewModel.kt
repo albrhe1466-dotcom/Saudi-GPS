@@ -62,6 +62,8 @@ data class SaudiGpsUiState(
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val communityReports: List<CommunityReport> = emptyList(),
+    val liveRoadReports: List<CommunityReport> = emptyList(),
+    val liveSpeedCameras: List<SaudiSpeedCamera> = emptyList(),
     val offlineRegions: List<OfflineRegionPack> = SaudiAtlasData.offlineRegions,
     val liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     val cacheSizeBytes: Long = 0L,
@@ -71,6 +73,23 @@ data class SaudiGpsUiState(
     val availableUpdate: AppUpdateInfo? = null,
     val statusSnackbar: String? = null
 ) {
+    val allRoadReports: List<CommunityReport>
+        get() = if (liveRoadReports.isEmpty()) communityReports else communityReports + liveRoadReports
+
+    val allSpeedCameras: List<SaudiSpeedCamera>
+        get() {
+            val base = SaudiAtlasData.knownSpeedCameras
+            if (liveSpeedCameras.isEmpty()) return base
+            val merged = ArrayList<SaudiSpeedCamera>(base.size + liveSpeedCameras.size)
+            merged.addAll(base)
+            for (cam in liveSpeedCameras) {
+                if (base.none { GeoMath.distanceMeters(it.location, cam.location) < 80.0 }) {
+                    merged.add(cam)
+                }
+            }
+            return merged
+        }
+
     val isEffectivelyOnline: Boolean
         get() = isDeviceOnline && !settings.forceOfflineMode
 
@@ -253,6 +272,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             livePoiEngine.pois.collect { discovered ->
                 _uiState.update { it.copy(liveNeighborhoodPois = discovered) }
+            }
+        }
+        viewModelScope.launch {
+            trafficEngine.liveSpeedCameras.collect { cams ->
+                _uiState.update { it.copy(liveSpeedCameras = cams) }
+            }
+        }
+        viewModelScope.launch {
+            trafficEngine.liveRoadReports.collect { reports ->
+                _uiState.update { it.copy(liveRoadReports = reports) }
             }
         }
     }
@@ -616,7 +645,13 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun zoomBy(delta: Double) {
-        updateCamera { it.copy(zoom = (it.zoom + delta).coerceIn(5.0, 18.0)) }
+        val isNav = _uiState.value.activeSession != null
+        updateCamera {
+            it.copy(
+                zoom = (it.zoom + delta).coerceIn(5.0, 18.0),
+                followGps = if (isNav) false else it.followGps
+            )
+        }
     }
 
     fun resetCompassNorth() {
@@ -1104,7 +1139,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _uiState.update { it.copy(isCalculatingRoute = true, routeError = null) }
             try {
-                val routes = routingEngine.calculateRoutes(
+                val rawRoutes = routingEngine.calculateRoutes(
                     origin = originPoint,
                     originName = originLabel,
                     destination = destination,
@@ -1112,6 +1147,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     allowOnline = state.isEffectivelyOnline,
                     driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees
                 )
+                val initialReports = _uiState.value.communityReports + trafficEngine.liveRoadReports.value
+                val routes = rawRoutes.map { enrichRouteWithLiveTraffic(it, initialReports) }
                 val primary = routes.firstOrNull()
                 val midPoint = primary?.geometry?.getOrNull(primary.geometry.size / 2) ?: destination.location
                 val distKm = (primary?.totalDistanceMeters ?: 0.0) / 1000.0
@@ -1131,7 +1168,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         isCalculatingRoute = false
                     )
                 }
-                // Pre-warm route corridor tiles for instant Regular & Realistic navigation launch!
+                // Pre-warm route corridor tiles + scan full corridor for live OSM roadworks/closures!
                 if (primary != null) {
                     val targetLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
                     tileCacheManager.prefetchRouteCorridor(
@@ -1140,6 +1177,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         allowNetwork = state.isEffectivelyOnline,
                         language = state.settings.language
                     )
+                    refreshFullRouteCorridorTrafficAsync(primary.id, primary.geometry, state.isEffectivelyOnline)
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -1152,9 +1190,95 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun enrichRouteWithLiveTraffic(
+        route: NavigationRoute,
+        reports: List<CommunityReport>
+    ): NavigationRoute {
+        if (route.transportMode != TransportMode.DRIVING && route.transportMode != TransportMode.BUS) {
+            return route
+        }
+        val classified = SaudiRoadGraph.classifyTrafficSpans(
+            geometry = route.geometry,
+            steps = route.steps,
+            activeReports = reports
+        )
+        val merged = SaudiRoadGraph.mergeTrafficSpans(
+            geometrySize = route.geometry.size,
+            base = route.trafficSpans,
+            overlay = classified
+        )
+        return if (merged != route.trafficSpans) route.copy(trafficSpans = merged) else route
+    }
+
+    private fun refreshFullRouteCorridorTrafficAsync(
+        routeId: String,
+        geometry: List<GeoPoint>,
+        isOnline: Boolean
+    ) {
+        if (!isOnline || geometry.size < 2) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val liveCorridorReports = trafficEngine.refreshFullRouteCorridor(geometry, isOnline = true)
+            val segments = trafficEngine.liveSegments.value
+            val allReports = _uiState.value.communityReports + liveCorridorReports
+            val allCameras = trafficEngine.allKnownSpeedCameras()
+            val curState = _uiState.value
+            val curSess = curState.activeSession
+            val refreshedAlerts = if (curSess != null && curSess.activeRoute.id == routeId) {
+                val pos = curState.navigationArrowLocation ?: curState.effectiveOriginPoint
+                computeOnRouteAlerts(
+                    route = curSess.activeRoute,
+                    currentLocation = pos,
+                    reports = allReports,
+                    maxForwardMeters = 50_000.0,
+                    maxLateralMeters = 45.0,
+                    speedCameras = allCameras
+                )
+            } else null
+            withContext(Dispatchers.Main) {
+                _uiState.update { s ->
+                    val updatedCalc = s.calculatedRoutes.map { r ->
+                        enrichRouteWithLiveTraffic(r, allReports)
+                    }
+                    val updatedSession = s.activeSession?.let { sess ->
+                        if (sess.activeRoute.id == routeId || updatedCalc.any { it.id == sess.activeRoute.id }) {
+                            sess.copy(
+                                activeRoute = enrichRouteWithLiveTraffic(sess.activeRoute, allReports),
+                                alternatives = updatedCalc.ifEmpty { sess.alternatives },
+                                onRouteAlerts = refreshedAlerts ?: sess.onRouteAlerts,
+                                activeRoadAlert = refreshedAlerts?.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
+                                    ?: sess.activeRoadAlert
+                            )
+                        } else {
+                            sess
+                        }
+                    }
+                    val nextTrafficStatus = if (segments.isNotEmpty()) {
+                        TrafficStatus.Available(
+                            providerName = "OpenStreetMap Live Roadworks & Corridor Traffic",
+                            segments = segments,
+                            lastUpdatedMillis = System.currentTimeMillis()
+                        )
+                    } else {
+                        s.trafficStatus
+                    }
+                    s.copy(
+                        calculatedRoutes = updatedCalc,
+                        activeSession = updatedSession,
+                        trafficStatus = nextTrafficStatus
+                    )
+                }
+            }
+        }
+    }
+
     fun startNavigation() {
         val state = _uiState.value
-        val route = state.selectedRoute ?: return
+        val rawRoute = state.selectedRoute ?: return
+        val reportsSnapshot = state.communityReports + trafficEngine.liveRoadReports.value
+        val route = enrichRouteWithLiveTraffic(rawRoute, reportsSnapshot)
+        val enrichedAlternatives = state.calculatedRoutes.map { r ->
+            if (r.id == route.id) route else enrichRouteWithLiveTraffic(r, reportsSnapshot)
+        }
 
         val validGps = state.gpsTelemetry.displayLocation?.takeIf {
             GeoMath.isInsideSaudiArabia(it) && state.customStartPoint == null
@@ -1170,7 +1294,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
         val session = ActiveNavigationSession(
             activeRoute = route,
-            alternatives = state.calculatedRoutes,
+            alternatives = enrichedAlternatives,
             currentStepIndex = 0,
             remainingDistanceMeters = route.totalDistanceMeters,
             remainingDurationSeconds = route.totalDurationSeconds,
@@ -1214,6 +1338,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 activeSession = session,
+                calculatedRoutes = enrichedAlternatives,
                 currentSection = MainSection.MAP,
                 activeLayer = navLayer,
                 show3DBuildings = true
@@ -1223,12 +1348,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         com.example.widget.SaudiGpsMiniWidgetProvider.updateAllWidgets(getApplication(), latestNavState)
         com.example.service.SaudiNavigationForegroundService.startOrUpdate(getApplication(), latestNavState)
 
-        // Offload heavy polyline snap + 750m radar/accident scan strictly to Dispatchers.Default!
-        val reportsSnapshot = state.communityReports + trafficEngine.liveRoadReports.value
+        // Offload full-corridor OSM traffic/roadwork refresh + polyline snap & radar scan off Main!
         val telemetrySnapshot = state.gpsTelemetry
-        viewModelScope.launch(Dispatchers.IO) {
-            trafficEngine.refreshRouteCorridorHazards(focusPoint, state.isEffectivelyOnline)
-        }
+        refreshFullRouteCorridorTrafficAsync(route.id, route.geometry, state.isEffectivelyOnline)
         viewModelScope.launch(Dispatchers.Default) {
             val initialSnap = GeoMath.snapToPolyline(focusPoint, route.geometry)
             val refinedHeading = computeRouteForwardHeading(
@@ -1243,8 +1365,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentLocation = focusPoint,
                 currentSnap = initialSnap,
                 reports = reportsSnapshot,
-                maxForwardMeters = 750.0,
-                maxLateralMeters = 65.0,
+                maxForwardMeters = 50_000.0,
+                maxLateralMeters = 45.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )
             withContext(Dispatchers.Main) {
@@ -1257,7 +1379,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     val live = s.activeSession ?: return@update s
                     s.copy(
                         activeSession = live.copy(
-                            activeRoadAlert = initialOnRouteAlerts.firstOrNull()?.toProximityAlert(),
+                            activeRoadAlert = initialOnRouteAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert(),
                             onRouteAlerts = initialOnRouteAlerts,
                             cachedHeadingDeg = refinedHeading
                         )
@@ -1596,11 +1718,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     currentLocation = rawPos,
                     currentSnap = rawSnap,
                     reports = reportsSnapshot,
-                    maxForwardMeters = 750.0,
-                    maxLateralMeters = 65.0,
+                    maxForwardMeters = 50_000.0,
+                    maxLateralMeters = 45.0,
                     speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
-                val nearbyAlert = onRouteAlerts.firstOrNull()?.toProximityAlert()
+                val nearbyAlert = onRouteAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
                 NavProgressSnapshot(
                     stepIdx = stepIdx,
                     remDist = remDist,
@@ -1818,12 +1940,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             if (!isActive || _uiState.value.activeSession == null) return@launch
 
             if (newRoutes.isNotEmpty()) {
-                val chosenIdx = if (preferAlternateIfAvailable && newRoutes.size > 1 && state.selectedRouteIndex == 0) {
+                val reportsSnapshot = _uiState.value.communityReports + trafficEngine.liveRoadReports.value
+                val enrichedRoutes = newRoutes.map { enrichRouteWithLiveTraffic(it, reportsSnapshot) }
+                val chosenIdx = if (preferAlternateIfAvailable && enrichedRoutes.size > 1 && state.selectedRouteIndex == 0) {
                     1
                 } else {
                     0
                 }
-                val chosen = newRoutes[chosenIdx]
+                val chosen = enrichedRoutes[chosenIdx]
                 val newHeading = computeRouteForwardHeading(
                     route = chosen,
                     currentPos = from,
@@ -1834,11 +1958,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { s ->
                     val liveSession = s.activeSession ?: return@update s
                     s.copy(
-                        calculatedRoutes = newRoutes,
+                        calculatedRoutes = enrichedRoutes,
                         selectedRouteIndex = chosenIdx,
                         activeSession = liveSession.copy(
                             activeRoute = chosen,
-                            alternatives = newRoutes,
+                            alternatives = enrichedRoutes,
                             currentStepIndex = 0,
                             remainingDistanceMeters = chosen.totalDistanceMeters,
                             remainingDurationSeconds = chosen.totalDurationSeconds,
@@ -1850,6 +1974,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         )
                     )
                 }
+                refreshFullRouteCorridorTrafficAsync(chosen.id, chosen.geometry, state.isEffectivelyOnline)
                 if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
                     val nextTurn = chosen.steps.firstOrNull { it.maneuver != ManeuverType.ARRIVE }
                         ?: chosen.steps.firstOrNull()
