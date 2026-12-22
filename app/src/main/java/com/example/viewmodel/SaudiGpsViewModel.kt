@@ -421,6 +421,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             connectivityObserver.isOnline.collect { online ->
                 _uiState.update { it.copy(isDeviceOnline = online) }
                 refreshTrafficIfNeeded()
+                if (online && _uiState.value.availableUpdate == null) {
+                    checkForAppUpdate()
+                }
             }
         }
     }
@@ -1413,6 +1416,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun stopNavigation() {
+        // Immediately silence any active or queued narrator speech & alert chimes mid-sentence!
+        voiceEngine.stopSpeaking()
         rerouteJob?.cancel()
         navProgressJob?.cancel()
         arrivalCloseJob?.cancel()
@@ -1443,9 +1448,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleNavigationVoiceMute() {
+        var nowMuted = false
         _uiState.update { state ->
             val session = state.activeSession ?: return@update state
-            state.copy(activeSession = session.copy(voiceMuted = !session.voiceMuted))
+            nowMuted = !session.voiceMuted
+            state.copy(activeSession = session.copy(voiceMuted = nowMuted))
+        }
+        if (nowMuted) {
+            voiceEngine.stopSpeaking()
         }
     }
 

@@ -69,6 +69,9 @@ class VoiceGuidanceEngine(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var currentChimeJob: Job? = null
+    private var currentSpeechJob: Job? = null
+    private val speechGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
@@ -226,10 +229,13 @@ class VoiceGuidanceEngine(context: Context) {
 
         if (speakVoice && shouldSpeakForHazard(type)) {
             val announcement = buildAlertAnnouncement(type, distanceMeters, language)
-            scope.launch {
+            val gen = speechGeneration.incrementAndGet()
+            currentSpeechJob?.cancel()
+            currentSpeechJob = scope.launch {
                 delay(420L)
+                if (speechGeneration.get() != gen) return@launch
                 // Always prefer instant local Google Maps Male voice so hazard alerts never fall back to a female default!
-                speakWithDeviceTts(announcement, language, isOnline = false, dedupeKey = dedupeKey ?: "alert_${type.id}")
+                speakWithDeviceTts(announcement, language, isOnline = false, dedupeKey = dedupeKey ?: "alert_${type.id}", expectedGen = gen)
             }
         }
     }
@@ -457,22 +463,54 @@ class VoiceGuidanceEngine(context: Context) {
                             .build()
                     )
                     .build()
+                activeAudioFocusRequest = req
                 am.requestAudioFocus(req)
             }
         }
     }
 
+    private fun abandonTransientAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                activeAudioFocusRequest = null
+            }
+        }
+    }
+
+    /**
+     * Immediately silences any active or queued TTS narration and alert chimes (mid-sentence stop!).
+     * Must be called whenever the user stops/closes navigation or mutes voice guidance.
+     */
+    fun stopSpeaking() {
+        speechGeneration.incrementAndGet()
+        currentSpeechJob?.cancel()
+        currentSpeechJob = null
+        currentChimeJob?.cancel()
+        currentChimeJob = null
+        lastSpokenKey = null
+        lastAlertKey = null
+        runCatching { tts?.stop() }
+        abandonTransientAudioFocus()
+    }
+
+    internal fun currentSpeechGenerationForTest(): Long = speechGeneration.get()
+
     private fun speakWithDeviceTts(
         message: String,
         language: AppLanguage,
         isOnline: Boolean,
-        dedupeKey: String?
+        dedupeKey: String?,
+        expectedGen: Long? = null
     ) {
         if (!isTtsReady || message.isBlank()) return
-        scope.launch {
+        val myGen = expectedGen ?: speechGeneration.incrementAndGet()
+        val runBlock: suspend CoroutineScope.() -> Unit = {
             runCatching {
+                if (speechGeneration.get() != myGen) return@runCatching
                 requestTransientAudioFocus()
-                val engine = tts ?: return@launch
+                val engine = tts ?: return@runCatching
                 val style = voiceStylePreset
                 val targetVoiceId = selectedVoiceId
                 val allVoices = cachedSystemVoices.ifEmpty {
@@ -480,6 +518,7 @@ class VoiceGuidanceEngine(context: Context) {
                         if (it.isNotEmpty()) cachedSystemVoices = it
                     }
                 }
+                if (speechGeneration.get() != myGen) return@runCatching
 
                 val chosenVoice = when {
                     targetVoiceId.isNotBlank() -> allVoices.firstOrNull { it.name == targetVoiceId }
@@ -499,6 +538,7 @@ class VoiceGuidanceEngine(context: Context) {
                     else -> null
                 }
 
+                if (speechGeneration.get() != myGen) return@runCatching
                 if (chosenVoice != null) {
                     engine.voice = chosenVoice
                 } else {
@@ -512,8 +552,15 @@ class VoiceGuidanceEngine(context: Context) {
                 val effectivePitch = if (style == VoiceStylePreset.GOOGLE_ARABIC_MALE) 1.0f else style.pitch
                 engine.setSpeechRate(style.rate)
                 engine.setPitch(effectivePitch)
+                if (speechGeneration.get() != myGen) return@runCatching
                 engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, dedupeKey ?: "nav_step")
             }
+        }
+        if (expectedGen != null) {
+            scope.launch(block = runBlock)
+        } else {
+            currentSpeechJob?.cancel()
+            currentSpeechJob = scope.launch(block = runBlock)
         }
     }
 
@@ -523,7 +570,7 @@ class VoiceGuidanceEngine(context: Context) {
     }
 
     fun shutdown() {
-        currentChimeJob?.cancel()
+        stopSpeaking()
         scope.cancel()
         runCatching {
             tts?.stop()

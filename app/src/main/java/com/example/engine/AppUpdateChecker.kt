@@ -97,7 +97,7 @@ object AppUpdateChecker {
         if (!isOnline) return@withContext null
         if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return@withContext null
         val req = Request.Builder()
-            .url(VERSION_JSON_URL)
+            .url("$VERSION_JSON_URL?t=${System.currentTimeMillis()}")
             .header("User-Agent", "SaudiGPS/$currentVersionName (Android)")
             .header("Cache-Control", "no-cache")
             .build()

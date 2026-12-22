@@ -1,8 +1,8 @@
 {
-  "versionCode": 16,
-  "versionName": "6.0.8",
+  "versionCode": 17,
+  "versionName": "6.0.9",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "إظهار حركة المرور على كامل المسار فور بدء الملاحة وعند التصغير (أزرق سالك / أصفر زحام خفيف / أحمر ازدحام) على الجوال وAndroid Auto، إزالة زر إعادة التمركز المكرر في Android Auto، وكاميرات ساهر الحقيقية وتنبيهات الحوادث بالأمتار الدقيقة.",
-  "notesEn": "Full-route Blue/Yellow/Red traffic shown immediately on navigation start and zoom-out (Phone & Android Auto), removed duplicate Android Auto Recenter button, accurate live OSM + Saher speed cameras, and exact-meter crash alerts."
+  "notesAr": "إيقاف فوري لصوت المعلق فور إنهاء أو كتم الملاحة، توجيه آمن على الشوارع الحقيقية وتجنب المنعطفات الحادة والاتجاه المعاكس، إظهار حركة المرور (أزرق/أصفر/أحمر) على كامل المسار وعند التصغير على الجوال وAndroid Auto، إزالة زر إعادة التمركز المكرر في Android Auto، وكاميرات ساهر وتنبيهات الحوادث بالأمتار الدقيقة.",
+  "notesEn": "Instant narrator silence when stopping or muting navigation, safer street-legal routing avoiding sharp turns & wrong-way one-ways, full-route Blue/Yellow/Red traffic on start & zoom-out (Phone & Android Auto), single Android Auto Recenter button, and accurate live OSM + Saher cameras & exact-meter crash alerts."
 }

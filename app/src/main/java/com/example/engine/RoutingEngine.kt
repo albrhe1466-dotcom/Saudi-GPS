@@ -139,8 +139,9 @@ class HybridRoutingEngine : RoutingProvider {
         val excludeQuery = if (excludeParams.isNotEmpty()) "&exclude=$excludeParams" else ""
         val bearingsParam = buildOsrmBearingsParam(driverHeadingDeg, options.transportMode)
         val coords = "${origin.longitude},${origin.latitude};${destination.location.longitude},${destination.location.latitude}"
-        val annotationsParam = if (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS) {
-            "&annotations=speed,duration,distance"
+        val isVehicle = options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS
+        val annotationsParam = if (isVehicle) {
+            "&annotations=speed,duration,distance&continue_straight=true"
         } else {
             ""
         }
@@ -231,16 +232,21 @@ class HybridRoutingEngine : RoutingProvider {
                 })
                 put("costing", costing)
                 put("directions_options", JSONObject().put("units", "kilometers"))
-                if (options.avoidHighways && costing == "auto") {
-                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_highways", 0.1)))
-                }
-                if (options.avoidTolls && costing == "auto") {
-                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
+                if (costing == "auto") {
+                    val autoOpts = JSONObject().apply {
+                        put("maneuver_penalty", 15)
+                        put("use_tracks", 0.0)
+                        put("ignore_oneways", false)
+                        put("ignore_restrictions", false)
+                        if (options.avoidHighways) put("use_highways", 0.1)
+                        if (options.avoidTolls) put("use_tolls", 0.0)
+                    }
+                    put("costing_options", JSONObject().put("auto", autoOpts))
                 }
             }
             val req = Request.Builder()
                 .url("https://valhalla1.openstreetmap.de/route")
-                .header("User-Agent", "SaudiGPS/6.0.1 (Android)")
+                .header("User-Agent", "SaudiGPS/6.0.9 (Android)")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             val parsed = runCatching {
@@ -311,20 +317,15 @@ class HybridRoutingEngine : RoutingProvider {
         }
         if (geometry.size < 2) return emptyList()
 
-        // Orthogonal curb alignment (no diagonal chord across houses!)
+        // Keep driving routes strictly on real OSM street centerlines (only attach origin/dest if already on-street <= 12m;
+        // never inject artificial 90° L-bends across lanes or buildings!).
         val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
-        if (startGap in 3.0..14.0) {
+        if (startGap in 3.0..12.0) {
             geometry.add(0, originPoint)
-        } else if (startGap in 14.0..45.0) {
-            val conn = SaudiRoadGraph.buildOrthogonalGridPoints(originPoint, geometry.first())
-            geometry.addAll(0, conn.dropLast(1))
         }
         val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
-        if (endGap in 3.0..14.0) {
+        if (endGap in 3.0..12.0) {
             geometry.add(destination.location)
-        } else if (endGap in 14.0..45.0) {
-            val conn = SaudiRoadGraph.buildOrthogonalGridPoints(geometry.last(), destination.location)
-            geometry.addAll(conn.drop(1))
         }
 
         val cleanSteps = collapseRedundantSteps(rawSteps, destination)
@@ -524,26 +525,18 @@ class HybridRoutingEngine : RoutingProvider {
 
             if (geometry.size >= 2) {
                 var prependedVertices = 0
-                // Anchor route ends seamlessly to exact GPS origin & destination pinpoint:
-                // direct snap only within 14m, otherwise orthogonal 90° street-grid connector (never diagonal over houses!)
+                // Keep online street routes strictly on real road centerlines (attach origin/dest only if <= 12m on-street;
+                // never inject artificial 90° L-bends across the middle of a street!).
                 if (originPoint != null) {
                     val startGap = GeoMath.distanceMeters(originPoint, geometry.first())
-                    if (startGap in 3.0..14.0) {
+                    if (startGap in 3.0..12.0) {
                         geometry.add(0, originPoint)
                         prependedVertices = 1
-                    } else if (startGap in 14.0..45.0) {
-                        val conn = SaudiRoadGraph.buildOrthogonalGridPoints(originPoint, geometry.first())
-                        val prefix = conn.dropLast(1)
-                        geometry.addAll(0, prefix)
-                        prependedVertices = prefix.size
                     }
                 }
                 val endGap = GeoMath.distanceMeters(geometry.last(), destination.location)
-                if (endGap in 3.0..14.0) {
+                if (endGap in 3.0..12.0) {
                     geometry.add(destination.location)
-                } else if (endGap in 14.0..45.0) {
-                    val conn = SaudiRoadGraph.buildOrthogonalGridPoints(geometry.last(), destination.location)
-                    geometry.addAll(conn.drop(1))
                 }
 
                 val alignedSegSpeeds: DoubleArray? = if (rawSegSpeeds.isNotEmpty() &&
@@ -598,10 +591,35 @@ class HybridRoutingEngine : RoutingProvider {
             }
         }
 
+        return rankRoutesSafely(parsed, options)
+    }
+
+    /**
+     * Ranks candidate routes while strongly preferring safe, legal routes without dangerous sharp
+     * turns or mid-street U-turn maneuvers when driving or taking the bus.
+     */
+    internal fun rankRoutesSafely(
+        routes: List<NavigationRoute>,
+        options: RouteOptions
+    ): List<NavigationRoute> {
+        if (routes.size <= 1) return routes
+        val isVehicle = options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS
+        fun safetyPenaltySeconds(route: NavigationRoute): Double {
+            if (!isVehicle) return 0.0
+            var penalty = 0.0
+            for (step in route.steps) {
+                when (step.maneuver) {
+                    ManeuverType.SHARP_LEFT, ManeuverType.SHARP_RIGHT -> penalty += 95.0
+                    ManeuverType.UTURN -> penalty += 130.0
+                    else -> Unit
+                }
+            }
+            return penalty
+        }
         return when (options.preference) {
-            RoutePreference.SHORTEST -> parsed.sortedBy { it.totalDistanceMeters }
-            RoutePreference.SIMPLER -> parsed.sortedBy { it.steps.size }
-            RoutePreference.FASTEST -> parsed.sortedBy { it.totalDurationSeconds }
+            RoutePreference.SHORTEST -> routes.sortedBy { it.totalDistanceMeters + safetyPenaltySeconds(it) * 8.0 }
+            RoutePreference.SIMPLER -> routes.sortedBy { it.steps.size + (safetyPenaltySeconds(it) / 30.0).toInt() }
+            RoutePreference.FASTEST -> routes.sortedBy { it.totalDurationSeconds + safetyPenaltySeconds(it) }
         }
     }
 

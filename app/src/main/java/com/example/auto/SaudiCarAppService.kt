@@ -294,6 +294,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     }
 
     fun stopNavigation() {
+        voiceEngine.stopSpeaking()
         rerouteJob?.cancel()
         if (SaudiNavigationBridge.isPhoneSessionAttached && SaudiNavigationBridge.onCarStopNavigation != null) {
             SaudiNavigationBridge.requestStopNavigation()
@@ -330,10 +331,13 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
 
     fun toggleVoiceMute() {
         if (SaudiNavigationBridge.isPhoneSessionAttached && SaudiNavigationBridge.onCarToggleVoiceMute != null) {
+            voiceEngine.stopSpeaking()
             SaudiNavigationBridge.requestToggleVoiceMute()
             return
         }
-        _state.value = _state.value.copy(isVoiceMuted = !_state.value.isVoiceMuted)
+        val nextMuted = !_state.value.isVoiceMuted
+        if (nextMuted) voiceEngine.stopSpeaking()
+        _state.value = _state.value.copy(isVoiceMuted = nextMuted)
     }
 
     fun recenterMap() {

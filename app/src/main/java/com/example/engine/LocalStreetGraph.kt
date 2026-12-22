@@ -473,8 +473,19 @@ object LocalStreetGraph {
             val baseNeighbors = index.adj[cur.nodeId].orEmpty()
             val extraNeighbors = extraAdj[cur.nodeId].orEmpty()
             val totalNeighbors = baseNeighbors.size + extraNeighbors.size
+            val curPt = coordOf(cur.nodeId)
+            val prevNodeId = parent[cur.nodeId]?.first
+            val prevPt = if (prevNodeId != null) coordOf(prevNodeId) else null
+            val incomingBearing = if (prevPt != null && curPt != null) {
+                GeoMath.bearingDegrees(prevPt, curPt)
+            } else null
+
             for (idx in 0 until totalNeighbors) {
                 val edge = if (idx < baseNeighbors.size) baseNeighbors[idx] else extraNeighbors[idx - baseNeighbors.size]
+                // Strictly forbid routing vehicles the wrong way down one-way streets!
+                if (edge.isReverseOneWay && options.transportMode != TransportMode.WALKING) {
+                    continue
+                }
                 val nextPt = coordOf(edge.toNodeId) ?: continue
                 val speedMps = speedForHighway(edge.highway, options.transportMode)
                 var cost = if (options.preference == RoutePreference.SHORTEST) {
@@ -482,17 +493,26 @@ object LocalStreetGraph {
                 } else {
                     edge.lengthMeters / speedMps
                 }
-                if (edge.isReverseOneWay && options.transportMode != TransportMode.WALKING) {
-                    cost *= 3.8
-                }
                 if (options.avoidHighways && (edge.highway.startsWith("motorway") || edge.highway.startsWith("trunk"))) {
                     cost *= 3.0
                 }
-                // Slight initial heading alignment preference
-                if (cur.nodeId == virtualStartId && driverHeadingDeg != null && options.transportMode == TransportMode.DRIVING) {
-                    val b = GeoMath.bearingDegrees(originSnap.snappedPoint, nextPt)
-                    val diff = abs(GeoMath.normalizeAngleDiff(b, driverHeadingDeg))
-                    if (diff > 110f) cost += 6.0
+                // Strongly avoid dangerous mid-street sharp turns & U-turn reversals for vehicles!
+                if (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS) {
+                    if (incomingBearing != null && curPt != null) {
+                        val outBearing = GeoMath.bearingDegrees(curPt, nextPt)
+                        val turnAbs = abs(GeoMath.normalizeAngleDiff(outBearing, incomingBearing))
+                        when {
+                            turnAbs > 152f -> cost += 600.0 // Avoid illegal mid-street U-turn reversals
+                            turnAbs > 125f -> cost += 220.0 // Avoid dangerous hairpin sharp turns
+                            turnAbs > 95f -> cost += 12.0   // Prefer smooth arterial flow over zig-zags
+                        }
+                    }
+                    // Strong initial heading alignment so we never route into oncoming lanes
+                    if (cur.nodeId == virtualStartId && driverHeadingDeg != null) {
+                        val b = GeoMath.bearingDegrees(originSnap.snappedPoint, nextPt)
+                        val diff = abs(GeoMath.normalizeAngleDiff(b, driverHeadingDeg))
+                        if (diff > 110f) cost += 140.0
+                    }
                 }
 
                 val tentative = cur.gCost + cost
@@ -544,10 +564,10 @@ object LocalStreetGraph {
                 when {
                     abs(diff) < 24f -> ManeuverType.STRAIGHT
                     diff in 24f..55f -> ManeuverType.SLIGHT_RIGHT
-                    diff in 55f..125f -> ManeuverType.TURN_RIGHT
-                    diff > 125f -> ManeuverType.SHARP_RIGHT
+                    diff in 55f..145f -> ManeuverType.TURN_RIGHT
+                    diff > 145f -> ManeuverType.SHARP_RIGHT
                     diff in -55f..-24f -> ManeuverType.SLIGHT_LEFT
-                    diff in -125f..-55f -> ManeuverType.TURN_LEFT
+                    diff in -145f..-55f -> ManeuverType.TURN_LEFT
                     else -> ManeuverType.SHARP_LEFT
                 }
             }

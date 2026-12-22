@@ -1030,6 +1030,68 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `v6_0_9 immediate narrator stop on exit, safe sharp-turn avoidance ranking, and GitHub UI update check`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. VoiceGuidanceEngine.stopSpeaking() must immediately advance generation & silence active/pending speech
+        val voice = com.example.engine.VoiceGuidanceEngine(context)
+        try {
+            val genBefore = voice.currentSpeechGenerationForTest()
+            voice.speak("Continue straight on King Fahd Road", com.example.model.AppLanguage.ENGLISH, false, "test_stop_1")
+            voice.stopSpeaking()
+            val genAfter = voice.currentSpeechGenerationForTest()
+            assertTrue("stopSpeaking() must advance speech generation to cancel in-flight narration", genAfter > genBefore)
+        } finally {
+            voice.shutdown()
+        }
+
+        // 2. HybridRoutingEngine.rankRoutesSafely must prefer safe legal route over sharp-turn / U-turn route
+        val engine = com.example.engine.HybridRoutingEngine()
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val ptA = com.example.model.GeoPoint(24.7100, 46.6700)
+        val ptB = com.example.model.GeoPoint(24.7250, 46.6750)
+        val sharpTurnRoute = com.example.model.NavigationRoute(
+            id = "sharp_route",
+            originName = "Start",
+            destination = dest,
+            geometry = listOf(ptA, ptB),
+            steps = listOf(
+                com.example.model.RouteStep("Sharp left", "انعطاف حاد", "Main Rd", "طريق رئيسي", com.example.model.ManeuverType.SHARP_LEFT, 500.0, 40.0, ptA),
+                com.example.model.RouteStep("U-turn", "استدر للخلف", "Main Rd", "طريق رئيسي", com.example.model.ManeuverType.UTURN, 300.0, 30.0, ptB)
+            ),
+            totalDistanceMeters = 1200.0,
+            totalDurationSeconds = 180.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val safeRoute = sharpTurnRoute.copy(
+            id = "safe_route",
+            steps = listOf(
+                com.example.model.RouteStep("Turn right", "انعطف يميناً", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.TURN_RIGHT, 900.0, 60.0, ptA),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, ptB)
+            ),
+            totalDurationSeconds = 210.0 // 30s slower, but ZERO sharp turns or U-turns!
+        )
+        val ranked = engine.rankRoutesSafely(
+            listOf(sharpTurnRoute, safeRoute),
+            com.example.model.RouteOptions(transportMode = com.example.model.TransportMode.DRIVING)
+        )
+        assertEquals("Safe route without sharp turns or U-turns must be chosen first", "safe_route", ranked.first().id)
+
+        // 3. Older versions (v6.0.8 / v6.0.7 / v6.0.1) must detect v6.0.9 update and point to GitHub Pages UI
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(16, "6.0.8", 17, "6.0.9"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(15, "6.0.7", 17, "6.0.9"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(17, "6.0.9", 17, "6.0.9"))
+        val parsed = com.example.engine.AppUpdateChecker.parseVersionJson(
+            """{"versionCode":17,"versionName":"6.0.9","downloadUrl":"https://albrhe1466-dotcom.github.io/Saudi-GPS/","notesEn":"Safe routing"}"""
+        )
+        assertNotNull(parsed)
+        assertEquals("6.0.9", parsed!!.versionName)
+        assertEquals("https://albrhe1466-dotcom.github.io/Saudi-GPS/", parsed.downloadUrl)
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

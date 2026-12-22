@@ -187,7 +187,7 @@ class LiveTrafficEngine {
             requestMethod = "GET"
             connectTimeout = 6_000
             readTimeout = 6_000
-            setRequestProperty("User-Agent", "SaudiGPS/6.0.8 (Android Navigation)")
+            setRequestProperty("User-Agent", "SaudiGPS/6.0.9 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {

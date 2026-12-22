@@ -1241,8 +1241,8 @@ object SaudiRoadGraph {
         return when {
             absDiff < 18f -> if (roadClass == RoadClass.HIGHWAY) ManeuverType.MERGE else ManeuverType.STRAIGHT
             absDiff < 55f -> if (diff > 0) ManeuverType.SLIGHT_RIGHT else ManeuverType.SLIGHT_LEFT
-            absDiff < 130f -> if (diff > 0) ManeuverType.TURN_RIGHT else ManeuverType.TURN_LEFT
-            absDiff < 165f -> if (diff > 0) ManeuverType.SHARP_RIGHT else ManeuverType.SHARP_LEFT
+            absDiff < 148f -> if (diff > 0) ManeuverType.TURN_RIGHT else ManeuverType.TURN_LEFT
+            absDiff < 168f -> if (diff > 0) ManeuverType.SHARP_RIGHT else ManeuverType.SHARP_LEFT
             else -> ManeuverType.UTURN
         }
     }
