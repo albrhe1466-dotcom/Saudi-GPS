@@ -329,7 +329,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
-                        .heightIn(max = 260.dp)
+                        .heightIn(max = 320.dp)
                         .testTag("home_search_results")
                 ) {
                     if (uiState.searchResults.isEmpty()) {
@@ -342,7 +342,7 @@ fun HomeScreen(
                         }
                     } else {
                         LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
-                            items(uiState.searchResults.take(8), key = { it.id }) { place ->
+                            items(uiState.searchResults.take(16), key = { it.id }) { place ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1324,7 +1324,7 @@ fun HomeScreen(
                                 Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAr) "المسار عبر خرائط جوجل" else "Pair Route with Google Maps",
+                                    text = if (isAr) "خرائط جوجل (الازدحام والحوادث والرادارات)" else "Google Maps (Live Crashes & Radars)",
                                     color = RoyalEmeraldDeep,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold

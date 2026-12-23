@@ -75,7 +75,7 @@ class SaudiPlaceSearchEngine {
             }
         }
 
-        val norm = GeoMath.normalizeSaudiQuery(query)
+        val norm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(query))
         val strippedNorm = stripArabicPrefixes(norm)
         val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
         val rawUpper = query.trim().uppercase().replace(" ", "")
@@ -86,32 +86,7 @@ class SaudiPlaceSearchEngine {
         } else null
 
         return base.mapNotNull { place ->
-            val enNorm = GeoMath.normalizeSaudiQuery(place.nameEn)
-            val arNorm = GeoMath.normalizeSaudiQuery(place.nameAr)
-            val arStripped = stripArabicPrefixes(arNorm)
-            val subEnNorm = GeoMath.normalizeSaudiQuery(place.subtitleEn)
-            val subArNorm = GeoMath.normalizeSaudiQuery(place.subtitleAr)
-            val regEnNorm = GeoMath.normalizeSaudiQuery(place.regionEn)
-            val regArNorm = GeoMath.normalizeSaudiQuery(place.regionAr)
-            val aliasNorms = place.aliases.map { GeoMath.normalizeSaudiQuery(it) }
-            val natCode = place.nationalAddressCode?.uppercase().orEmpty()
-
-            val fullBag = "$enNorm $arNorm $arStripped $subEnNorm $subArNorm $regEnNorm $regArNorm ${aliasNorms.joinToString(" ")}"
-            val allTokensMatch = tokens.size >= 2 && tokens.all { tok -> fullBag.contains(tok) }
-
-            val score = when {
-                natCode.isNotEmpty() && natCode == rawUpper -> 130
-                enNorm == norm || arNorm == norm || arStripped == strippedNorm -> 110
-                enNorm.startsWith(norm) || arNorm.startsWith(norm) || arStripped.startsWith(strippedNorm) -> 92
-                enNorm.contains(norm) || arNorm.contains(norm) || (strippedNorm.length >= 2 && arStripped.contains(strippedNorm)) -> 78
-                aliasNorms.any { it == norm || it.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(it).contains(strippedNorm)) } -> 72
-                allTokensMatch -> 68
-                natCode.contains(rawUpper) && rawUpper.length >= 3 -> 60
-                subEnNorm.contains(norm) || subArNorm.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(subArNorm).contains(strippedNorm)) -> 52
-                regEnNorm.contains(norm) || regArNorm.contains(norm) -> 42
-                regionHint != null && (enNorm.contains(regionHint) || regEnNorm.contains(regionHint)) -> 35
-                else -> 0
-            }
+            val score = scorePlaceMatch(place, norm, strippedNorm, tokens, rawUpper, regionHint)
             if (score > 0) place to score else null
         }
             .sortedByDescending { it.second }
@@ -132,23 +107,46 @@ class SaudiPlaceSearchEngine {
             return@withContext offlineMatches
         }
 
+        // Apply Saudi phonetic cleanup (e.g., "Roshin front" -> "roshn front") & explicit city bias!
+        val phoneticQuery = applyOnlinePhoneticFixes(trimmed)
+        val effectiveBias = detectExplicitCityCenter(phoneticQuery) ?: biasLocation
+
         val (arcgisMatches, photonMatches, nominatimMatches) = coroutineScope {
             val arcgisDeferred = async {
-                runCatching { queryArcGisSaudi(trimmed, language, biasLocation) }.getOrDefault(emptyList())
+                runCatching {
+                    val primary = queryArcGisSaudi(phoneticQuery, language, effectiveBias)
+                    if (primary.isNotEmpty() || phoneticQuery.equals(trimmed, ignoreCase = true)) {
+                        primary
+                    } else {
+                        queryArcGisSaudi(trimmed, language, effectiveBias)
+                    }
+                }.getOrDefault(emptyList())
             }
             val photonDeferred = async {
-                runCatching { queryPhotonSaudi(trimmed, language, biasLocation) }.getOrDefault(emptyList())
+                runCatching {
+                    val primary = queryPhotonSaudi(phoneticQuery, language, effectiveBias)
+                    if (primary.isNotEmpty() || phoneticQuery.equals(trimmed, ignoreCase = true)) {
+                        primary
+                    } else {
+                        queryPhotonSaudi(trimmed, language, effectiveBias)
+                    }
+                }.getOrDefault(emptyList())
             }
             val nomDeferred = async {
                 runCatching {
-                    val primary = queryNominatimSaudi(trimmed, language)
+                    val primary = queryNominatimSaudi(phoneticQuery, language)
                     if (primary.isNotEmpty()) {
                         primary
                     } else {
-                        // Retry with cleaned/normalized query (removes "حي"/"شارع" prefixes)
-                        val stripped = stripArabicPrefixes(GeoMath.normalizeSaudiQuery(trimmed))
-                        if (stripped.isNotBlank() && stripped != trimmed) {
+                        // Retry with cleaned/normalized query (removes "حي"/"شارع" prefixes) or original query
+                        val stripped = stripArabicPrefixes(GeoMath.normalizeSaudiQuery(phoneticQuery))
+                        val retry1 = if (stripped.isNotBlank() && stripped != phoneticQuery) {
                             queryNominatimSaudi(stripped, language)
+                        } else emptyList()
+                        if (retry1.isNotEmpty()) {
+                            retry1
+                        } else if (!phoneticQuery.contains("saudi", ignoreCase = true) && !phoneticQuery.contains("السعودية")) {
+                            queryNominatimSaudi("$phoneticQuery, Saudi Arabia", language)
                         } else {
                             emptyList()
                         }
@@ -158,23 +156,50 @@ class SaudiPlaceSearchEngine {
             Triple(arcgisDeferred.await(), photonDeferred.await(), nomDeferred.await())
         }
 
-        val combined = LinkedHashMap<String, SaudiPlace>()
-        offlineMatches.take(10).forEach { combined[it.id] = it }
+        val norm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(trimmed))
+        val strippedNorm = stripArabicPrefixes(norm)
+        val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
+        val rawUpper = trimmed.uppercase().replace(" ", "")
+        val regionHint = if (GeoMath.isSaudiShortAddress(rawUpper)) {
+            GeoMath.saudiRegionHintFromShortCode(rawUpper)?.lowercase()
+        } else null
+        val looksLikeAddress = looksLikeTypedAddress(trimmed)
+
+        val scored = LinkedHashMap<String, Pair<SaudiPlace, Int>>()
+
+        // Score offline candidates fairly alongside online hits so partial offline matches NEVER hide exact online destinations/addresses!
+        for (place in offlineMatches.take(15)) {
+            val baseScore = scorePlaceMatch(place, norm, strippedNorm, tokens, rawUpper, regionHint)
+            // If user typed a full street address with building number, let online exact address hits outrank generic city matches
+            val adjusted = if (looksLikeAddress && baseScore < 90) baseScore - 25 else baseScore
+            scored[place.id] = place to adjusted
+        }
 
         val onlinePool = arcgisMatches + photonMatches + nominatimMatches
-        for (item in onlinePool) {
+        for ((index, item) in onlinePool.withIndex()) {
             if (!GeoMath.isInsideSaudiArabia(item.location)) continue
             if (categoryFilter != null && item.category != categoryFilter) continue
-            val isDuplicate = combined.values.any { existing ->
-                GeoMath.distanceMeters(existing.location, item.location) < 260.0 &&
+            val isDuplicate = scored.values.any { (existing, _) ->
+                GeoMath.distanceMeters(existing.location, item.location) < 220.0 &&
                     (existing.nameEn.equals(item.nameEn, ignoreCase = true) ||
                         existing.nameAr.equals(item.nameAr, ignoreCase = true))
             }
             if (!isDuplicate) {
-                combined[item.id] = item
+                val matchScore = scorePlaceMatch(item, norm, strippedNorm, tokens, rawUpper, regionHint)
+                // Boost exact online geocoded addresses & top-ranked provider results
+                val providerBoost = when {
+                    looksLikeAddress && index < 5 -> 96
+                    item.id.startsWith("arcgis_") && index < 3 -> maxOf(matchScore, 84)
+                    item.id.startsWith("photon_") && index < 3 -> maxOf(matchScore, 82)
+                    item.id.startsWith("osm_") && index < 3 -> maxOf(matchScore, 82)
+                    else -> maxOf(matchScore, 55)
+                }
+                scored[item.id] = item to maxOf(matchScore, providerBoost)
             }
         }
-        combined.values.toList()
+        scored.values
+            .sortedByDescending { it.second }
+            .map { it.first }
     }
 
     /**
@@ -196,10 +221,10 @@ class SaudiPlaceSearchEngine {
         }
         val url = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates" +
             "?SingleLine=$encoded&sourceCountry=SAU&langCode=$langCode" +
-            "&outFields=PlaceName,Place_addr,City,Region,Type&maxLocations=15&f=pjson$locParam"
+            "&outFields=PlaceName,Place_addr,Match_addr,City,Region,Postal,Type,Addr_type&maxLocations=15&f=pjson$locParam"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.2.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -210,6 +235,7 @@ class SaudiPlaceSearchEngine {
             val results = mutableListOf<SaudiPlace>()
             for (i in 0 until candidates.length()) {
                 val cand = candidates.optJSONObject(i) ?: continue
+                val candScore = cand.optDouble("score", 100.0)
                 val loc = cand.optJSONObject("location") ?: continue
                 val lon = loc.optDouble("x", Double.NaN)
                 val lat = loc.optDouble("y", Double.NaN)
@@ -218,15 +244,23 @@ class SaudiPlaceSearchEngine {
                 if (!GeoMath.isInsideSaudiArabia(pt)) continue
 
                 val attrs = cand.optJSONObject("attributes")
-                val address = cand.optString("address").trim()
+                val addrType = attrs?.optString("Addr_type").orEmpty()
+                val isAddressHit = addrType in setOf("PointAddress", "StreetAddress", "StreetInt", "StreetName", "Postal", "Subaddress")
+                // Filter out noisy low-confidence random shop matches (like "Frost" for "Riyadh Front")
+                if (candScore < 72.0 && !isAddressHit && i > 0) continue
+
+                val address = attrs?.optString("Match_addr").orEmpty().trim()
+                    .ifBlank { cand.optString("address").trim() }
                 val placeName = attrs?.optString("PlaceName").orEmpty().trim()
                     .ifBlank { address.substringBefore(",").trim() }
+                    .ifBlank { address }
                     .ifBlank { continue }
                 val placeAddr = attrs?.optString("Place_addr").orEmpty().trim()
                     .ifBlank { address }
                 val city = attrs?.optString("City").orEmpty().trim()
                     .ifBlank { attrs?.optString("Region").orEmpty().trim() }
                     .ifBlank { if (language == AppLanguage.ARABIC) "المملكة العربية السعودية" else "Saudi Arabia" }
+                val postal = attrs?.optString("Postal").orEmpty().trim().takeIf { it.isNotBlank() }
                 val typeStr = attrs?.optString("Type").orEmpty().lowercase()
 
                 results.add(
@@ -234,12 +268,13 @@ class SaudiPlaceSearchEngine {
                         id = "arcgis_${placeName.hashCode()}_${(lat * 1000).toInt()}_${(lon * 1000).toInt()}",
                         nameEn = SaudiLanguagePurifier.toPureEnglish(placeName),
                         nameAr = SaudiLanguagePurifier.toPureArabic(placeName),
-                        subtitleEn = SaudiLanguagePurifier.toPureEnglish(placeAddr).take(76),
-                        subtitleAr = SaudiLanguagePurifier.toPureArabic(placeAddr).take(76),
+                        subtitleEn = SaudiLanguagePurifier.toPureEnglish(placeAddr).take(84),
+                        subtitleAr = SaudiLanguagePurifier.toPureArabic(placeAddr).take(84),
                         regionEn = SaudiLanguagePurifier.toPureEnglish(city),
                         regionAr = SaudiLanguagePurifier.toPureArabic(city),
-                        category = inferCategory(typeStr, typeStr, placeName),
+                        category = if (isAddressHit && typeStr.isBlank()) PlaceCategory.DISTRICT else inferCategory(typeStr, typeStr, placeName),
                         location = pt,
+                        nationalAddressCode = postal,
                         isOfflineBundled = false
                     )
                 )
@@ -291,15 +326,17 @@ class SaudiPlaceSearchEngine {
                 if (countryCode.isNotEmpty() && countryCode != "SA") continue
 
                 val housenumber = props.optString("housenumber")
-                val name = props.optString("name").ifBlank {
-                    listOf(housenumber, props.optString("street")).filter { it.isNotBlank() }.joinToString(" ")
-                        .ifBlank { props.optString("district") }
-                }.ifBlank { continue }
+                val street = props.optString("street")
                 val district = props.optString("district").ifBlank { props.optString("locality") }
                 val city = props.optString("city").ifBlank { props.optString("state") }
                     .ifBlank { if (language == AppLanguage.ARABIC) "المملكة العربية السعودية" else "Saudi Arabia" }
-                val street = props.optString("street")
-                val subtitle = listOf(street, district, city)
+                val name = props.optString("name").ifBlank {
+                    listOf(housenumber, street).filter { it.isNotBlank() }.joinToString(" ")
+                        .ifBlank { district }
+                        .ifBlank { props.optString("postcode") }
+                        .ifBlank { city }
+                }.ifBlank { continue }
+                val subtitle = listOf(street, district, city, props.optString("postcode"))
                     .filter { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
                     .distinct()
                     .joinToString(" • ")
@@ -510,6 +547,110 @@ class SaudiPlaceSearchEngine {
             clazz == "tourism" || clazz == "historic" -> PlaceCategory.TOURISM
             type == "suburb" || type == "neighbourhood" || type == "quarter" -> PlaceCategory.DISTRICT
             else -> PlaceCategory.CITY
+        }
+    }
+
+    private fun scorePlaceMatch(
+        place: SaudiPlace,
+        norm: String,
+        strippedNorm: String,
+        tokens: List<String>,
+        rawUpper: String,
+        regionHint: String?
+    ): Int {
+        val enNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.nameEn))
+        val arNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.nameAr))
+        val arStripped = stripArabicPrefixes(arNorm)
+        val subEnNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.subtitleEn))
+        val subArNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.subtitleAr))
+        val regEnNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.regionEn))
+        val regArNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.regionAr))
+        val aliasNorms = place.aliases.map { normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(it)) }
+        val natCode = place.nationalAddressCode?.uppercase().orEmpty()
+
+        val nameAndAliasBag = "$enNorm $arNorm $arStripped ${aliasNorms.joinToString(" ")}"
+        val fullBag = "$nameAndAliasBag $subEnNorm $subArNorm $regEnNorm $regArNorm"
+        val allTokensInName = tokens.size >= 2 && tokens.all { tok -> nameAndAliasBag.contains(tok) }
+        val allTokensMatch = tokens.size >= 2 && tokens.all { tok -> fullBag.contains(tok) }
+
+        return when {
+            natCode.isNotEmpty() && natCode == rawUpper -> 130
+            enNorm == norm || arNorm == norm || arStripped == strippedNorm || aliasNorms.any { it == norm } -> 115
+            enNorm.startsWith(norm) || arNorm.startsWith(norm) || arStripped.startsWith(strippedNorm) -> 98
+            allTokensInName -> 94
+            enNorm.contains(norm) || arNorm.contains(norm) || (strippedNorm.length >= 2 && arStripped.contains(strippedNorm)) -> 84
+            aliasNorms.any { it.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(it).contains(strippedNorm)) } -> 80
+            allTokensMatch -> 74
+            natCode.contains(rawUpper) && rawUpper.length >= 3 -> 64
+            subEnNorm.contains(norm) || subArNorm.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(subArNorm).contains(strippedNorm)) -> 52
+            regEnNorm.contains(norm) || regArNorm.contains(norm) -> 38
+            regionHint != null && (enNorm.contains(regionHint) || regEnNorm.contains(regionHint)) -> 35
+            else -> 0
+        }
+    }
+
+    companion object {
+        internal fun normalizeSaudiPhonetics(text: String): String {
+            return text
+                .replace("roshin", "roshn")
+                .replace("roushen", "roshn")
+                .replace("roshon", "roshn")
+                .replace("riadh", "riyadh")
+                .replace("riyad ", "riyadh ")
+                .replace("jedda ", "jeddah ")
+                .replace("jiddah", "jeddah")
+                .replace("mecca", "makkah")
+                .replace("medina", "madinah")
+                .replace("khubar", "khobar")
+                .replace("diriya ", "diriyah ")
+                .replace("blvd", "boulevard")
+                .replace("واجهه", "واجهة")
+        }
+
+        internal fun applyOnlinePhoneticFixes(raw: String): String {
+            return raw
+                .replace(Regex("\\broshin\\b", RegexOption.IGNORE_CASE), "Roshn")
+                .replace(Regex("\\broushen\\b", RegexOption.IGNORE_CASE), "Roshn")
+                .replace(Regex("\\briadh\\b", RegexOption.IGNORE_CASE), "Riyadh")
+                .replace(Regex("\\bblvd\\b", RegexOption.IGNORE_CASE), "Boulevard")
+                .replace("واجهه", "واجهة")
+        }
+
+        internal fun looksLikeTypedAddress(query: String): Boolean {
+            val trimmed = query.trim()
+            val hasBuildingOrPostal = Regex("\\b\\d{3,5}\\b").containsMatchIn(trimmed)
+            val hasCommaParts = trimmed.contains(',')
+            val lower = trimmed.lowercase()
+            val hasStreetWord = listOf(
+                "street", "st.", "road", "rd.", "avenue", "ave", "district", "exit", "way",
+                "شارع", "طريق", "حي", "مخرج", "الرمز البريدي", "رقم"
+            ).any { lower.contains(it) }
+            return (hasBuildingOrPostal && (hasStreetWord || hasCommaParts || trimmed.length >= 8)) ||
+                (hasCommaParts && hasStreetWord) ||
+                GeoMath.isSaudiShortAddress(trimmed.uppercase().replace(" ", ""))
+        }
+
+        internal fun detectExplicitCityCenter(query: String): GeoPoint? {
+            val lower = query.lowercase()
+            return when {
+                lower.contains("riyadh") || lower.contains("الرياض") -> GeoPoint(24.7136, 46.6753)
+                lower.contains("jeddah") || lower.contains("jidda") || lower.contains("جدة") || lower.contains("جده") -> GeoPoint(21.4858, 39.1925)
+                lower.contains("makkah") || lower.contains("mecca") || lower.contains("مكة") || lower.contains("مكه") -> GeoPoint(21.4225, 39.8262)
+                lower.contains("madinah") || lower.contains("medina") || lower.contains("المدينة") || lower.contains("المدينه") -> GeoPoint(24.4672, 39.6112)
+                lower.contains("dammam") || lower.contains("الدمام") -> GeoPoint(26.4207, 50.0888)
+                lower.contains("khobar") || lower.contains("الخبر") -> GeoPoint(26.2172, 50.1971)
+                lower.contains("taif") || lower.contains("الطائف") -> GeoPoint(21.2703, 40.4158)
+                lower.contains("abha") || lower.contains("أبها") || lower.contains("ابها") -> GeoPoint(18.2164, 42.5053)
+                lower.contains("tabuk") || lower.contains("تبوك") -> GeoPoint(28.3838, 36.5550)
+                lower.contains("buraydah") || lower.contains("بريدة") || lower.contains("القصيم") -> GeoPoint(26.3260, 43.9750)
+                lower.contains("hail") || lower.contains("حائل") -> GeoPoint(27.5114, 41.7208)
+                lower.contains("jazan") || lower.contains("جازان") -> GeoPoint(16.8892, 42.5511)
+                lower.contains("najran") || lower.contains("نجران") -> GeoPoint(17.5656, 44.2289)
+                lower.contains("baha") || lower.contains("الباحة") -> GeoPoint(20.0129, 41.4677)
+                lower.contains("sakaka") || lower.contains("سكاكا") || lower.contains("الجوف") -> GeoPoint(29.9697, 40.2064)
+                lower.contains("arar") || lower.contains("عرعر") -> GeoPoint(30.9753, 41.0381)
+                else -> null
+            }
         }
     }
 }

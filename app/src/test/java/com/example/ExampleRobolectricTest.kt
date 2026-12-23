@@ -1277,6 +1277,146 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `v6_2_0 highway-only radars reject home CCTV and residential streets, ROSHN Front Riyadh search, and Saudi-anchored photos`() {
+        // 1. LiveTrafficEngine must reject home/villa CCTV security cameras & residential streets
+        assertFalse(
+            "Home surveillance camera must NEVER count as speed radar",
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(
+                highway = "speed_camera",
+                enforcement = "",
+                manMade = "surveillance",
+                surveillance = "outdoor"
+            )
+        )
+        assertFalse(
+            "Private dome CCTV camera must NEVER count as speed radar",
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(
+                highway = "speed_camera",
+                enforcement = "",
+                cameraType = "dome",
+                access = "private",
+                nameAndDesc = "Villa Security Camera"
+            )
+        )
+        assertFalse(
+            "Low-speed 40 km/h residential street camera must be rejected",
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(
+                highway = "speed_camera",
+                enforcement = "maxspeed",
+                maxSpeedRaw = "40"
+            )
+        )
+        assertTrue(
+            "Real highway Saher 100 km/h radar must be accepted",
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(
+                highway = "speed_camera",
+                enforcement = "maxspeed",
+                maxSpeedRaw = "100",
+                nameAndDesc = "King Fahd Road"
+            )
+        )
+
+        // 2. computeOnRouteAlerts must suppress speed cameras on residential neighborhood streets, while firing on major highways
+        val camOnPoint = com.example.model.SaudiSpeedCamera(
+            id = "test_cam",
+            roadAr = "طريق رئيسي",
+            roadEn = "Main Highway",
+            speedLimitKmh = 100,
+            location = com.example.model.GeoPoint(24.8415, 46.6800)
+        )
+        val geom = listOf(
+            com.example.model.GeoPoint(24.8400, 46.6800),
+            com.example.model.GeoPoint(24.8415, 46.6800),
+            com.example.model.GeoPoint(24.8430, 46.6800)
+        )
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val residentialRoute = com.example.model.NavigationRoute(
+            id = "res_route",
+            originName = "Home",
+            destination = dest,
+            geometry = geom,
+            steps = listOf(
+                com.example.model.RouteStep("Depart", "انطلق", "Street 492", "شارع رقم 492", com.example.model.ManeuverType.DEPART, 330.0, 40.0, geom.first()),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, geom.last())
+            ),
+            totalDistanceMeters = 330.0,
+            totalDurationSeconds = 40.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val resAlerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = residentialRoute,
+            currentLocation = geom.first(),
+            speedCameras = listOf(camOnPoint)
+        )
+        assertTrue("Speed camera alerts must NOT fire inside a residential neighborhood street", resAlerts.isEmpty())
+
+        val highwayRoute = residentialRoute.copy(
+            id = "hwy_route",
+            steps = listOf(
+                com.example.model.RouteStep("Depart", "انطلق", "King Fahd Road", "طريق الملك فهد", com.example.model.ManeuverType.DEPART, 330.0, 15.0, geom.first()),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, geom.last())
+            )
+        )
+        val hwyAlerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = highwayRoute,
+            currentLocation = geom.first(),
+            speedCameras = listOf(camOnPoint)
+        )
+        assertEquals("Speed camera alert MUST fire on a real major highway", 1, hwyAlerts.size)
+
+        // 3. ROSHN Front / Riyadh Front (including typo "Roshin front") MUST resolve to Riyadh, NOT Jeddah
+        val search = com.example.engine.SaudiPlaceSearchEngine()
+        for (q in listOf("Roshn Front", "Roshin front", "Riyadh Front", "واجهة روشن", "واجهة الرياض")) {
+            val hits = search.searchOffline(q)
+            assertTrue("Expected hits for '$q'", hits.isNotEmpty())
+            assertEquals("Top hit for '$q' must be ROSHN Front in Riyadh", "mall_roshn_front", hits.first().id)
+            assertEquals("Riyadh", hits.first().regionEn)
+        }
+        assertTrue(com.example.engine.SaudiPlaceSearchEngine.looksLikeTypedAddress("7234 Anas Ibn Malik Rd, Riyadh"))
+        assertTrue(com.example.engine.SaudiPlaceSearchEngine.looksLikeTypedAddress("شارع العليا 4120 الرياض"))
+        assertTrue(com.example.engine.SaudiPlaceSearchEngine.looksLikeTypedAddress("RRRD2929"))
+        assertEquals(24.7136, com.example.engine.SaudiPlaceSearchEngine.detectExplicitCityCenter("Riyadh Front")!!.latitude, 0.01)
+
+        // 4. PlacePhotoEngine must strictly anchor photos to actual Saudi destinations & reject foreign castles/generic web matches
+        val roshnFront = com.example.data.saudi.SaudiAtlasData.allPlaces.first { it.id == "mall_roshn_front" }
+        assertTrue(
+            "Saudi Wikipedia article for Roshn Front must be accepted",
+            com.example.engine.PlacePhotoEngine.isVerifiedSaudiArticle(
+                articleCoord = null,
+                contextText = "Roshn Front Business and leisure development in Riyadh, Saudi Arabia",
+                place = roshnFront
+            )
+        )
+        assertFalse(
+            "Non-Saudi Arabic article 'روشن (حصن)' (castles in Scotland/Damascus) MUST be rejected",
+            com.example.engine.PlacePhotoEngine.isVerifiedSaudiArticle(
+                articleCoord = null,
+                contextText = "روشن (حصن) عنصر معماري دفاعي في القلاع التاريخية في دمشق واسكتلندا",
+                place = roshnFront
+            )
+        )
+        assertFalse(
+            "Foreign coordinates outside Saudi Arabia MUST be rejected",
+            com.example.engine.PlacePhotoEngine.isVerifiedSaudiArticle(
+                articleCoord = com.example.model.GeoPoint(55.92, -3.14),
+                contextText = "Craigmillar Castle",
+                place = roshnFront
+            )
+        )
+        assertFalse(
+            "Generic 'Front of house.jpg' must NOT match ROSHN Front",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Front of house.jpg", "", "ROSHN Front", "واجهة روشن", com.example.model.PlaceCategory.MALL
+            )
+        )
+
+        // 5. v6.2.0 update detection from v6.1.0
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(18, "6.1.0", 19, "6.2.0"))
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

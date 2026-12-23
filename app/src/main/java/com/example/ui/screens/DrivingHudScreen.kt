@@ -901,7 +901,7 @@ fun InlineDrivingHud(
                                 Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isAr) "فتح المسار في خرائط جوجل" else "Pair with Google Maps",
+                                    text = if (isAr) "خرائط جوجل (الحوادث والرادارات)" else "Google Maps (Crashes & Radars)",
                                     color = RoyalEmeraldDeep,
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.labelLarge

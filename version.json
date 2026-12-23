@@ -1,8 +1,8 @@
 {
-  "versionCode": 18,
-  "versionName": "6.1.0",
+  "versionCode": 19,
+  "versionName": "6.2.0",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "منع إظهار الازدحام الكاذب على الشوارع المحلية أو الوقوف القصير، إعادة توجيه ذكية للأمام بدون عكس الاتجاه مع مؤشر وصوت داخل بطاقة الدقائق السفلية، ربط مباشر مع خرائط جوجل بضغطة زر للازدحام والحوادث الحية، تنزيل خرائط حادة بدقة z16، وأنيميشن المربعات الأربعة لتحميل الخريطة.",
-  "notesEn": "Strict anti-false-traffic guard on local streets & short stops, forward-only rerouting with bottom-card indicator + chime, 1-tap Google Maps pairing for live crowdsourced traffic & accidents, crisp z14-16 offline downloads, and custom 4-square map loader."
+  "notesAr": "حصر رادارات ساهر على الطرق السريعة والشوارع الرئيسية فقط (منع كاميرات المراقبة المنزلية والأحياء)، ربط مباشر مع خرائط جوجل للحوادث والرادارات، إضافة واجهة روشن (واجهة الرياض) وأبرز الوجهات ودعم البحث عن أي عنوان، وتوثيق صور الوجهات من مواقعها الحقيقية داخل السعودية فقط.",
+  "notesEn": "Highway & major arterial Saher radars only (zero home CCTV or residential neighborhood false radars), Google Maps pairing for live crashes & radars, added ROSHN Front (Riyadh Front) & full typed Saudi address search across all 152 governorates, and strictly Saudi-anchored destination photos."
 }

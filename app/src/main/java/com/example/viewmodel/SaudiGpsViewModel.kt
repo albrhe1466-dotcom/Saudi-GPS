@@ -2601,6 +2601,43 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val driverRouteDist = cumDist[driverSnap.segmentIndex] +
                 GeoMath.distanceMeters(geom[driverSnap.segmentIndex], driverSnap.snappedPoint)
 
+            // Mark which route geometry segments belong to residential neighborhood streets
+            // so Saher highway radars NEVER bleed into neighborhoods or fire near home security cameras!
+            val segCount = geom.size - 1
+            val segmentIsResidential = BooleanArray(segCount)
+            if (route.steps.isNotEmpty()) {
+                val stepStartIndices = IntArray(route.steps.size)
+                var cursor = 0
+                for (sIdx in route.steps.indices) {
+                    val loc = route.steps[sIdx].location
+                    var bestIdx = cursor.coerceIn(0, geom.lastIndex)
+                    var bestDist = Double.MAX_VALUE
+                    for (g in cursor..geom.lastIndex) {
+                        val d = GeoMath.distanceMeters(geom[g], loc)
+                        if (d < bestDist) {
+                            bestDist = d
+                            bestIdx = g
+                        }
+                        if (d < 12.0 && g > cursor) break
+                    }
+                    stepStartIndices[sIdx] = bestIdx
+                    cursor = bestIdx
+                }
+                for (sIdx in route.steps.indices) {
+                    val step = route.steps[sIdx]
+                    if (step.maneuver == ManeuverType.ARRIVE) continue
+                    val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
+                    val to = if (sIdx + 1 < route.steps.size) {
+                        (stepStartIndices[sIdx + 1] - 1).coerceIn(from, segCount - 1)
+                    } else {
+                        segCount - 1
+                    }
+                    if (SaudiRoadGraph.isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)) {
+                        for (i in from..to) segmentIsResidential[i] = true
+                    }
+                }
+            }
+
             val results = mutableListOf<RouteBoundAlert>()
 
             fun evaluateCandidate(
@@ -2613,10 +2650,22 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 subtitleEn: String,
                 speedLimitKmh: Int? = null
             ) {
+                if (type == HazardType.SPEED_CAMERA && speedLimitKmh != null && speedLimitKmh < 60) return
                 // Fast bounding pre-check before polyline projection
                 if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 160.0) return
                 val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
-                if (alertSnap.distanceMeters > maxLateralMeters) return
+                val effectiveMaxLateral = if (type == HazardType.SPEED_CAMERA) {
+                    minOf(maxLateralMeters, 30.0)
+                } else {
+                    maxLateralMeters
+                }
+                if (alertSnap.distanceMeters > effectiveMaxLateral) return
+
+                // Speed/seatbelt/phone radars ONLY exist on highways & major arterials — NEVER residential neighborhoods!
+                if (type == HazardType.SPEED_CAMERA) {
+                    val segIdx = alertSnap.segmentIndex.coerceIn(0, segCount - 1)
+                    if (segmentIsResidential[segIdx]) return
+                }
 
                 val alertRouteDist = cumDist[alertSnap.segmentIndex] +
                     GeoMath.distanceMeters(geom[alertSnap.segmentIndex], alertSnap.snappedPoint)
