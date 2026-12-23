@@ -255,7 +255,7 @@ class HybridRoutingEngine : RoutingProvider {
                 val routes = runCatching {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "SaudiGPS/6.3.2 (Android)")
+                        .header("User-Agent", "SaudiGPS/6.3.4 (Android)")
                         .build()
                     httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use emptyList()

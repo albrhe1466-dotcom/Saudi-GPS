@@ -146,7 +146,7 @@ object SharedAddressResolver {
             }
         }
         if (exactPoint == null) {
-            GOOGLE_PATH_COORDS_REGEX.find(trimmed)?.let { m ->
+            GOOGLE_PATH_COORDS_REGEX.findAll(trimmed).lastOrNull()?.let { m ->
                 validPoint(m.groupValues[1], m.groupValues[2])?.let {
                     exactPoint = it
                     hasHighPriorityPin = true
@@ -242,7 +242,7 @@ object SharedAddressResolver {
         repeat(6) {
             val req = Request.Builder()
                 .url(currentUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SaudiGPS/6.3.2")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SaudiGPS/6.3.4")
                 .build()
             val hopResult = runCatching {
                 redirectClient.newCall(req).execute().use { resp ->

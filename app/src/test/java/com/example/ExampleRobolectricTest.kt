@@ -1562,9 +1562,9 @@ class ExampleRobolectricTest {
         )
         assertTrue("Smooth 18 km/h mild slowdown must downgrade HEAVY_RED to MILD_YELLOW", mildDowngraded.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
 
-        // 5. Older versions detect v6.3.2 update
-        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(19, "6.2.0", 20, "6.3.2"))
-        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(18, "6.1.0", 20, "6.3.2"))
+        // 5. Older versions detect v6.3.4 update
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(19, "6.2.0", 20, "6.3.4"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(18, "6.1.0", 20, "6.3.4"))
     }
 
     @Test

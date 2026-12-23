@@ -1,8 +1,8 @@
 {
-  "versionCode": 20,
-  "versionName": "6.3.2",
+  "versionCode": 22,
+  "versionName": "6.3.4",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "فتح العناوين وروابط الموقع المشاركة مباشرة مع بدء الملاحة تلقائياً إلى نفس العنوان بدقة (Google Maps وApple Maps وWaze والواتساب والعنوان الوطني)، كشف الحوادث والإغلاقات الحية مع زر طريق بديل فوري وتنبيه توقف مفاجئ، 345 كاميرا ساهر حقيقية مع تصفية الاتجاه، إعادة توجيه سريعة أقل من 2.8 ثانية، وتحديث ذكي لألوان الازدحام (أزرق/أصفر/أحمر) دون أصفر كاذب.",
-  "notesEn": "Open shared home/place addresses & map links straight into automatic turn-by-turn navigation to the exact pin (Google Maps, Apple Maps, Waze, WhatsApp, National Address), live crash/closure detection with 1-tap Avoid reroute & sudden-halt alert, 345 real physically mapped Saher cameras with direction filtering, sub-2.8s concurrent wrong-road rerouting, and dynamic Blue/Yellow/Red traffic clearing with zero false tight-road yellow."
+  "notesAr": "تحديث عاجل: تم إصلاح مشكلة الخطوط الصفراء الوهمية العشوائية التي كانت تظهر فجأة عند مناطق أعمال الطرق أو الحوادث، وإصلاح التوجيه الخاطئ عند مشاركة مسار. يرجى التحديث فوراً.",
+  "notesEn": "Urgent update: Completely fixed random floating yellow/traffic lines appearing around road closures, construction zones, and live accidents. Also fixed shared destination routing. Please update NOW."
 }

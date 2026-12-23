@@ -195,7 +195,7 @@ class LiveTrafficEngine {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "SaudiGPS/6.3.2 (Android Navigation)")
+            setRequestProperty("User-Agent", "SaudiGPS/6.3.4 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {
@@ -272,20 +272,6 @@ class LiveTrafficEngine {
                         note = noteText.take(80),
                         createdAtMillis = noteMs,
                         expiresAtMillis = maxOf(nowMs + 20L * 60_000L, noteMs + ttlMs)
-                    )
-                )
-                newSegments.add(
-                    TrafficSegment(
-                        id = "osm_note_$noteId",
-                        points = listOf(pt, GeoPoint(lat + 0.0009, lon + 0.0009)),
-                        level = if (hazardType == HazardType.CRASH || hazardType == HazardType.LANE_CLOSURE) {
-                            TrafficLevel.HEAVY
-                        } else {
-                            TrafficLevel.MODERATE
-                        },
-                        currentSpeedKmh = if (hazardType == HazardType.CRASH) 10 else 25,
-                        freeFlowSpeedKmh = 90,
-                        roadName = hazardType.labelEn
                     )
                 )
             }
@@ -373,16 +359,6 @@ class LiveTrafficEngine {
                         expiresAtMillis = nowMs + 45L * 60_000L
                     )
                 )
-                newSegments.add(
-                    TrafficSegment(
-                        id = "osm_work_$osmId",
-                        points = listOf(pt, GeoPoint(lat + 0.0012, lon + 0.0012)),
-                        level = TrafficLevel.MODERATE,
-                        currentSpeedKmh = 25,
-                        freeFlowSpeedKmh = 80,
-                        roadName = roadEn
-                    )
-                )
             } else if (barrier in setOf("block", "jersey_barrier", "roadblock", "debris") ||
                 (access == "no" && highway in setOf("motorway", "trunk", "primary", "secondary"))
             ) {
@@ -396,16 +372,6 @@ class LiveTrafficEngine {
                         roadLabel = roadAr,
                         createdAtMillis = nowMs,
                         expiresAtMillis = nowMs + 45L * 60_000L
-                    )
-                )
-                newSegments.add(
-                    TrafficSegment(
-                        id = "osm_blk_$osmId",
-                        points = listOf(pt, GeoPoint(lat + 0.0008, lon)),
-                        level = TrafficLevel.HEAVY,
-                        currentSpeedKmh = 10,
-                        freeFlowSpeedKmh = 80,
-                        roadName = roadEn
                     )
                 )
             } else if (tags.has("hazard")) {
