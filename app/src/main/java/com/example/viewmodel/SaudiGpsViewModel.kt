@@ -253,6 +253,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         checkForAppUpdate()
     }
 
+    private var dismissedUpdateVersionCode: Int = 0
+
     private fun checkForAppUpdate() {
         viewModelScope.launch {
             val online = _uiState.value.isDeviceOnline
@@ -261,7 +263,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentVersionName = com.example.BuildConfig.VERSION_NAME,
                 isOnline = online
             )
-            if (update != null) {
+            if (update != null && update.versionCode > dismissedUpdateVersionCode) {
                 _uiState.update { it.copy(availableUpdate = update) }
             }
         }
@@ -293,6 +295,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissUpdateDialog() {
+        _uiState.value.availableUpdate?.let {
+            dismissedUpdateVersionCode = it.versionCode
+        }
         _uiState.update { it.copy(availableUpdate = null) }
     }
 

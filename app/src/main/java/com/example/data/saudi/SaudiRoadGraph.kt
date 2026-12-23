@@ -1127,7 +1127,7 @@ object SaudiRoadGraph {
                         allowResidential = true
                     )
                 }
-                HazardType.SLOWDOWN, HazardType.CONSTRUCTION -> {
+                HazardType.SLOWDOWN -> {
                     promoteMetersAround(
                         anchorSeg = anchor,
                         upstreamMeters = 340.0,
@@ -1136,6 +1136,7 @@ object SaudiRoadGraph {
                         allowResidential = true
                     )
                 }
+                HazardType.CONSTRUCTION -> Unit
                 HazardType.SPEED_CAMERA -> Unit
             }
         }
