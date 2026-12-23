@@ -215,6 +215,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private var hasCenteredOnFirstGpsFix = false
     private var consecutiveWrongWayTicks = 0
     private var consecutiveTrafficSlowTicks = 0
+    private var recentPeakHighwaySpeedKmh: Float = 0f
+    @Volatile private var liveClearHorizonSegIdx: Int = -1
+    private var lastConsumedExternalIntentSignature: String? = null
     private val announcedRadarIds = mutableSetOf<String>()
 
     private var lastAppliedRealisticMode: Boolean? = null
@@ -260,6 +263,31 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             )
             if (update != null) {
                 _uiState.update { it.copy(availableUpdate = update) }
+            }
+        }
+    }
+
+    fun checkForAppUpdateManual() {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val isAr = state.settings.language == AppLanguage.ARABIC
+            val online = state.isDeviceOnline
+            if (!online) {
+                showSnackbar(if (isAr) "اتصل بالإنترنت للتحقق من التحديثات" else "Connect to the internet to check for updates")
+                return@launch
+            }
+            val update = AppUpdateChecker.checkForUpdate(
+                currentVersionCode = com.example.BuildConfig.VERSION_CODE,
+                currentVersionName = com.example.BuildConfig.VERSION_NAME,
+                isOnline = true
+            )
+            if (update != null) {
+                _uiState.update { it.copy(availableUpdate = update) }
+            } else {
+                showSnackbar(
+                    if (isAr) "أنت تستخدم أحدث إصدار بالفعل (v${com.example.BuildConfig.VERSION_NAME})"
+                    else "You are already on the latest version (v${com.example.BuildConfig.VERSION_NAME})"
+                )
             }
         }
     }
@@ -334,7 +362,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         onRouteAlerts = session?.onRouteAlerts.orEmpty(),
                         savedPlaces = state.savedPlaces.map { it.toDomain() },
                         liveNeighborhoodPois = state.liveNeighborhoodPois.take(40),
-                        communityReports = state.communityReports,
+                        communityReports = state.allRoadReports,
                         realisticModeEnabled = state.settings.realisticModeEnabled
                     )
                 )
@@ -1244,12 +1272,20 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     }
                     val updatedSession = s.activeSession?.let { sess ->
                         if (sess.activeRoute.id == routeId || updatedCalc.any { it.id == sess.activeRoute.id }) {
+                            val reEnriched = enrichRouteWithLiveTraffic(sess.activeRoute, allReports)
+                            val preservedRoute = preserveLiveClearedTraffic(
+                                route = reEnriched,
+                                previousSpans = sess.activeRoute.trafficSpans,
+                                clearHorizonSegIdx = liveClearHorizonSegIdx,
+                                reports = allReports
+                            )
                             sess.copy(
-                                activeRoute = enrichRouteWithLiveTraffic(sess.activeRoute, allReports),
+                                activeRoute = preservedRoute,
                                 alternatives = updatedCalc.ifEmpty { sess.alternatives },
                                 onRouteAlerts = refreshedAlerts ?: sess.onRouteAlerts,
-                                activeRoadAlert = refreshedAlerts?.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
-                                    ?: sess.activeRoadAlert
+                                activeRoadAlert = refreshedAlerts?.firstOrNull {
+                                    it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+                                }?.toProximityAlert() ?: sess.activeRoadAlert
                             )
                         } else {
                             sess
@@ -1317,6 +1353,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         announcedRadarIds.clear()
         consecutiveWrongWayTicks = 0
         consecutiveTrafficSlowTicks = 0
+        recentPeakHighwaySpeedKmh = 0f
+        liveClearHorizonSegIdx = -1
 
         val navLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
         val startZoom = if (route.transportMode == TransportMode.WALKING) 17.8 else 17.4
@@ -1385,7 +1423,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     val live = s.activeSession ?: return@update s
                     s.copy(
                         activeSession = live.copy(
-                            activeRoadAlert = initialOnRouteAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert(),
+                            activeRoadAlert = initialOnRouteAlerts.firstOrNull {
+                                it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+                            }?.toProximityAlert(),
                             onRouteAlerts = initialOnRouteAlerts,
                             cachedHeadingDeg = refinedHeading
                         )
@@ -1427,6 +1467,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         announcedRadarIds.clear()
         consecutiveWrongWayTicks = 0
         consecutiveTrafficSlowTicks = 0
+        recentPeakHighwaySpeedKmh = 0f
+        liveClearHorizonSegIdx = -1
         locationEngine.setActiveNavigationMode(false)
         locationEngine.updateMapMatchingContext(emptyList(), _uiState.value.settings.mapMatchingEnabled)
         val realistic = _uiState.value.settings.realisticModeEnabled
@@ -1566,30 +1608,126 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        val data = intent.data
-        val rawQuery = intent.getStringExtra("voice_destination")
-            ?: data?.getQueryParameter("q")
-            ?: data?.schemeSpecificPart?.substringAfter("q=", "")
-            ?: ""
+        val signature = listOfNotNull(
+            intent.action,
+            intent.dataString,
+            intent.getStringExtra(Intent.EXTRA_TEXT),
+            intent.getStringExtra("voice_destination")
+        ).joinToString("|").trim()
+        if (signature.isBlank() || signature == lastConsumedExternalIntentSignature) return
+        lastConsumedExternalIntentSignature = signature
 
-        val cleanedQuery = rawQuery.trim()
-        if (cleanedQuery.isNotBlank()) {
-            val matches = searchEngine.searchOffline(cleanedQuery, null)
-            val destination = matches.firstOrNull()
+        val stateSnapshot = _uiState.value
+        val isAr = stateSnapshot.settings.language == AppLanguage.ARABIC
+        val hasShareOrLinkPayload = intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_VIEW ||
+            intent.action == "android.media.action.MEDIA_PLAY_FROM_SEARCH" ||
+            !intent.getStringExtra("voice_destination").isNullOrBlank() ||
+            !intent.getStringExtra(Intent.EXTRA_TEXT).isNullOrBlank() ||
+            intent.data != null
+        if (!hasShareOrLinkPayload) return
+
+        navigateToSection(MainSection.MAP)
+        showSnackbar(
+            if (isAr) "جاري فتح العنوان المشارك وبدء الملاحة…"
+            else "Opening shared address & starting route…"
+        )
+        viewModelScope.launch {
+            val destination = SharedAddressResolver.resolveIntentToDestination(
+                intent = intent,
+                searchEngine = searchEngine,
+                language = _uiState.value.settings.language,
+                isOnline = _uiState.value.isEffectivelyOnline,
+                biasLocation = _uiState.value.effectiveOriginPoint
+            )
             if (destination != null) {
-                planRouteTo(destination, switchToMap = true)
-                return
+                navigateImmediatelyToDestination(destination)
+            } else {
+                val fallbackText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    ?: intent.getStringExtra("voice_destination")
+                    ?: intent.data?.getQueryParameter("q")
+                    ?: ""
+                if (fallbackText.isNotBlank()) {
+                    updateSearchQuery(fallbackText.take(80))
+                }
+                showSnackbar(
+                    if (isAr) "تعذر تحديد العنوان بدقة — ابحث عنه أو حدّده على الخريطة"
+                    else "Could not pinpoint the shared address — search or tap on the map"
+                )
             }
         }
+    }
 
-        // Handle direct geo:lat,lon coordinates
-        if (data?.scheme == "geo") {
-            val coords = data.schemeSpecificPart.substringBefore("?").split(",")
-            val lat = coords.getOrNull(0)?.toDoubleOrNull()
-            val lon = coords.getOrNull(1)?.toDoubleOrNull()
-            if (lat != null && lon != null && GeoMath.isInsideSaudiArabia(GeoPoint(lat, lon))) {
-                dropPinAt(GeoPoint(lat, lon))
-                _uiState.value.selectedPlace?.let { planRouteTo(it, switchToMap = true) }
+    /**
+     * Plans a route to the exact shared address / deep-link destination and starts turn-by-turn
+     * navigation automatically as soon as the route is ready.
+     */
+    fun navigateImmediatelyToDestination(destination: SaudiPlace) {
+        val state = _uiState.value
+        val liveGps = state.gpsTelemetry.displayLocation
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        val originPoint: GeoPoint
+        val originLabel: String
+        when {
+            state.customStartPoint != null -> {
+                originPoint = state.customStartPoint.location
+                originLabel = state.customStartPoint.displayName(state.settings.language)
+            }
+            liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) -> {
+                originPoint = liveGps
+                originLabel = if (isAr) "موقعي الحالي" else "Current GPS"
+            }
+            else -> {
+                val cam = _cameraState.value.center
+                val distFromCam = GeoMath.distanceMeters(cam, destination.location)
+                originPoint = if (distFromCam < 120.0) {
+                    GeoPoint(destination.location.latitude - 0.008, destination.location.longitude - 0.008)
+                } else {
+                    cam
+                }
+                originLabel = if (isAr) "موقع الخريطة" else "Map View Center"
+            }
+        }
+        _uiState.update {
+            it.copy(
+                destinationPlace = destination,
+                selectedPlace = destination,
+                activePoiCategoryFilter = null,
+                currentSection = MainSection.MAP,
+                isCalculatingRoute = true,
+                routeError = null
+            )
+        }
+        loadPhotosForPlace(destination)
+        viewModelScope.launch {
+            try {
+                val rawRoutes = routingEngine.calculateRoutes(
+                    origin = originPoint,
+                    originName = originLabel,
+                    destination = destination,
+                    options = state.routeOptions,
+                    allowOnline = state.isEffectivelyOnline,
+                    driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees
+                )
+                val initialReports = _uiState.value.communityReports + trafficEngine.liveRoadReports.value
+                val routes = rawRoutes.map { enrichRouteWithLiveTraffic(it, initialReports) }
+                _uiState.update {
+                    it.copy(
+                        calculatedRoutes = routes,
+                        selectedRouteIndex = 0,
+                        isCalculatingRoute = false
+                    )
+                }
+                if (routes.isNotEmpty()) {
+                    startNavigation()
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isCalculatingRoute = false,
+                        routeError = e.localizedMessage ?: "Unable to calculate route"
+                    )
+                }
             }
         }
     }
@@ -1707,24 +1845,57 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     consecutiveWrongWayTicks = nextWrongWayTicks
                 )
 
+                val curStep = route.steps.getOrNull(stepIdx)
+                val isMajorCorridor = curStep != null &&
+                    !SaudiRoadGraph.isLocalResidentialRoad(curStep.roadNameEn, curStep.roadNameAr, curStep.distanceMeters)
                 val nextSlowTrafficTicks = when {
-                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..22f ->
+                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..24f ->
                         consecutiveTrafficSlowTicks + 1
-                    speedKmh >= 38f -> 0
+                    speedKmh >= 28f -> 0
                     else -> consecutiveTrafficSlowTicks
+                }
+                if (!isWalking && route.transportMode == TransportMode.DRIVING && rawSnap != null && speedKmh >= 28f) {
+                    liveClearHorizonSegIdx = maxOf(liveClearHorizonSegIdx, rawSnap.segmentIndex + 24)
                 }
                 val liveTrafficSpans = if (!isWalking && route.transportMode == TransportMode.DRIVING && rawSnap != null) {
                     SaudiRoadGraph.applyLiveGpsTrafficProbe(
                         geometry = route.geometry,
                         currentSpans = route.trafficSpans,
-                        currentStep = route.steps.getOrNull(stepIdx),
+                        currentStep = curStep,
                         snappedSegmentIndex = rawSnap.segmentIndex,
                         realGpsSpeedKmh = speedKmh,
-                        consecutiveSlowTicks = nextSlowTrafficTicks
+                        consecutiveSlowTicks = nextSlowTrafficTicks,
+                        distanceToNextStepMeters = distToStep
                     )
                 } else {
                     route.trafficSpans
                 }
+
+                // Sudden highway-halt / possible crash-ahead anomaly detection
+                if (!isWalking && route.transportMode == TransportMode.DRIVING && isMajorCorridor && speedKmh >= 55f) {
+                    recentPeakHighwaySpeedKmh = maxOf(recentPeakHighwaySpeedKmh, speedKmh)
+                }
+                val suddenHaltAlert: ProximityRoadAlert? = if (
+                    !isWalking &&
+                    route.transportMode == TransportMode.DRIVING &&
+                    isMajorCorridor &&
+                    curStep != null &&
+                    recentPeakHighwaySpeedKmh >= 55f &&
+                    speedKmh in 0.1f..9.5f &&
+                    nextSlowTrafficTicks >= 8 &&
+                    distToStep > 300.0
+                ) {
+                    ProximityRoadAlert(
+                        id = "halt_${(rawSnap?.segmentIndex ?: 0) / 8}",
+                        type = HazardType.SLOWDOWN,
+                        distanceMeters = 150.0,
+                        titleAr = "توقف مفاجئ — احتمال حادث أمامك",
+                        titleEn = "Sudden Halt — Possible Crash Ahead",
+                        subtitleAr = curStep.roadNameAr,
+                        subtitleEn = curStep.roadNameEn,
+                        location = rawPos
+                    )
+                } else null
 
                 val onRouteAlerts = computeOnRouteAlerts(
                     route = route,
@@ -1735,7 +1906,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     maxLateralMeters = 45.0,
                     speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
-                val nearbyAlert = onRouteAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
+                val nearbyAlert = onRouteAlerts.firstOrNull {
+                    it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+                }?.toProximityAlert() ?: suddenHaltAlert
                 NavProgressSnapshot(
                     stepIdx = stepIdx,
                     remDist = remDist,
@@ -1793,9 +1966,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
             if (computed.offRoute && state.settings.autoRerouteEnabled) {
                 val now = System.currentTimeMillis()
-                if (now - lastAutoRerouteMillis > 3_000L && rerouteJob?.isActive != true) {
+                if (now - lastAutoRerouteMillis > 2_000L && rerouteJob?.isActive != true) {
                     lastAutoRerouteMillis = now
-                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = true, isManual = false)
+                    // Always pass rawPos (not map-matched!) and fastest route from the road the driver actually entered!
+                    triggerReroute(rawPos, route.destination, preferAlternateIfAvailable = false, isManual = false)
                 }
             }
 
@@ -1928,6 +2102,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         rerouteJob?.cancel()
         consecutiveWrongWayTicks = 0
         consecutiveTrafficSlowTicks = 0
+        recentPeakHighwaySpeedKmh = 0f
+        liveClearHorizonSegIdx = -1
         rerouteJob = viewModelScope.launch {
             val state = _uiState.value
             val session = state.activeSession ?: return@launch
@@ -2501,13 +2677,75 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             isWalking: Boolean,
             consecutiveWrongWayTicks: Int
         ): Boolean {
-            val lateralLimit = if (isWalking) 18.0 else 22.0
+            val lateralLimit = if (isWalking) 14.0 else 18.0
             if (snapDistanceMeters > lateralLimit) return true
             if (isWalking) return false
-            if (snapDistanceMeters > 14.0 && headingDiffDeg > 55f) return true
-            if (speedKmh >= 8f && headingDiffDeg > 115f && consecutiveWrongWayTicks >= 2) return true
-            if (speedKmh >= 15f && headingDiffDeg > 135f) return true
+            // Fast wrong-fork / wrong-turn detection when exiting onto a side street or ramp
+            if (snapDistanceMeters > 10.0 && headingDiffDeg > 42f && speedKmh >= 10f) return true
+            if (snapDistanceMeters > 13.0 && headingDiffDeg > 52f) return true
+            if (speedKmh >= 18f && headingDiffDeg > 115f) return true
+            if (speedKmh >= 8f && headingDiffDeg > 112f && consecutiveWrongWayTicks >= 2) return true
             return false
+        }
+
+        internal fun alertTriggerRadiusMeters(type: HazardType): Double = when (type) {
+            HazardType.CRASH, HazardType.LANE_CLOSURE -> 1_200.0
+            HazardType.CONSTRUCTION, HazardType.SLOWDOWN -> 850.0
+            HazardType.SPEED_CAMERA -> 650.0
+        }
+
+        internal fun preserveLiveClearedTraffic(
+            route: NavigationRoute,
+            previousSpans: List<RouteTrafficSpan>,
+            clearHorizonSegIdx: Int,
+            reports: List<CommunityReport>
+        ): NavigationRoute {
+            if (clearHorizonSegIdx < 0 || route.geometry.size < 2 || previousSpans.isEmpty()) return route
+            val lastSeg = route.geometry.size - 2
+            val cap = clearHorizonSegIdx.coerceAtMost(lastSeg)
+            val prevArr = Array(route.geometry.size - 1) { RouteLaneCondition.CLEAR_BLUE }
+            for (span in previousSpans) {
+                val s = span.startIndex.coerceIn(0, lastSeg)
+                val e = (span.endIndex - 1).coerceIn(s, lastSeg)
+                for (i in s..e) prevArr[i] = span.condition
+            }
+            val newArr = Array(route.geometry.size - 1) { RouteLaneCondition.CLEAR_BLUE }
+            for (span in route.trafficSpans) {
+                val s = span.startIndex.coerceIn(0, lastSeg)
+                val e = (span.endIndex - 1).coerceIn(s, lastSeg)
+                for (i in s..e) newArr[i] = span.condition
+            }
+            val now = System.currentTimeMillis()
+            val severeIncidentSegs = HashSet<Int>()
+            for (r in reports) {
+                if (r.isExpired(now) || (r.type != HazardType.CRASH && r.type != HazardType.LANE_CLOSURE)) continue
+                val snap = GeoMath.snapToPolyline(GeoPoint(r.latitude, r.longitude), route.geometry) ?: continue
+                if (snap.distanceMeters <= 85.0) {
+                    for (k in (snap.segmentIndex - 2)..(snap.segmentIndex + 2)) {
+                        severeIncidentSegs.add(k.coerceIn(0, lastSeg))
+                    }
+                }
+            }
+            var changed = false
+            for (i in 0..cap) {
+                if (prevArr[i] == RouteLaneCondition.CLEAR_BLUE && newArr[i] != RouteLaneCondition.CLEAR_BLUE && i !in severeIncidentSegs) {
+                    newArr[i] = RouteLaneCondition.CLEAR_BLUE
+                    changed = true
+                }
+            }
+            if (!changed) return route
+            val rebuilt = mutableListOf<RouteTrafficSpan>()
+            var spanStart = 0
+            var curCond = newArr[0]
+            for (i in 1 until newArr.size) {
+                if (newArr[i] != curCond) {
+                    rebuilt.add(RouteTrafficSpan(spanStart, i, curCond))
+                    spanStart = i
+                    curCond = newArr[i]
+                }
+            }
+            rebuilt.add(RouteTrafficSpan(spanStart, route.geometry.size - 1, curCond))
+            return route.copy(trafficSpans = rebuilt)
         }
 
         /**
@@ -2648,16 +2886,17 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 titleEn: String,
                 subtitleAr: String,
                 subtitleEn: String,
-                speedLimitKmh: Int? = null
+                speedLimitKmh: Int? = null,
+                cameraDirectionDeg: Float? = null
             ) {
                 if (type == HazardType.SPEED_CAMERA && speedLimitKmh != null && speedLimitKmh < 60) return
                 // Fast bounding pre-check before polyline projection
-                if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 160.0) return
+                if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 220.0) return
                 val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
                 val effectiveMaxLateral = if (type == HazardType.SPEED_CAMERA) {
                     minOf(maxLateralMeters, 30.0)
                 } else {
-                    maxLateralMeters
+                    if (maxLateralMeters >= 45.0) maxOf(maxLateralMeters, 85.0) else maxLateralMeters
                 }
                 if (alertSnap.distanceMeters > effectiveMaxLateral) return
 
@@ -2665,12 +2904,21 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 if (type == HazardType.SPEED_CAMERA) {
                     val segIdx = alertSnap.segmentIndex.coerceIn(0, segCount - 1)
                     if (segmentIsResidential[segIdx]) return
+                    // Reject perpendicular cross-street cameras facing 58°..122° across the highway
+                    if (cameraDirectionDeg != null) {
+                        val segBearing = GeoMath.bearingDegrees(
+                            geom[segIdx],
+                            geom[(segIdx + 1).coerceAtMost(geom.lastIndex)]
+                        )
+                        val absDiff = kotlin.math.abs(GeoMath.normalizeAngleDiff(segBearing, cameraDirectionDeg))
+                        if (absDiff in 58f..122f) return
+                    }
                 }
 
                 val alertRouteDist = cumDist[alertSnap.segmentIndex] +
                     GeoMath.distanceMeters(geom[alertSnap.segmentIndex], alertSnap.snappedPoint)
                 val forwardDist = alertRouteDist - driverRouteDist
-                // Strictly ahead within 0..600m (tiny -15m grace while passing directly under camera)
+                // Strictly ahead within 0..maxForwardMeters (tiny -15m grace while passing directly under camera)
                 if (forwardDist < -15.0 || forwardDist > maxForwardMeters) return
 
                 results.add(
@@ -2696,7 +2944,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     titleEn = "Speed Camera • ${cam.speedLimitKmh} km/h",
                     subtitleAr = cam.roadAr,
                     subtitleEn = cam.roadEn,
-                    speedLimitKmh = cam.speedLimitKmh
+                    speedLimitKmh = cam.speedLimitKmh,
+                    cameraDirectionDeg = cam.directionDeg
                 )
             }
 
@@ -2714,7 +2963,18 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            return results.sortedBy { it.forwardDistanceMeters }
+            // Sort by distance ahead and deduplicate multi-node camera clusters within 85m on the same gantry
+            val sorted = results.sortedBy { it.forwardDistanceMeters }
+            val deduped = ArrayList<RouteBoundAlert>(sorted.size)
+            var lastCamDist = -1000.0
+            for (alert in sorted) {
+                if (alert.type == HazardType.SPEED_CAMERA) {
+                    if (alert.forwardDistanceMeters - lastCamDist < 85.0) continue
+                    lastCamDist = alert.forwardDistanceMeters
+                }
+                deduped.add(alert)
+            }
+            return deduped
         }
     }
 }

@@ -297,7 +297,8 @@ data class SaudiSpeedCamera(
     val roadAr: String,
     val roadEn: String,
     val speedLimitKmh: Int,
-    val location: GeoPoint
+    val location: GeoPoint,
+    val directionDeg: Float? = null
 )
 
 data class ProximityRoadAlert(

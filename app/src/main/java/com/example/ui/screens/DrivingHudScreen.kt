@@ -391,13 +391,13 @@ fun InlineDrivingHud(
                             shadowElevation = 10.dp,
                             modifier = Modifier
                                 .wrapContentWidth()
-                                .widthIn(max = 310.dp)
+                                .widthIn(max = 356.dp)
                                 .testTag("hud_proximity_alert_banner")
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 7.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                                modifier = Modifier.padding(start = 7.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
                                     color = badgeColor,
@@ -415,7 +415,7 @@ fun InlineDrivingHud(
                                         )
                                     }
                                 }
-                                Column {
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
                                         text = shortTitle,
                                         style = MaterialTheme.typography.titleSmall,
@@ -451,8 +451,25 @@ fun InlineDrivingHud(
                                         style = MaterialTheme.typography.labelLarge,
                                         color = badgeColor,
                                         fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
+                                }
+                                if (alert.type != HazardType.SPEED_CAMERA) {
+                                    Surface(
+                                        color = badgeColor,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .clickable { onRerouteNow() }
+                                            .testTag("hud_alert_avoid_reroute_button")
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "طريق بديل" else "Avoid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavWhite,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1417,6 +1417,157 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `v6_3_2 shared address auto-nav, real OSM cameras, directional & crash detection, fast reroute, and dynamic traffic`() {
+        // 1. Shared Address & Map Link Parsing (exact !3d!4d pin over @viewport, WhatsApp short URL, DMS, Apple/Waze/geo/National Address)
+        val gmapsUrl = "https://www.google.com/maps/place/ROSHN+Front/@24.8000,46.6500,15z/data=!3m1!4b1!4m6!3m5!1s0x0!8m2!3d24.841430!4d46.733354"
+        val gmapsParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri(gmapsUrl)
+        assertNotNull(gmapsParsed)
+        assertEquals(24.841430, gmapsParsed!!.exactPoint!!.latitude, 0.0001)
+        assertEquals(46.733354, gmapsParsed.exactPoint.longitude, 0.0001)
+
+        val whatsappParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri(
+            "تعال هذا موقع البيت\nhttps://maps.app.goo.gl/xyz123"
+        )
+        assertNotNull(whatsappParsed)
+        assertEquals("https://maps.app.goo.gl/xyz123", whatsappParsed!!.shortUrlToExpand)
+        assertEquals("تعال هذا موقع البيت", whatsappParsed.label)
+
+        val dmsParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("24°50'29.1\"N 46°40'48.0\"E")
+        assertNotNull(dmsParsed)
+        assertEquals(24.841417, dmsParsed!!.exactPoint!!.latitude, 0.0005)
+        assertEquals(46.680000, dmsParsed.exactPoint!!.longitude, 0.0005)
+
+        val appleParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("https://maps.apple.com/?ll=24.7113,46.6744&q=Home")
+        assertEquals(24.7113, appleParsed!!.exactPoint!!.latitude, 0.0001)
+        assertEquals("Home", appleParsed.label)
+
+        val wazeParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("https://waze.com/ul?ll=21.5433,39.1728&navigate=yes")
+        assertEquals(21.5433, wazeParsed!!.exactPoint!!.latitude, 0.0001)
+
+        val geoParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("geo:24.8300,46.6748?q=24.8300,46.6748(Villa)")
+        assertEquals(24.8300, geoParsed!!.exactPoint!!.latitude, 0.0001)
+        assertEquals("Villa", geoParsed.label)
+
+        val addrParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("7234 Anas Ibn Malik Rd, Al Narjis, Riyadh 13323")
+        assertEquals("7234 Anas Ibn Malik Rd, Al Narjis, Riyadh 13323", addrParsed!!.addressQuery)
+
+        val shortCodeParsed = com.example.engine.SharedAddressResolver.parseSharedTextOrUri("RRSH1341")
+        assertEquals("RRSH1341", shortCodeParsed!!.addressQuery)
+
+        // 2. Real OSM Saher cameras (>= 300), perpendicular rejection, 85m cluster dedupe & 85m/1200m crash detection
+        val allCams = com.example.data.saudi.SaudiAtlasData.knownSpeedCameras
+        assertTrue("Expected >= 300 real physically mapped Saudi Saher cameras, got ${allCams.size}", allCams.size >= 300)
+
+        val northGeom = listOf(
+            com.example.model.GeoPoint(24.7000, 46.6700),
+            com.example.model.GeoPoint(24.7150, 46.6700) // ~1.67 km straight north (bearing 0°)
+        )
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val hwyRoute = com.example.model.NavigationRoute(
+            id = "v632_hwy",
+            originName = "Start",
+            destination = dest,
+            geometry = northGeom,
+            steps = listOf(
+                com.example.model.RouteStep("Head north", "اتجه شمالاً", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.DEPART, 1670.0, 60.0, northGeom.first()),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, northGeom.last())
+            ),
+            totalDistanceMeters = 1670.0,
+            totalDurationSeconds = 60.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val perpCam = com.example.model.SaudiSpeedCamera("perp", "متقاطع", "Cross St", 100, com.example.model.GeoPoint(24.7040, 46.6700), directionDeg = 90f)
+        val alignedCam1 = com.example.model.SaudiSpeedCamera("aln1", "الملك فهد", "King Fahd Rd", 100, com.example.model.GeoPoint(24.7040, 46.6700), directionDeg = 0f)
+        val alignedCam2 = com.example.model.SaudiSpeedCamera("aln2", "الملك فهد", "King Fahd Rd", 100, com.example.model.GeoPoint(24.70418, 46.6700), directionDeg = 180f) // ~20m away
+        val camAlerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = hwyRoute,
+            currentLocation = northGeom.first(),
+            maxForwardMeters = 2_000.0,
+            maxLateralMeters = 45.0,
+            speedCameras = listOf(perpCam, alignedCam1, alignedCam2)
+        )
+        assertEquals("Perpendicular camera must be rejected and 20m cluster deduplicated to 1 alert", 1, camAlerts.size)
+        assertEquals("aln1", camAlerts.first().id)
+
+        // Crash 70m laterally off highway centerline & ~1,050m ahead MUST be detected & trigger within 1,200m
+        val now = System.currentTimeMillis()
+        val crashReport = com.example.model.CommunityReport(
+            id = 777L,
+            type = com.example.model.HazardType.CRASH,
+            latitude = 24.7094,
+            longitude = 46.6707, // ~70m east of centerline, ~1050m ahead
+            roadLabel = "طريق الملك فهد",
+            note = "Real crash test",
+            createdAtMillis = now,
+            expiresAtMillis = now + 60 * 60_000L
+        )
+        val crashAlerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = hwyRoute,
+            currentLocation = northGeom.first(),
+            reports = listOf(crashReport),
+            maxForwardMeters = 5_000.0,
+            maxLateralMeters = 45.0,
+            speedCameras = emptyList()
+        )
+        assertEquals("Highway crash 70m laterally off centerline must be detected", 1, crashAlerts.size)
+        assertTrue(
+            "Crash alert must trigger inside 1,200m warning window",
+            crashAlerts.first().forwardDistanceMeters <= com.example.viewmodel.SaudiGpsViewModel.alertTriggerRadiusMeters(com.example.model.HazardType.CRASH)
+        )
+        assertEquals(
+            com.example.model.HazardType.CRASH,
+            com.example.engine.LiveTrafficEngine.classifyLiveIncidentText("حادث مروري على طريق الملك فهد")
+        )
+        assertEquals(
+            com.example.model.HazardType.CRASH,
+            com.example.engine.LiveTrafficEngine.classifyLiveIncidentText("Road closed due to collision")
+        )
+        assertEquals(90f, com.example.engine.LiveTrafficEngine.parseCameraDirectionDeg("E")!!, 0.01f)
+        assertNull(com.example.engine.LiveTrafficEngine.parseCameraDirectionDeg("both"))
+
+        // 3. Fast wrong-road divergence detection
+        assertTrue(
+            com.example.viewmodel.SaudiGpsViewModel.isOffRouteOrWrongWay(
+                snapDistanceMeters = 11.5, headingDiffDeg = 48f, speedKmh = 25f, isWalking = false, consecutiveWrongWayTicks = 0
+            )
+        )
+        assertTrue(
+            com.example.viewmodel.SaudiGpsViewModel.isOffRouteOrWrongWay(
+                snapDistanceMeters = 19.0, headingDiffDeg = 10f, speedKmh = 30f, isWalking = false, consecutiveWrongWayTicks = 0
+            )
+        )
+
+        // 4. Dynamic Blue/Yellow/Red traffic adaptation & tight-road false-yellow guard
+        val tightGeom = (0..5).map { i -> com.example.model.GeoPoint(24.8000 + i * 0.0006, 46.6600) }
+        val tightSteps = listOf(
+            com.example.model.RouteStep("Head", "انطلق", "Al Qaryatain Street", "شارع القريتين", com.example.model.ManeuverType.DEPART, 320.0, 34.0, tightGeom.first()),
+            com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, tightGeom.last())
+        )
+        val tightSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(tightGeom, tightSteps, emptyList(), hourOfDay = 18)
+        assertTrue("Tight non-arterial street (~33.8 km/h) must stay CLEAR_BLUE", tightSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
+        val probeGeom = (0..10).map { i -> com.example.model.GeoPoint(24.7100 + i * 0.0009, 46.6700) }
+        val probeStep = com.example.model.RouteStep("Drive", "استمر", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.STRAIGHT, 900.0, 50.0, probeGeom.first())
+        val redInput = listOf(com.example.model.RouteTrafficSpan(0, probeGeom.lastIndex, com.example.model.RouteLaneCondition.HEAVY_RED))
+        val blueCleared = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = probeGeom, currentSpans = redInput, currentStep = probeStep,
+            snappedSegmentIndex = 1, realGpsSpeedKmh = 36f, consecutiveSlowTicks = 0, distanceToNextStepMeters = 300.0
+        )
+        assertTrue("Cruising at 36 km/h must immediately clear road ahead to CLEAR_BLUE", blueCleared.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+        val mildDowngraded = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = probeGeom, currentSpans = redInput, currentStep = probeStep,
+            snappedSegmentIndex = 1, realGpsSpeedKmh = 18f, consecutiveSlowTicks = 7, distanceToNextStepMeters = 300.0
+        )
+        assertTrue("Smooth 18 km/h mild slowdown must downgrade HEAVY_RED to MILD_YELLOW", mildDowngraded.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+
+        // 5. Older versions detect v6.3.2 update
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(19, "6.2.0", 20, "6.3.2"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(18, "6.1.0", 20, "6.3.2"))
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

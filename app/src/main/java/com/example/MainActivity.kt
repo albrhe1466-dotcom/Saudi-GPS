@@ -497,7 +497,8 @@ fun SaudiGpsRootApp(
                                 onSetMapMatching = viewModel::setMapMatching,
                                 onSetForceOffline = viewModel::setForceOffline,
                                 onClearTileCache = viewModel::clearTileCache,
-                                onRequestLocationPermission = requestLocationPermission
+                                onRequestLocationPermission = requestLocationPermission,
+                                onCheckForUpdate = viewModel::checkForAppUpdateManual
                             )
                         }
                     }

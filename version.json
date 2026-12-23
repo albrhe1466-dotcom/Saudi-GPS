@@ -1,8 +1,8 @@
 {
-  "versionCode": 19,
-  "versionName": "6.2.0",
+  "versionCode": 20,
+  "versionName": "6.3.2",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "حصر رادارات ساهر على الطرق السريعة والشوارع الرئيسية فقط (منع كاميرات المراقبة المنزلية والأحياء)، ربط مباشر مع خرائط جوجل للحوادث والرادارات، إضافة واجهة روشن (واجهة الرياض) وأبرز الوجهات ودعم البحث عن أي عنوان، وتوثيق صور الوجهات من مواقعها الحقيقية داخل السعودية فقط.",
-  "notesEn": "Highway & major arterial Saher radars only (zero home CCTV or residential neighborhood false radars), Google Maps pairing for live crashes & radars, added ROSHN Front (Riyadh Front) & full typed Saudi address search across all 152 governorates, and strictly Saudi-anchored destination photos."
+  "notesAr": "فتح العناوين وروابط الموقع المشاركة مباشرة مع بدء الملاحة تلقائياً إلى نفس العنوان بدقة (Google Maps وApple Maps وWaze والواتساب والعنوان الوطني)، كشف الحوادث والإغلاقات الحية مع زر طريق بديل فوري وتنبيه توقف مفاجئ، 345 كاميرا ساهر حقيقية مع تصفية الاتجاه، إعادة توجيه سريعة أقل من 2.8 ثانية، وتحديث ذكي لألوان الازدحام (أزرق/أصفر/أحمر) دون أصفر كاذب.",
+  "notesEn": "Open shared home/place addresses & map links straight into automatic turn-by-turn navigation to the exact pin (Google Maps, Apple Maps, Waze, WhatsApp, National Address), live crash/closure detection with 1-tap Avoid reroute & sudden-halt alert, 345 real physically mapped Saher cameras with direction filtering, sub-2.8s concurrent wrong-road rerouting, and dynamic Blue/Yellow/Red traffic clearing with zero false tight-road yellow."
 }

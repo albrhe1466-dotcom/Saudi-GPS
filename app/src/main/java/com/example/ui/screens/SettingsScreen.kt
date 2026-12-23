@@ -46,6 +46,7 @@ fun SettingsScreen(
     onSetForceOffline: (Boolean) -> Unit,
     onClearTileCache: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onCheckForUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = uiState.settings.language == AppLanguage.ARABIC
@@ -96,11 +97,32 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.2.0" else "Settings & GPS Diagnostics • Version 6.2.0",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.3.2" else "Settings & GPS Diagnostics • Version 6.3.2",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("settings_check_update_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = if (isAr) "التحقق من التحديث" else "Check for update",
+                            tint = RoyalEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAr) "تحديث" else "Update",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoyalEmeraldDeep,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }

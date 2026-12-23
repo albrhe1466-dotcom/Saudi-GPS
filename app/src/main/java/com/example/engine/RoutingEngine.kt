@@ -7,8 +7,12 @@ import com.example.data.saudi.RiyadhMetroLine
 import com.example.data.saudi.RiyadhMetroStation
 import com.example.data.saudi.SaudiRoadGraph
 import com.example.model.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -46,8 +51,13 @@ interface RoutingProvider {
 class HybridRoutingEngine : RoutingProvider {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
+        .connectTimeout(4_500, TimeUnit.MILLISECONDS)
+        .readTimeout(5_500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val fastRerouteClient = OkHttpClient.Builder()
+        .connectTimeout(2_400, TimeUnit.MILLISECONDS)
+        .readTimeout(2_800, TimeUnit.MILLISECONDS)
         .build()
 
     override suspend fun calculateRoutes(
@@ -74,11 +84,34 @@ class HybridRoutingEngine : RoutingProvider {
             }
         }
 
-        // 3. Online true profile-separated routing (Car / Walk / Bike / Intercity Bus)
+        // 3. Online true profile-separated routing (concurrent racing OSRM servers; <= 2.8s cap on live reroutes!)
         if (allowOnline) {
-            val onlineRoutes = runCatching {
-                fetchProfileAwareOnlineRoutes(origin, originName, destination, options, driverHeadingDeg)
-            }.getOrNull()
+            val isReroute = activeRouteHint != null
+            val onlineRoutes = if (isReroute) {
+                withTimeoutOrNull(2_800L) {
+                    runCatching {
+                        fetchProfileAwareOnlineRoutes(
+                            origin = origin,
+                            originName = originName,
+                            destination = destination,
+                            options = options,
+                            driverHeadingDeg = driverHeadingDeg,
+                            isReroute = true
+                        )
+                    }.getOrNull()
+                }
+            } else {
+                runCatching {
+                    fetchProfileAwareOnlineRoutes(
+                        origin = origin,
+                        originName = originName,
+                        destination = destination,
+                        options = options,
+                        driverHeadingDeg = driverHeadingDeg,
+                        isReroute = false
+                    )
+                }.getOrNull()
+            }
             if (!onlineRoutes.isNullOrEmpty()) {
                 OfflineRouteCache.recordOnlineRoutes(onlineRoutes)
                 onlineRoutes.forEach { LocalStreetGraph.ingestOnlineRoute(it) }
@@ -122,12 +155,13 @@ class HybridRoutingEngine : RoutingProvider {
      * car-only OSRM demo bug that gave 12 min for walking & cycling!), with OSRM car fallback
      * + physics speed validation.
      */
-    private fun fetchProfileAwareOnlineRoutes(
+    private suspend fun fetchProfileAwareOnlineRoutes(
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions,
-        driverHeadingDeg: Float? = null
+        driverHeadingDeg: Float? = null,
+        isReroute: Boolean = false
     ): List<NavigationRoute> {
         val excludeParams = buildList {
             if (options.avoidTolls && (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS)) {
@@ -160,44 +194,85 @@ class HybridRoutingEngine : RoutingProvider {
                 "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
             )
             TransportMode.BUS -> listOf(
-                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery",
-                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery",
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery"
             )
             else -> listOf(
-                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery",
-                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery"
+                "https://router.project-osrm.org/route/v1/driving/$coords$baseQuery",
+                "https://routing.openstreetmap.de/routed-car/route/v1/driving/$coords$baseQuery"
             )
         }
 
-        for (baseUrl in baseUrls) {
-            val urlsToTry = if (bearingsParam.isNotEmpty()) {
-                listOf(baseUrl + bearingsParam, baseUrl)
-            } else {
-                listOf(baseUrl)
+        // Build concurrent candidate URLs (heading-constrained + 1 unconstrained fallback if bearingsParam is active)
+        val raceUrls = buildList {
+            for (u in baseUrls) {
+                if (bearingsParam.isNotEmpty()) {
+                    add(u + bearingsParam)
+                } else {
+                    add(u)
+                }
             }
-            for (url in urlsToTry) {
+            if (bearingsParam.isNotEmpty() && baseUrls.isNotEmpty()) {
+                add(baseUrls.first())
+            }
+        }
+
+        val httpClient = if (isReroute) fastRerouteClient else client
+        val racedRoutes = raceOsrmUrls(
+            urls = raceUrls,
+            httpClient = httpClient,
+            origin = origin,
+            originName = originName,
+            destination = destination,
+            options = options
+        )
+        if (racedRoutes.isNotEmpty()) return racedRoutes
+
+        // Fast keyless Valhalla street-accurate fallback (initial routing only so live reroutes stay <= 2.8s!)
+        if (!isReroute) {
+            val valhallaRoutes = runCatching {
+                fetchValhallaOnlineRoute(origin, originName, destination, options, driverHeadingDeg)
+            }.getOrNull()
+            if (!valhallaRoutes.isNullOrEmpty()) return valhallaRoutes
+        }
+
+        return emptyList()
+    }
+
+    private suspend fun raceOsrmUrls(
+        urls: List<String>,
+        httpClient: OkHttpClient,
+        origin: GeoPoint,
+        originName: String,
+        destination: SaudiPlace,
+        options: RouteOptions
+    ): List<NavigationRoute> = coroutineScope {
+        if (urls.isEmpty()) return@coroutineScope emptyList()
+        val winner = CompletableDeferred<List<NavigationRoute>>()
+        val remaining = AtomicInteger(urls.size)
+        val jobs = urls.map { url ->
+            async(Dispatchers.IO) {
                 val routes = runCatching {
                     val req = Request.Builder()
                         .url(url)
-                        .header("User-Agent", "SaudiGPS/6.0.1 (Android)")
+                        .header("User-Agent", "SaudiGPS/6.3.2 (Android)")
                         .build()
-                    client.newCall(req).execute().use { resp ->
+                    httpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@use emptyList()
                         val body = resp.body?.string() ?: return@use emptyList()
                         parseOsrmJson(body, origin, originName, destination, options)
                     }
-                }.getOrNull()
-                if (!routes.isNullOrEmpty()) return routes
+                }.getOrDefault(emptyList())
+                if (routes.isNotEmpty()) {
+                    winner.complete(routes)
+                } else if (remaining.decrementAndGet() == 0) {
+                    winner.complete(emptyList())
+                }
             }
         }
-
-        // Fast keyless Valhalla street-accurate fallback (handles auto, pedestrian, bicycle cleanly!)
-        val valhallaRoutes = runCatching {
-            fetchValhallaOnlineRoute(origin, originName, destination, options, driverHeadingDeg)
-        }.getOrNull()
-        if (!valhallaRoutes.isNullOrEmpty()) return valhallaRoutes
-
-        return emptyList()
+        val best = winner.await()
+        jobs.forEach { it.cancel() }
+        best
     }
 
     /**

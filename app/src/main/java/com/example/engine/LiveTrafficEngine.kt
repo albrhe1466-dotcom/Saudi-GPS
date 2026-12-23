@@ -11,19 +11,23 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.floor
 
 /**
- * Keyless Live Roadworks, Speed Camera & Real-GPS Traffic Engine.
+ * Keyless Live Roadworks, Accident/Crash, Closure & Real Saher Speed Camera Engine.
  *
  * - ZERO API keys required, ZERO fabricated traffic congestion.
- * - Offline: returns bundled Saudi Saher speed cameras + local Room community reports + real-GPS
- *   traffic probe updates (never fabricates congestion).
- * - Online: queries OpenStreetMap Overpass (`speed_camera`, `enforcement=maxspeed`,
- *   `highway=construction`, `barrier=block`) around the active corridor with 0.08° cell caching
- *   and 10-minute TTL across dual endpoints (`overpass-api.de`, `overpass.kumi.systems`).
+ * - Offline: returns 345 real physically mapped Saudi Saher speed cameras + local Room community
+ *   reports + real-GPS traffic probe updates.
+ * - Online: queries OpenStreetMap Overpass (`lz4.overpass-api.de` + `overpass-api.de`) for
+ *   `speed_camera`, `enforcement=maxspeed|traffic_signals|not_stopping`, `type=enforcement`,
+ *   `highway=construction`, `access=no` major closures, `barrier`, and `hazard` nodes, PLUS
+ *   OpenStreetMap live open incident notes (last 72h) for real crash/closure keywords.
  */
 class LiveTrafficEngine {
 
@@ -162,33 +166,36 @@ class LiveTrafficEngine {
             val west = center.longitude - delta
             val north = center.latitude + delta
             val east = center.longitude + delta
-            val query = "[out:json][timeout:6];" +
-                "way[\"highway\"~\"^(motorway|trunk|primary|secondary|motorway_link|trunk_link|primary_link)$\"]($south,$west,$north,$east)->.major;" +
-                "(" +
-                "node(around.major:20)[\"highway\"=\"speed_camera\"];" +
-                "node(around.major:20)[\"enforcement\"~\"^(maxspeed|traffic_signals|not_stopping)$\"];" +
+            val query = "[out:json][timeout:8];(" +
+                "node[\"highway\"=\"speed_camera\"]($south,$west,$north,$east);" +
+                "node[\"enforcement\"~\"^(maxspeed|traffic_signals|not_stopping)$\"]($south,$west,$north,$east);" +
+                "relation[\"type\"=\"enforcement\"]($south,$west,$north,$east);" +
                 "way[\"highway\"=\"construction\"]($south,$west,$north,$east);" +
-                "node[\"barrier\"=\"block\"]($south,$west,$north,$east);" +
-                ");out center 80;"
+                "way[\"access\"=\"no\"][\"highway\"~\"^(motorway|trunk|primary|secondary)$\"]($south,$west,$north,$east);" +
+                "node[\"barrier\"~\"^(block|jersey_barrier|roadblock|debris)$\"]($south,$west,$north,$east);" +
+                "node[\"hazard\"]($south,$west,$north,$east);" +
+                ");out center 180;"
             val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return@withContext
 
             val endpoints = listOf(
-                "https://overpass-api.de/api/interpreter?data=$encoded",
-                "https://overpass.kumi.systems/api/interpreter?data=$encoded"
+                "https://lz4.overpass-api.de/api/interpreter?data=$encoded",
+                "https://overpass-api.de/api/interpreter?data=$encoded"
             )
             for (urlStr in endpoints) {
-                val body = fetchOverpassJson(urlStr) ?: continue
+                val body = fetchHttpJson(urlStr, timeoutMs = 6_500) ?: continue
                 if (parseOverpassHazards(body, now)) break
             }
+            // Scan recent (<= 72h) live OpenStreetMap open notes for real accidents/crashes/closures
+            fetchOpenOsmIncidentNotes(south, west, north, east, now)
         }
     }
 
-    private fun fetchOverpassJson(urlStr: String): String? = runCatching {
+    private fun fetchHttpJson(urlStr: String, timeoutMs: Int = 6_000): String? = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 6_000
-            setRequestProperty("User-Agent", "SaudiGPS/6.2.0 (Android Navigation)")
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "SaudiGPS/6.3.2 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {
@@ -201,6 +208,102 @@ class LiveTrafficEngine {
         }
     }.getOrNull()
 
+    private fun fetchOpenOsmIncidentNotes(
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        nowMs: Long
+    ) {
+        val urlStr = String.format(
+            Locale.US,
+            "https://api.openstreetmap.org/api/0.6/notes.json?bbox=%.5f,%.5f,%.5f,%.5f&closed=0&limit=25",
+            west, south, east, north
+        )
+        val body = fetchHttpJson(urlStr, timeoutMs = 5_000) ?: return
+        runCatching {
+            val features = JSONObject(body).optJSONArray("features") ?: return@runCatching
+            val newReports = mutableListOf<CommunityReport>()
+            val newSegments = mutableListOf<TrafficSegment>()
+            val cutoffMs = nowMs - NOTE_MAX_AGE_MS
+
+            for (i in 0 until features.length()) {
+                val feat = features.optJSONObject(i) ?: continue
+                val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                if (coords.length() < 2) continue
+                val lon = coords.optDouble(0, Double.NaN)
+                val lat = coords.optDouble(1, Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) continue
+                val pt = GeoPoint(lat, lon)
+                if (!GeoMath.isInsideSaudiArabia(pt)) continue
+
+                val props = feat.optJSONObject("properties") ?: continue
+                val noteId = props.optLong("id", i.toLong())
+                val comments = props.optJSONArray("comments")
+                var latestDateStr = props.optString("date_created")
+                val textBuf = StringBuilder()
+                if (comments != null) {
+                    for (cIdx in 0 until comments.length()) {
+                        val c = comments.optJSONObject(cIdx) ?: continue
+                        val cText = c.optString("text").trim()
+                        if (cText.isNotBlank()) textBuf.append(cText).append(' ')
+                        val cDate = c.optString("date")
+                        if (cDate.isNotBlank()) latestDateStr = cDate
+                    }
+                }
+                val noteMs = parseOsmNoteTimestampMs(latestDateStr) ?: continue
+                if (noteMs < cutoffMs) continue
+
+                val noteText = textBuf.toString().trim()
+                val hazardType = classifyLiveIncidentText(noteText) ?: continue
+                val ttlMs = when (hazardType) {
+                    HazardType.CRASH -> 90L * 60_000L
+                    HazardType.LANE_CLOSURE -> 180L * 60_000L
+                    HazardType.CONSTRUCTION -> 12L * 60L * 60_000L
+                    else -> 60L * 60_000L
+                }
+                newReports.add(
+                    CommunityReport(
+                        id = 6_000_000L + (noteId % 999_999L),
+                        type = hazardType,
+                        latitude = lat,
+                        longitude = lon,
+                        roadLabel = if (hazardType == HazardType.CRASH) "حادث مروري حي" else hazardType.labelAr,
+                        note = noteText.take(80),
+                        createdAtMillis = noteMs,
+                        expiresAtMillis = maxOf(nowMs + 20L * 60_000L, noteMs + ttlMs)
+                    )
+                )
+                newSegments.add(
+                    TrafficSegment(
+                        id = "osm_note_$noteId",
+                        points = listOf(pt, GeoPoint(lat + 0.0009, lon + 0.0009)),
+                        level = if (hazardType == HazardType.CRASH || hazardType == HazardType.LANE_CLOSURE) {
+                            TrafficLevel.HEAVY
+                        } else {
+                            TrafficLevel.MODERATE
+                        },
+                        currentSpeedKmh = if (hazardType == HazardType.CRASH) 10 else 25,
+                        freeFlowSpeedKmh = 90,
+                        roadName = hazardType.labelEn
+                    )
+                )
+            }
+            mergeNewReportsAndSegments(newReports, newSegments, nowMs)
+        }
+    }
+
+    private fun parseOsmNoteTimestampMs(raw: String): Long? {
+        val cleaned = raw.trim().removeSuffix("UTC").trim()
+        if (cleaned.isBlank()) return null
+        return runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            fmt.parse(cleaned)?.time
+        }.getOrNull()
+    }
+
     private fun parseOverpassHazards(jsonText: String, nowMs: Long): Boolean = runCatching {
         val root = JSONObject(jsonText)
         val elements = root.optJSONArray("elements") ?: return false
@@ -211,6 +314,7 @@ class LiveTrafficEngine {
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
             val osmId = el.optLong("id", i.toLong())
+            val elType = el.optString("type")
             val tags = el.optJSONObject("tags") ?: continue
             val lat = if (el.has("lat")) el.optDouble("lat") else el.optJSONObject("center")?.optDouble("lat") ?: continue
             val lon = if (el.has("lon")) el.optDouble("lon") else el.optJSONObject("center")?.optDouble("lon") ?: continue
@@ -222,33 +326,38 @@ class LiveTrafficEngine {
             val highway = tags.optString("highway")
             val enforcement = tags.optString("enforcement")
             val barrier = tags.optString("barrier")
+            val access = tags.optString("access")
+            val isEnforcementRel = elType == "relation" && tags.optString("type") == "enforcement"
 
-            if (highway == "speed_camera" || enforcement == "maxspeed" || enforcement == "traffic_signals" || enforcement == "not_stopping") {
+            if (highway == "speed_camera" || enforcement in setOf("maxspeed", "traffic_signals", "not_stopping") || isEnforcementRel) {
+                val effEnforcement = enforcement.ifBlank { if (isEnforcementRel) "maxspeed" else "" }
                 if (!isValidHighwaySpeedRadar(
                         highway = highway,
-                        enforcement = enforcement,
+                        enforcement = effEnforcement,
                         manMade = tags.optString("man_made"),
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
                         cameraType = tags.optString("camera:type"),
-                        access = tags.optString("access"),
+                        access = access,
                         maxSpeedRaw = tags.optString("maxspeed"),
                         nameAndDesc = "$roadEn $roadAr ${tags.optString("description")} ${tags.optString("operator")}"
                     )
                 ) {
                     continue
                 }
-                val defaultLimit = if (enforcement == "traffic_signals") 80 else 100
+                val defaultLimit = if (effEnforcement == "traffic_signals") 80 else 100
                 val maxSpeed = tags.optString("maxspeed")
                     .filter { it.isDigit() }
                     .toIntOrNull()
                     ?.coerceIn(60, 140) ?: defaultLimit
+                val dirDeg = parseCameraDirectionDeg(tags.optString("direction"))
                 newCameras.add(
                     SaudiSpeedCamera(
                         id = "osm_cam_$osmId",
                         roadAr = roadAr,
                         roadEn = roadEn,
                         speedLimitKmh = maxSpeed,
-                        location = pt
+                        location = pt,
+                        directionDeg = dirDeg
                     )
                 )
             } else if (highway == "construction") {
@@ -274,7 +383,9 @@ class LiveTrafficEngine {
                         roadName = roadEn
                     )
                 )
-            } else if (barrier == "block") {
+            } else if (barrier in setOf("block", "jersey_barrier", "roadblock", "debris") ||
+                (access == "no" && highway in setOf("motorway", "trunk", "primary", "secondary"))
+            ) {
                 newReports.add(
                     CommunityReport(
                         id = 8_000_000L + (osmId % 999_999L),
@@ -297,6 +408,24 @@ class LiveTrafficEngine {
                         roadName = roadEn
                     )
                 )
+            } else if (tags.has("hazard")) {
+                val hazVal = tags.optString("hazard").lowercase()
+                if (hazVal !in setOf("animal", "animal_crossing", "camel", "cattle", "wildlife")) {
+                    val desc = "$hazVal ${tags.optString("description")} $roadEn $roadAr"
+                    val mapped = classifyLiveIncidentText(desc) ?: HazardType.SLOWDOWN
+                    newReports.add(
+                        CommunityReport(
+                            id = 7_000_000L + (osmId % 999_999L),
+                            type = mapped,
+                            latitude = lat,
+                            longitude = lon,
+                            note = roadEn,
+                            roadLabel = roadAr,
+                            createdAtMillis = nowMs,
+                            expiresAtMillis = nowMs + 45L * 60_000L
+                        )
+                    )
+                }
             }
         }
 
@@ -305,6 +434,15 @@ class LiveTrafficEngine {
             newCameras.filterNot { it.id in existingIds }.forEach { cachedLiveCameras.add(it) }
             _liveSpeedCameras.value = cachedLiveCameras.toList()
         }
+        mergeNewReportsAndSegments(newReports, newSegments, nowMs)
+        true
+    }.getOrDefault(false)
+
+    private fun mergeNewReportsAndSegments(
+        newReports: List<CommunityReport>,
+        newSegments: List<TrafficSegment>,
+        nowMs: Long
+    ) {
         if (newReports.isNotEmpty()) {
             val existingIds = cachedLiveReports.map { it.id }.toSet()
             cachedLiveReports.removeAll { it.isExpired(nowMs) }
@@ -316,11 +454,11 @@ class LiveTrafficEngine {
             newSegments.filterNot { it.id in existingSegIds }.forEach { cachedSegments.add(it) }
             _liveSegments.value = cachedSegments.toList()
         }
-        true
-    }.getOrDefault(false)
+    }
 
     companion object {
         private const val CELL_TTL_MS = 10L * 60_000L
+        private const val NOTE_MAX_AGE_MS = 72L * 60L * 60_000L
 
         private val SURVEILLANCE_OR_HOME_KEYWORDS = listOf(
             "cctv", "security", "surveillance", "private", "home", "house", "villa",
@@ -328,6 +466,64 @@ class LiveTrafficEngine {
             "residential", "مراقبة", "أمنية", "أمن", "منزل", "بيت", "فيلا", "بوابة",
             "موقف", "حراسة", "كاميرا مراقبة", "خاص"
         )
+
+        /**
+         * Parses OSM `direction` tags (numeric degrees like "50" or cardinals like "NE")
+         * while ignoring ambiguous values like "forward", "backward", or "both".
+         */
+        fun parseCameraDirectionDeg(raw: String): Float? {
+            val cleaned = raw.trim().uppercase(Locale.US)
+            if (cleaned.isEmpty()) return null
+            cleaned.toFloatOrNull()?.let { deg ->
+                if (!deg.isFinite()) return null
+                return ((deg % 360f) + 360f) % 360f
+            }
+            return when (cleaned) {
+                "N" -> 0f
+                "NNE" -> 22.5f
+                "NE" -> 45f
+                "ENE" -> 67.5f
+                "E" -> 90f
+                "ESE" -> 112.5f
+                "SE" -> 135f
+                "SSE" -> 157.5f
+                "S" -> 180f
+                "SSW" -> 202.5f
+                "SW" -> 225f
+                "WSW" -> 247.5f
+                "W" -> 270f
+                "WNW" -> 292.5f
+                "NW" -> 315f
+                "NNW" -> 337.5f
+                else -> null
+            }
+        }
+
+        /**
+         * Classifies live OpenStreetMap note/hazard text (English & Arabic) into actionable road alerts.
+         */
+        fun classifyLiveIncidentText(text: String): HazardType? {
+            val low = text.lowercase(Locale.US)
+            return when {
+                listOf(
+                    "crash", "accident", "collision", "overturned", "pileup", "wreck",
+                    "حادث", "تصادم", "انقلاب", "اصطدام"
+                ).any { low.contains(it) } -> HazardType.CRASH
+                listOf(
+                    "road closed", "lane closed", "closure", "blocked", "roadblock", "detour",
+                    "مغلق", "إغلاق", "اغلاق", "مسار مغلق", "طريق مغلق", "تحويلة"
+                ).any { low.contains(it) } -> HazardType.LANE_CLOSURE
+                listOf(
+                    "construction", "roadworks", "road work", "excavation",
+                    "حفريات", "أعمال طرق", "اعمال طرق", "صيانة طريق"
+                ).any { low.contains(it) } -> HazardType.CONSTRUCTION
+                listOf(
+                    "heavy traffic", "traffic jam", "gridlock",
+                    "ازدحام شديد", "زحام شديد", "توقف السير"
+                ).any { low.contains(it) } -> HazardType.SLOWDOWN
+                else -> null
+            }
+        }
 
         /**
          * Strict highway-radar filter ensuring private home CCTV, building security cameras,

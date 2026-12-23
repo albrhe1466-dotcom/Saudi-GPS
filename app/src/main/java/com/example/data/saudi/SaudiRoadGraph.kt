@@ -854,7 +854,7 @@ object SaudiRoadGraph {
         return false
     }
 
-    private fun isMajorNamedArterial(roadNameEn: String, roadNameAr: String, stepDistanceMeters: Double): Boolean {
+    internal fun isMajorNamedArterial(roadNameEn: String, roadNameAr: String, stepDistanceMeters: Double): Boolean {
         val nameLower = "$roadNameEn $roadNameAr".lowercase()
         return stepDistanceMeters >= 450.0 ||
             nameLower.contains("king ") || nameLower.contains("الملك") ||
@@ -904,6 +904,7 @@ object SaudiRoadGraph {
             GeoMath.distanceMeters(geometry[i], geometry[i + 1])
         }
         val segmentIsResidential = BooleanArray(segCount)
+        val segmentIsMajorArterial = BooleanArray(segCount)
 
         val isPeakHour = hourOfDay in 7..9 || hourOfDay in 12..14 || hourOfDay in 16..22
         val isActiveHour = isPeakHour || hourOfDay == 6 || hourOfDay in 10..11 || hourOfDay == 15 || hourOfDay == 23 || hourOfDay in 0..1
@@ -920,7 +921,7 @@ object SaudiRoadGraph {
             val loc = steps[sIdx].location
             var bestIdx = searchCursor.coerceIn(0, geometry.lastIndex)
             var bestDist = Double.MAX_VALUE
-            val windowEnd = if (sIdx == steps.lastIndex) geometry.lastIndex else geometry.lastIndex
+            val windowEnd = geometry.lastIndex
             for (g in searchCursor..windowEnd) {
                 val d = GeoMath.distanceMeters(geometry[g], loc)
                 if (d < bestDist) {
@@ -949,6 +950,8 @@ object SaudiRoadGraph {
             val isRes = isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)
             if (isRes) {
                 for (i in from..to) segmentIsResidential[i] = true
+            } else if (isMajorNamedArterial(step.roadNameEn, step.roadNameAr, step.distanceMeters)) {
+                for (i in from..to) segmentIsMajorArterial[i] = true
             }
         }
 
@@ -986,23 +989,23 @@ object SaudiRoadGraph {
             promoteRange(s, e, cond, allowResidential)
         }
 
-        // 1. OSRM per-segment speed annotations across the entire route (when present)
+        // 1. OSRM per-segment speed annotations across verified MAJOR arterials only (never false yellow on tight streets!)
         if (segmentSpeedsMps != null && segmentSpeedsMps.isNotEmpty() && !allStepsAreResidential) {
             val rawSegCond = Array(segCount) { RouteLaneCondition.CLEAR_BLUE }
             val limit = minOf(segCount, segmentSpeedsMps.size)
             for (i in 0 until limit) {
-                if (segmentIsResidential[i]) continue
+                if (segmentIsResidential[i] || !segmentIsMajorArterial[i]) continue
                 val mps = segmentSpeedsMps[i]
                 if (!mps.isFinite() || mps <= 0.1) continue
                 val rawKmh = mps * 3.6
                 val effKmh = rawKmh / timeFactor
                 rawSegCond[i] = when {
-                    rawKmh < 18.0 || effKmh < 17.0 -> RouteLaneCondition.HEAVY_RED
-                    effKmh < 34.0 || (isPeakHour && effKmh < 42.0) -> RouteLaneCondition.MILD_YELLOW
+                    rawKmh < 16.0 || effKmh < 15.0 -> RouteLaneCondition.HEAVY_RED
+                    effKmh <= 27.5 -> RouteLaneCondition.MILD_YELLOW
                     else -> RouteLaneCondition.CLEAR_BLUE
                 }
             }
-            // Only keep genuine contiguous slowdown stretches (>= 90m) so isolated junction nodes don't speckle
+            // Only keep genuine contiguous slowdown stretches (>= 140m) so isolated junctions don't speckle
             var runStart = 0
             while (runStart < segCount) {
                 val c = rawSegCond[runStart]
@@ -1012,19 +1015,19 @@ object SaudiRoadGraph {
                     runMeters += segmentLengths[runEnd]
                     runEnd++
                 }
-                if (c != RouteLaneCondition.CLEAR_BLUE && runMeters >= 90.0) {
+                if (c != RouteLaneCondition.CLEAR_BLUE && runMeters >= 140.0) {
                     promoteRange(runStart, runEnd - 1, c)
                 }
                 runStart = runEnd
             }
         }
 
-        // 2. Full-route step speed & arterial bottleneck/interchange analysis
+        // 2. Full-route step speed & arterial bottleneck/interchange analysis (major arterials only!)
         if (steps.isNotEmpty() && !allStepsAreResidential) {
             for (sIdx in steps.indices) {
                 val step = steps[sIdx]
                 if (step.maneuver == ManeuverType.ARRIVE) continue
-                if (step.maneuver == ManeuverType.DEPART && step.distanceMeters < 350.0) continue
+                if (step.maneuver == ManeuverType.DEPART && step.distanceMeters < 450.0) continue
                 if (isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)) continue
 
                 val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
@@ -1035,12 +1038,11 @@ object SaudiRoadGraph {
                 }
                 val isMajor = isMajorNamedArterial(step.roadNameEn, step.roadNameAr, step.distanceMeters)
 
-                if (step.distanceMeters >= 180.0 && step.durationSeconds > 10.0) {
+                if (isMajor && step.distanceMeters >= 450.0 && step.durationSeconds > 10.0) {
                     val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
                     val cond = when {
-                        speedKmh < 19.0 -> RouteLaneCondition.HEAVY_RED
-                        speedKmh < 34.0 && (isMajor || step.distanceMeters >= 300.0) -> RouteLaneCondition.MILD_YELLOW
-                        isPeakHour && isMajor && speedKmh < 46.0 && step.distanceMeters >= 450.0 -> RouteLaneCondition.MILD_YELLOW
+                        speedKmh < 16.0 -> RouteLaneCondition.HEAVY_RED
+                        speedKmh < 28.0 -> RouteLaneCondition.MILD_YELLOW
                         else -> RouteLaneCondition.CLEAR_BLUE
                     }
                     if (cond != RouteLaneCondition.CLEAR_BLUE) {
@@ -1048,32 +1050,32 @@ object SaudiRoadGraph {
                     }
                 }
 
-                // Signalized arterial turn / roundabout / highway exit / merge approach queues (Mild Yellow)
-                if (isActiveHour && sIdx > 0) {
+                // Signalized major arterial turn / roundabout / highway exit / merge approach queues (Mild Yellow)
+                if (isActiveHour && sIdx > 0 && isMajor) {
                     val isBottleneckManeuver = step.maneuver == ManeuverType.ROUNDABOUT ||
                         step.maneuver == ManeuverType.EXIT_HIGHWAY ||
                         step.maneuver == ManeuverType.MERGE ||
                         step.maneuver == ManeuverType.UTURN ||
-                        (isMajor && (step.maneuver == ManeuverType.TURN_LEFT ||
-                            step.maneuver == ManeuverType.TURN_RIGHT ||
-                            step.maneuver == ManeuverType.SHARP_LEFT ||
-                            step.maneuver == ManeuverType.SHARP_RIGHT))
+                        step.maneuver == ManeuverType.TURN_LEFT ||
+                        step.maneuver == ManeuverType.TURN_RIGHT ||
+                        step.maneuver == ManeuverType.SHARP_LEFT ||
+                        step.maneuver == ManeuverType.SHARP_RIGHT
                     if (isBottleneckManeuver) {
-                        val queueMeters = if (isPeakHour) 420.0 else 260.0
+                        val queueMeters = if (isPeakHour) 340.0 else 220.0
                         promoteMetersAround(
                             anchorSeg = from,
                             upstreamMeters = queueMeters,
-                            downstreamMeters = 90.0,
+                            downstreamMeters = 70.0,
                             cond = RouteLaneCondition.MILD_YELLOW
                         )
                     }
                 }
             }
 
-            // 3. Known Saudi arterial congestion corridors & interchanges along the full route
+            // 3. Known Saudi arterial congestion corridors & interchanges (NEVER bleed onto tight side streets!)
             if (isActiveHour) {
                 for (i in 0 until segCount) {
-                    if (segmentIsResidential[i]) continue
+                    if (segmentIsResidential[i] || !segmentIsMajorArterial[i]) continue
                     val midLat = (geometry[i].latitude + geometry[i + 1].latitude) * 0.5
                     val midLon = (geometry[i].longitude + geometry[i + 1].longitude) * 0.5
                     val midPt = GeoPoint(midLat, midLon)
@@ -1171,10 +1173,12 @@ object SaudiRoadGraph {
     }
 
     /**
-     * Real-GPS Traffic Probe (100% genuine GPS speed, ZERO simulation, works offline!):
-     * - Marks the road ahead of the driver as MILD_YELLOW (16..34 km/h) or HEAVY_RED (< 16 km/h)
-     *   when the driver experiences sustained congestion on a non-residential road.
-     * - Restores CLEAR_BLUE when real GPS speed climbs >= 42 km/h.
+     * Real-GPS Dynamic Traffic Probe (100% genuine GPS speed, works offline!):
+     * - Immediately flips a pre-predicted YELLOW or RED road back to CLEAR_BLUE (1,200 m ahead)
+     *   when the driver drives smoothly (`>= 27 km/h` urban / `>= 35 km/h` major highway).
+     * - Promotes/downgrades to MILD_YELLOW when real cars slow to `10..24 km/h` for >= 6 ticks
+     *   away from turns/intersections (never false-yellows tight streets or red-light stops).
+     * - Marks HEAVY_RED only on sustained crawls (`< 10 km/h` for >= 12 ticks away from turns).
      */
     fun applyLiveGpsTrafficProbe(
         geometry: List<GeoPoint>,
@@ -1182,7 +1186,8 @@ object SaudiRoadGraph {
         currentStep: RouteStep?,
         snappedSegmentIndex: Int,
         realGpsSpeedKmh: Float,
-        consecutiveSlowTicks: Int
+        consecutiveSlowTicks: Int,
+        distanceToNextStepMeters: Double = Double.MAX_VALUE
     ): List<RouteTrafficSpan> {
         if (geometry.size < 2 || currentStep == null) return currentSpans
         if (currentStep.maneuver == ManeuverType.ARRIVE) return currentSpans
@@ -1192,15 +1197,16 @@ object SaudiRoadGraph {
         if (isLocalResidentialRoad(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)) {
             return currentSpans
         }
-        if (currentStep.distanceMeters < 800.0 && !isMajorNamedArterial(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)) {
-            return currentSpans
-        }
+        val isMajor = isMajorNamedArterial(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)
+        val clearSpeedKmh = if (isMajor) 35f else 27f
 
-        // Strict anti-false-traffic guard: stopping at a red light or behind 2 cars NEVER paints yellow/red!
+        // Strict anti-false-traffic guard: stopping at a red light or tight corner NEVER paints yellow/red,
+        // while smooth driving immediately clears overestimated yellow/red back to crisp BLUE!
         val targetCondition: RouteLaneCondition = when {
-            realGpsSpeedKmh >= 38f -> RouteLaneCondition.CLEAR_BLUE
-            consecutiveSlowTicks >= 18 && realGpsSpeedKmh < 10f -> RouteLaneCondition.HEAVY_RED
-            consecutiveSlowTicks >= 12 && realGpsSpeedKmh in 8f..22f -> RouteLaneCondition.MILD_YELLOW
+            realGpsSpeedKmh >= clearSpeedKmh -> RouteLaneCondition.CLEAR_BLUE
+            !isMajor && currentStep.distanceMeters < 800.0 -> return currentSpans
+            consecutiveSlowTicks >= 12 && realGpsSpeedKmh < 10f && distanceToNextStepMeters > 95.0 -> RouteLaneCondition.HEAVY_RED
+            consecutiveSlowTicks >= 6 && realGpsSpeedKmh in 10f..24f && distanceToNextStepMeters > 80.0 -> RouteLaneCondition.MILD_YELLOW
             else -> return currentSpans
         }
 
@@ -1211,10 +1217,16 @@ object SaudiRoadGraph {
             for (i in s..e) segmentConditions[i] = span.condition
         }
 
-        val from = snappedSegmentIndex.coerceIn(0, lastSeg)
+        val from = if (targetCondition == RouteLaneCondition.CLEAR_BLUE) {
+            (snappedSegmentIndex - 2).coerceIn(0, lastSeg)
+        } else {
+            snappedSegmentIndex.coerceIn(0, lastSeg)
+        }
+        val maxSegSpan = if (targetCondition == RouteLaneCondition.CLEAR_BLUE) 32 else 20
+        val maxDistMeters = if (targetCondition == RouteLaneCondition.CLEAR_BLUE) 1_200.0 else 650.0
         var to = from
         var distAccum = 0.0
-        while (to < lastSeg && (to - from) < 12 && distAccum < 600.0) {
+        while (to < lastSeg && (to - from) < maxSegSpan && distAccum < maxDistMeters) {
             distAccum += GeoMath.distanceMeters(geometry[to], geometry[to + 1])
             to++
         }

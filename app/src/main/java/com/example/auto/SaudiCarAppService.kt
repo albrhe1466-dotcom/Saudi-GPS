@@ -481,7 +481,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
         )
         if (offRoute) {
             val now = System.currentTimeMillis()
-            if (now - lastRerouteMs > 3_000L && rerouteJob?.isActive != true) {
+            if (now - lastRerouteMs > 2_000L && rerouteJob?.isActive != true) {
                 lastRerouteMs = now
                 triggerAutonomousReroute(rawPos, route.destination, telemetry.gpsBearingDegrees)
             }
@@ -491,8 +491,8 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
         val remDur = (remDist / avgSpeedMps).coerceIn(60.0, 72.0 * 3600.0)
 
         carSlowTrafficTicks = when {
-            route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..34f -> carSlowTrafficTicks + 1
-            speedKmh >= 42f -> 0
+            route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..24f -> carSlowTrafficTicks + 1
+            speedKmh >= 28f -> 0
             else -> carSlowTrafficTicks
         }
         val updatedRoute = if (route.transportMode == TransportMode.DRIVING && rawSnap != null) {
@@ -502,7 +502,8 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 currentStep = route.steps.getOrNull(stepIdx),
                 snappedSegmentIndex = rawSnap.segmentIndex,
                 realGpsSpeedKmh = speedKmh,
-                consecutiveSlowTicks = carSlowTrafficTicks
+                consecutiveSlowTicks = carSlowTrafficTicks,
+                distanceToNextStepMeters = distToStep
             )
             if (probedSpans != route.trafficSpans) route.copy(trafficSpans = probedSpans) else route
         } else {
@@ -518,7 +519,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             maxLateralMeters = 45.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
-        val topAlert = alerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
+        val topAlert = alerts.firstOrNull {
+            it.forwardDistanceMeters <= SaudiGpsViewModel.alertTriggerRadiusMeters(it.type)
+        }?.toProximityAlert()
         if (topAlert != null && topAlert.id != lastCarAlertId) {
             lastCarAlertId = topAlert.id
             val shouldBeep = if (topAlert.type == HazardType.SPEED_CAMERA) {
@@ -635,7 +638,9 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 maxLateralMeters = 45.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )
-            val topAlert = refreshedAlerts.firstOrNull { it.forwardDistanceMeters <= 650.0 }?.toProximityAlert()
+            val topAlert = refreshedAlerts.firstOrNull {
+                it.forwardDistanceMeters <= SaudiGpsViewModel.alertTriggerRadiusMeters(it.type)
+            }?.toProximityAlert()
             val next = current.copy(
                 activeRoute = updated,
                 onRouteAlerts = refreshedAlerts,
