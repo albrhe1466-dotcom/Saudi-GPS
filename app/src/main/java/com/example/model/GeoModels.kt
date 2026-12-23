@@ -85,7 +85,8 @@ enum class PlaceCategory(val labelEn: String, val labelAr: String) {
     GROCERY("Convenience & Grocery", "تموينات وبقالة"),
     CEMETERY("Cemeteries", "المقابر"),
     TOURISM("Tourism", "معالم سياحية"),
-    HOTEL("Hotels", "فنادق")
+    HOTEL("Hotels", "فنادق"),
+    SERVICED_APARTMENT("Serviced Apartments", "الشقق المخدومة")
 }
 
 data class PlacePhoto(

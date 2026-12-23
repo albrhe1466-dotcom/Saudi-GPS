@@ -924,6 +924,7 @@ class SaudiCarMapRenderer(
                 PlaceCategory.BOOKSTORE -> Color.parseColor("#C9382B")
                 PlaceCategory.PARK -> Color.parseColor("#1B9E4B")
                 PlaceCategory.HOTEL -> Color.parseColor("#6D28D9")
+                PlaceCategory.SERVICED_APARTMENT -> Color.parseColor("#4F46E5")
                 PlaceCategory.MOSQUE -> Color.parseColor("#0B6B4F")
                 PlaceCategory.HOSPITAL -> Color.parseColor("#DC2626")
                 PlaceCategory.PHARMACY -> Color.parseColor("#0D9488")
@@ -979,6 +980,13 @@ class SaudiCarMapRenderer(
                 canvas.drawLine(x - 3f, y - 5f, x - 3f, y + 5f, glyphStrokePaint)
                 canvas.drawLine(x + 3f, y - 5f, x + 3f, y + 5f, glyphStrokePaint)
                 canvas.drawLine(x - 5f, y - 2f, x - 1f, y - 2f, glyphStrokePaint)
+            }
+            PlaceCategory.SERVICED_APARTMENT -> {
+                canvas.drawRoundRect(x - 4.5f, y - 5.5f, x + 4.5f, y + 5.5f, 1.2f, 1.2f, glyphStrokePaint)
+                canvas.drawRect(x - 2.5f, y - 3.5f, x - 0.8f, y - 1.5f, glyphPaint)
+                canvas.drawRect(x + 0.8f, y - 3.5f, x + 2.5f, y - 1.5f, glyphPaint)
+                canvas.drawRect(x - 2.5f, y - 0.2f, x - 0.8f, y + 1.8f, glyphPaint)
+                canvas.drawRect(x + 0.8f, y - 0.2f, x + 2.5f, y + 1.8f, glyphPaint)
             }
             PlaceCategory.CAFE -> {
                 canvas.drawRoundRect(x - 4.8f, y - 2f, x + 3.2f, y + 4.5f, 1.5f, 1.5f, glyphPaint)

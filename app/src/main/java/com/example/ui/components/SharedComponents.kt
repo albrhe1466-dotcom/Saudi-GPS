@@ -13,6 +13,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -66,6 +67,7 @@ fun iconForCategory(category: PlaceCategory): ImageVector = when (category) {
     PlaceCategory.CEMETERY -> Icons.Default.AccountBalance
     PlaceCategory.TOURISM -> Icons.Default.Landscape
     PlaceCategory.HOTEL -> Icons.Default.Hotel
+    PlaceCategory.SERVICED_APARTMENT -> Icons.Default.Apartment
 }
 
 fun iconForManeuver(maneuver: ManeuverType): ImageVector = when (maneuver) {
@@ -208,6 +210,104 @@ fun AnimatedBottomDirectionsLoader(
                     .fillMaxWidth()
                     .height(4.dp)
                     .clip(CircleShape)
+            )
+        }
+    }
+}
+
+/**
+ * Custom 4-Square Map Loading Animation (browse/map-load only, NEVER during active driving):
+ * - Center square rotates & pulses smoothly in place.
+ * - Square 2 orbits clockwise around the center.
+ * - Square 3 orbits counter-clockwise (opposite direction).
+ * - Square 4 glides along the opposing diagonal axis.
+ */
+@Composable
+fun FourSquareMapLoader(
+    language: AppLanguage,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.ARABIC
+    val transition = rememberInfiniteTransition(label = "four_square_map_loader")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "four_square_phase"
+    )
+
+    Surface(
+        color = NavWhite.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.2.dp, SaudiGoldBorder.copy(alpha = 0.65f)),
+        shadowElevation = 10.dp,
+        modifier = modifier.testTag("four_square_map_loader")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Canvas(modifier = Modifier.size(52.dp)) {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val angle = phase * 2.0 * Math.PI
+                val orbitR = size.minDimension * 0.30f
+                val corner = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+
+                fun drawSquareAt(x: Float, y: Float, side: Float, rotDeg: Float, color: Color) {
+                    drawContext.canvas.save()
+                    drawContext.canvas.translate(x, y)
+                    drawContext.canvas.rotate(rotDeg)
+                    drawRoundRect(
+                        color = color,
+                        topLeft = androidx.compose.ui.geometry.Offset(-side * 0.5f, -side * 0.5f),
+                        size = androidx.compose.ui.geometry.Size(side, side),
+                        cornerRadius = corner
+                    )
+                    drawContext.canvas.restore()
+                }
+
+                // 1. Center square (rotating + gentle pulse)
+                val pulse = 1f + 0.14f * kotlin.math.sin(angle * 2.0).toFloat()
+                drawSquareAt(cx, cy, 13f * pulse, phase * 360f, RoyalEmerald)
+
+                // 2. Square orbiting clockwise
+                drawSquareAt(
+                    x = cx + (kotlin.math.cos(angle) * orbitR).toFloat(),
+                    y = cy + (kotlin.math.sin(angle) * orbitR).toFloat(),
+                    side = 10.5f,
+                    rotDeg = phase * 360f,
+                    color = SaudiGold
+                )
+
+                // 3. Square orbiting counter-clockwise (opposite direction)
+                drawSquareAt(
+                    x = cx + (kotlin.math.cos(-angle + Math.PI * 0.5) * orbitR).toFloat(),
+                    y = cy + (kotlin.math.sin(-angle + Math.PI * 0.5) * orbitR).toFloat(),
+                    side = 10f,
+                    rotDeg = -phase * 360f,
+                    color = RoyalEmeraldDeep
+                )
+
+                // 4. Square gliding along opposing diagonal axis
+                val diag = (kotlin.math.sin(angle) * orbitR * 1.1f).toFloat()
+                drawSquareAt(
+                    x = cx - diag,
+                    y = cy + diag,
+                    side = 9.5f,
+                    rotDeg = phase * 180f,
+                    color = Color(0xFF10B981)
+                )
+            }
+            Text(
+                text = if (isAr) "جاري تحميل الخريطة..." else "Loading map...",
+                style = MaterialTheme.typography.labelLarge,
+                color = RoyalEmeraldDeep,
+                fontWeight = FontWeight.Bold
             )
         }
     }

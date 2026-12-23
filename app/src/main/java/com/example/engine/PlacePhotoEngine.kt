@@ -228,21 +228,34 @@ class PlacePhotoEngine(context: Context) {
             }
         }
 
+        val wikiGeoRadius = if (place.category == PlaceCategory.CITY || place.category == PlaceCategory.DISTRICT) 1500 else 500
         if (cleanEn.length >= 3) {
             val enc = URLEncoder.encode(cleanEn, "UTF-8")
-            val searchUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=2&prop=images|coordinates|pageprops&imlimit=12&format=json"
+            val searchUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=3&prop=images|coordinates|pageprops&imlimit=12&format=json"
             getJson(searchUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanEn) }
 
-            val geoUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=500&ggslimit=3&prop=images|coordinates|pageprops&imlimit=10&format=json"
+            if (place.category == PlaceCategory.CITY && candidateFiles.size < 4 && !cleanEn.lowercase().contains("saudi")) {
+                val encSa = URLEncoder.encode("$cleanEn Saudi Arabia", "UTF-8")
+                val saSearchUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$encSa&gsrlimit=2&prop=images|coordinates|pageprops&imlimit=12&format=json"
+                getJson(saSearchUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanEn) }
+            }
+
+            val geoUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=$wikiGeoRadius&ggslimit=3&prop=images|coordinates|pageprops&imlimit=10&format=json"
             getJson(geoUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanEn) }
         }
 
         if (cleanAr.length >= 3 && candidateFiles.size < 6) {
             val enc = URLEncoder.encode(cleanAr, "UTF-8")
-            val searchUrl = "https://ar.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=2&prop=images|coordinates|pageprops&imlimit=12&format=json"
+            val searchUrl = "https://ar.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$enc&gsrlimit=3&prop=images|coordinates|pageprops&imlimit=12&format=json"
             getJson(searchUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanAr) }
 
-            val geoUrl = "https://ar.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=500&ggslimit=3&prop=images|coordinates|pageprops&imlimit=10&format=json"
+            if (place.category == PlaceCategory.CITY && candidateFiles.size < 4 && !cleanAr.startsWith("محافظة ")) {
+                val govEnc = URLEncoder.encode("محافظة $cleanAr", "UTF-8")
+                val govUrl = "https://ar.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=$govEnc&gsrlimit=2&prop=images|coordinates|pageprops&imlimit=12&format=json"
+                getJson(govUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanAr) }
+            }
+
+            val geoUrl = "https://ar.wikipedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=$wikiGeoRadius&ggslimit=3&prop=images|coordinates|pageprops&imlimit=10&format=json"
             getJson(geoUrl)?.optJSONObject("query")?.optJSONObject("pages")?.let { processWikiPages(it, cleanAr) }
         }
 
@@ -285,8 +298,7 @@ class PlacePhotoEngine(context: Context) {
     ): List<PlacePhoto> {
         val queries = buildList {
             if (cleanEn.length >= 3) {
-                val hasCityOrSaudi = listOf("riyadh", "jeddah", "makkah", "madinah", "dammam", "khobar", "saudi", "alula", "diriyah", "abha", "taif")
-                    .any { cleanEn.lowercase().contains(it) }
+                val hasCityOrSaudi = SAUDI_LOCATION_HINTS.any { cleanEn.lowercase().contains(it) }
                 add(if (hasCityOrSaudi) cleanEn else "$cleanEn Saudi")
             }
             if (cleanAr.length >= 3) add(cleanAr)
@@ -315,7 +327,11 @@ class PlacePhotoEngine(context: Context) {
         cleanEn: String,
         cleanAr: String
     ): List<PlacePhoto> {
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=300&ggsnamespace=6&ggslimit=10&prop=imageinfo|coordinates&iiprop=url|mime|size&iiurlwidth=720&format=json"
+        val geoRadius = when (place.category) {
+            PlaceCategory.CITY, PlaceCategory.DISTRICT -> 1500
+            else -> 350
+        }
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&generator=geosearch&ggscoord=${place.location.latitude}|${place.location.longitude}&ggsradius=$geoRadius&ggsnamespace=6&ggslimit=12&prop=imageinfo|coordinates&iiprop=url|mime|size&iiurlwidth=720&format=json"
         val pages = getJson(url)?.optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val out = mutableListOf<PlacePhoto>()
         val keys = pages.keys()
@@ -328,13 +344,19 @@ class PlacePhotoEngine(context: Context) {
 
             val matchesName = isRelevantPhotoTitle(title, "", cleanEn, cleanAr, place.category)
             var withinTightLandmarkRadius = false
-            if (!matchesName && place.category in PHYSICAL_LANDMARK_CATEGORIES) {
+            val maxGeoDistM = when {
+                place.category == PlaceCategory.CITY -> 1200.0
+                place.category in PHYSICAL_LANDMARK_CATEGORIES -> 180.0
+                place.category in TIGHT_POI_GEO_CATEGORIES -> 65.0
+                else -> 0.0
+            }
+            if (!matchesName && maxGeoDistM > 0.0) {
                 val c0 = p.optJSONArray("coordinates")?.optJSONObject(0)
                 val cLat = c0?.optDouble("lat", Double.NaN) ?: Double.NaN
                 val cLon = c0?.optDouble("lon", Double.NaN) ?: Double.NaN
                 if (cLat.isFinite() && cLon.isFinite()) {
                     val d = GeoMath.distanceMeters(place.location, com.example.model.GeoPoint(cLat, cLon))
-                    withinTightLandmarkRadius = d <= 180.0
+                    withinTightLandmarkRadius = d <= maxGeoDistM
                 }
             }
             if (!matchesName && !withinTightLandmarkRadius) continue
@@ -350,8 +372,7 @@ class PlacePhotoEngine(context: Context) {
     ): List<PlacePhoto> {
         val qBase = if (cleanEn.length >= 3) cleanEn else cleanAr
         if (qBase.length < 3) return emptyList()
-        val hasCityOrSaudi = listOf("riyadh", "jeddah", "makkah", "madinah", "dammam", "khobar", "saudi", "alula", "diriyah", "abha", "taif")
-            .any { qBase.lowercase().contains(it) }
+        val hasCityOrSaudi = SAUDI_LOCATION_HINTS.any { qBase.lowercase().contains(it) }
         val q = if (hasCityOrSaudi || qBase == cleanAr) qBase else "$qBase Saudi"
         val enc = URLEncoder.encode(q, "UTF-8")
         val url = "https://api.openverse.org/v1/images/?q=$enc&page_size=10&extension=jpg,jpeg,png"
@@ -456,9 +477,16 @@ class PlacePhotoEngine(context: Context) {
     }
 
     companion object {
-        const val USER_AGENT = "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)"
+        const val USER_AGENT = "SaudiGPS/6.0.9 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)"
         private const val MAX_PHOTOS = 4
-        private const val MAX_CACHED_PLACES = 120
+        private const val MAX_CACHED_PLACES = 240
+
+        private val SAUDI_LOCATION_HINTS = listOf(
+            "riyadh", "jeddah", "makkah", "madinah", "dammam", "khobar", "saudi",
+            "alula", "diriyah", "abha", "taif", "buraydah", "tabuk", "hail",
+            "jazan", "najran", "baha", "sakaka", "arar", "yanbu", "jubail",
+            "qatif", "hofuf", "khamis"
+        )
 
         private val NATIONWIDE_CHAIN_CATEGORIES = setOf(
             PlaceCategory.RESTAURANT,
@@ -466,17 +494,26 @@ class PlacePhotoEngine(context: Context) {
             PlaceCategory.BOOKSTORE,
             PlaceCategory.PHARMACY,
             PlaceCategory.GROCERY,
-            PlaceCategory.FUEL
+            PlaceCategory.FUEL,
+            PlaceCategory.SERVICED_APARTMENT
         )
 
         private val PHYSICAL_LANDMARK_CATEGORIES = setOf(
             PlaceCategory.MALL,
             PlaceCategory.HOTEL,
+            PlaceCategory.SERVICED_APARTMENT,
+            PlaceCategory.HOSPITAL,
             PlaceCategory.MOSQUE,
             PlaceCategory.AIRPORT,
             PlaceCategory.UNIVERSITY,
             PlaceCategory.TOURISM,
             PlaceCategory.RAILWAY
+        )
+
+        private val TIGHT_POI_GEO_CATEGORIES = setOf(
+            PlaceCategory.RESTAURANT,
+            PlaceCategory.CAFE,
+            PlaceCategory.PHARMACY
         )
 
         private val GENERIC_PIN_NAMES = setOf(
@@ -505,18 +542,25 @@ class PlacePhotoEngine(context: Context) {
 
         private val GEO_NOISE_WORDS = listOf("atm ", "atm_", "bank card", "selfie", "lucid air", "rear view", "car interior", "license plate")
 
+        private val MAJOR_CITY_STOP_WORDS = setOf(
+            "riyadh", "jeddah", "makkah", "madinah", "dammam", "khobar",
+            "الرياض", "جدة", "مكة", "المدينة", "الدمام", "الخبر"
+        )
+
         private val STOP_WORDS = setOf(
             "al", "ar", "as", "at", "el", "the", "of", "in", "and", "saudi", "arabia",
-            "riyadh", "jeddah", "makkah", "madinah", "dammam", "khobar", "mall", "center",
-            "centre", "park", "hotel", "mosque", "hospital", "clinic", "pharmacy", "restaurant",
-            "cafe", "coffee", "shop", "market", "markets", "store", "station", "airport",
-            "university", "school", "tower", "district", "street", "road", "branch",
-            "international", "grand", "city", "plaza", "square", "king", "prince", "bin",
-            "ibn", "dr", "world", "heritage", "site", "historic", "unesco",
+            "mall", "center", "centre", "park", "hotel", "mosque", "hospital", "clinic",
+            "pharmacy", "restaurant", "cafe", "coffee", "shop", "market", "markets", "store",
+            "station", "airport", "university", "school", "tower", "district", "street", "road",
+            "branch", "international", "grand", "city", "plaza", "square", "king", "prince",
+            "bin", "ibn", "dr", "world", "heritage", "site", "historic", "unesco",
+            "serviced", "apartment", "apartments", "aparthotel", "suites", "suite", "furnished",
+            "governorate", "province", "town", "village", "resort", "medical",
             "مول", "مجمع", "سوق", "أسواق", "اسواق", "حديقة", "بارك", "فندق", "برج", "مركز",
             "مسجد", "جامع", "مستشفى", "عيادة", "عيادات", "صيدلية", "مطعم", "مقهى", "كافيه",
-            "محطة", "مطار", "جامعة", "مدرسة", "حي", "شارع", "طريق", "الرياض", "جدة",
-            "مكة", "المدينة", "الدمام", "الخبر", "السعودية"
+            "محطة", "مطار", "جامعة", "مدرسة", "حي", "شارع", "طريق", "السعودية",
+            "شقق", "مخدومة", "فندقية", "مفروشة", "أجنحة", "وحدات", "سكنية",
+            "محافظة", "منطقة", "قرية", "مدينة", "منتجع", "طبي"
         )
 
         internal fun isGenericDroppedPin(name: String): Boolean {
@@ -589,8 +633,9 @@ class PlacePhotoEngine(context: Context) {
 
             val enTokens = tokenize(cleanQueryName(placeEn))
             val arTokens = tokenize(cleanQueryName(placeAr))
-            val distinctEn = enTokens.filter { it !in STOP_WORDS }
-            val distinctAr = arTokens.filter { it !in STOP_WORDS }
+            val activeStopWords = if (category == PlaceCategory.CITY) STOP_WORDS else STOP_WORDS + MAJOR_CITY_STOP_WORDS
+            val distinctEn = enTokens.filter { it !in activeStopWords }
+            val distinctAr = arTokens.filter { it !in activeStopWords }
 
             // If we have distinctive (non-generic) tokens, require at least one distinctive token match!
             if (distinctEn.isNotEmpty() || distinctAr.isNotEmpty()) {

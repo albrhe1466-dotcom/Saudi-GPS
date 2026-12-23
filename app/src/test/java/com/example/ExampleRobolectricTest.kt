@@ -970,24 +970,35 @@ class ExampleRobolectricTest {
             location = geom.first()
         )
         val initialSpans = listOf(com.example.model.RouteTrafficSpan(0, geom.lastIndex, com.example.model.RouteLaneCondition.CLEAR_BLUE))
+        // Brief 4-tick stop must stay CLEAR_BLUE (zero false traffic at traffic lights or behind 2 cars!)
+        val briefStopSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = initialSpans,
+            currentStep = arterialStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 8f,
+            consecutiveSlowTicks = 4
+        )
+        assertTrue("Brief 4-tick stops must stay CLEAR_BLUE", briefStopSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
         val redSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
             geometry = geom,
             currentSpans = initialSpans,
             currentStep = arterialStep,
             snappedSegmentIndex = 2,
-            realGpsSpeedKmh = 10f,
-            consecutiveSlowTicks = 4
+            realGpsSpeedKmh = 8f,
+            consecutiveSlowTicks = 18
         )
-        assertTrue("10 km/h real GPS must trigger HEAVY_RED", redSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        assertTrue("Sustained 18-tick 8 km/h crawl must trigger HEAVY_RED", redSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
         val yellowSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
             geometry = geom,
             currentSpans = redSpans,
             currentStep = arterialStep,
             snappedSegmentIndex = 2,
-            realGpsSpeedKmh = 24f,
-            consecutiveSlowTicks = 4
+            realGpsSpeedKmh = 18f,
+            consecutiveSlowTicks = 12
         )
-        assertTrue("24 km/h real GPS must trigger MILD_YELLOW", yellowSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+        assertTrue("Sustained 12-tick 18 km/h slowdown must trigger MILD_YELLOW", yellowSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
         val clearedSpans = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
             geometry = geom,
             currentSpans = yellowSpans,
@@ -998,6 +1009,17 @@ class ExampleRobolectricTest {
         )
         assertTrue("55 km/h real GPS must restore CLEAR_BLUE", clearedSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
 
+        val localArabicStep = arterialStep.copy(roadNameEn = "Local Street", roadNameAr = "الشارع المحلي")
+        val unchangedLocal = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
+            geometry = geom,
+            currentSpans = initialSpans,
+            currentStep = localArabicStep,
+            snappedSegmentIndex = 2,
+            realGpsSpeedKmh = 10f,
+            consecutiveSlowTicks = 20
+        )
+        assertTrue("الشارع المحلي must stay strictly CLEAR_BLUE even at 10 km/h", unchangedLocal.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
         val residentialStep = arterialStep.copy(roadNameEn = "Street 417", roadNameAr = "شارع رقم 417")
         val unchangedRes = com.example.data.saudi.SaudiRoadGraph.applyLiveGpsTrafficProbe(
             geometry = geom,
@@ -1005,7 +1027,7 @@ class ExampleRobolectricTest {
             currentStep = residentialStep,
             snappedSegmentIndex = 2,
             realGpsSpeedKmh = 10f,
-            consecutiveSlowTicks = 5
+            consecutiveSlowTicks = 20
         )
         assertTrue("Residential streets must stay CLEAR_BLUE", unchangedRes.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
 
@@ -1027,6 +1049,47 @@ class ExampleRobolectricTest {
         assertTrue("14px touch padding should count as a hit", com.example.auto.isTapInsideRecenterPill(pillRect, 90f, 320f))
         assertFalse(com.example.auto.isTapInsideRecenterPill(pillRect, 10f, 10f))
         assertFalse(com.example.auto.isTapInsideRecenterPill(android.graphics.RectF(), 180f, 320f))
+    }
+
+    @Test
+    fun `v6_1_0 reroute chime, Google Maps pairing URI, z16 crisp downloads, and forward offline routing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val voice = com.example.engine.VoiceGuidanceEngine(context)
+        try {
+            val pcm = voice.synthesizeChimePcm(com.example.engine.AlertSoundProfile.REROUTE_CHIME)
+            assertTrue("REROUTE_CHIME must synthesize non-empty PCM samples", pcm.isNotEmpty())
+        } finally {
+            voice.shutdown()
+        }
+
+        assertEquals(
+            "google.navigation:q=24.7136,46.6753&mode=d",
+            com.example.engine.buildGoogleMapsNavigationUri(
+                com.example.model.GeoPoint(24.7136, 46.6753),
+                com.example.model.TransportMode.DRIVING
+            )
+        )
+
+        val tileMgr = com.example.engine.TileCacheManager(context)
+        try {
+            assertTrue(
+                "Region offline downloads must include sharp z=16 street tiles",
+                16 in tileMgr.targetStreetZoomsForRegion()
+            )
+        } finally {
+            tileMgr.close()
+        }
+
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first { it.nameEn.contains("Kingdom", ignoreCase = true) }
+        val forwardRoutes = com.example.data.saudi.SaudiRoadGraph.computeOfflineRoutes(
+            origin = com.example.model.GeoPoint(24.8255, 46.6675),
+            originName = "Al Narjis",
+            destination = dest,
+            options = com.example.model.RouteOptions(transportMode = com.example.model.TransportMode.DRIVING),
+            driverHeadingDeg = 90f
+        )
+        assertTrue("Forward offline routing must return a valid route", forwardRoutes.isNotEmpty())
+        assertTrue(forwardRoutes.first().geometry.size >= 2)
     }
 
     @Test
@@ -1089,6 +1152,128 @@ class ExampleRobolectricTest {
         assertNotNull(parsed)
         assertEquals("6.0.9", parsed!!.versionName)
         assertEquals("https://albrhe1466-dotcom.github.io/Saudi-GPS/", parsed.downloadUrl)
+    }
+
+    @Test
+    fun `all 152 official Saudi governorates, capitals, towns, serviced apartments, POI pinpoints, and photos are covered`() {
+        val searchEngine = com.example.engine.SaudiPlaceSearchEngine()
+
+        val all152ArabicCitiesAndGovernorates = listOf(
+            // الرياض (23)
+            "الرياض", "الدرعية", "الخرج", "الدوادمي", "المجمعة", "القويعية", "وادي الدواسر", "الأفلاج",
+            "الزلفي", "شقراء", "حوطة بني تميم", "عفيف", "السليل", "ضرما", "المزاحمية", "رماح",
+            "ثادق", "حريملاء", "الحريق", "الغاط", "مرات", "الرين", "الدلم",
+            // مكة المكرمة (17)
+            "مكة المكرمة", "جدة", "الطائف", "القنفذة", "الليث", "رابغ", "الجموم", "خليص",
+            "الكامل", "الخرمة", "رنية", "تربة", "أضم", "ميسان", "العرضيات", "المويه", "بحرة",
+            // المدينة المنورة (9)
+            "المدينة المنورة", "ينبع", "العلا", "مهد الذهب", "بدر", "خيبر", "الحناكية", "وادي الفرع", "العيص",
+            // القصيم (13)
+            "بريدة", "عنيزة", "الرس", "المذنب", "البكيرية", "البدائع", "الأسياح", "النبهانية",
+            "عيون الجواء", "رياض الخبراء", "الشماسية", "عقلة الصقور", "ضرية",
+            // الشرقية (13)
+            "الدمام", "الأحساء", "حفر الباطن", "الجبيل", "القطيف", "الخبر", "الخفجي", "رأس تنورة",
+            "بقيق", "النعيرية", "قرية العليا", "العديد", "البيضاء",
+            // عسير (18)
+            "أبها", "خميس مشيط", "بيشة", "النماص", "محايل عسير", "سراة عبيدة", "تثليث", "رجال ألمع",
+            "أحد رفيدة", "ظهران الجنوب", "بلقرن", "المجاردة", "البرك", "بارق", "تنومة", "طريب", "الحرجة", "الأمواه",
+            // تبوك (7)
+            "تبوك", "الوجه", "ضباء", "تيماء", "أملج", "حقل", "البدع",
+            // حائل (9)
+            "حائل", "بقعاء", "الغزالة", "الشنان", "الحائط", "السليمي", "الشملي", "موقق", "سميراء",
+            // الحدود الشمالية (4)
+            "عرعر", "رفحاء", "طريف", "العويقيلة",
+            // جازان (17)
+            "جازان", "صبيا", "أبو عريش", "صامطة", "الحرث", "ضمد", "الريث", "بيش",
+            "فرسان", "الدائر", "أحد المسارحة", "العيدابي", "العارضة", "الدرب", "الطوال", "هروب", "فيفاء",
+            // نجران (8)
+            "نجران", "شرورة", "حبونا", "بدر الجنوب", "يدمة", "ثار", "خباش", "الخرخير",
+            // الباحة (10)
+            "الباحة", "بلجرشي", "المندق", "المخواة", "العقيق", "قلوة", "القرى", "غامد الزناد", "الحجرة", "بني حسن",
+            // الجوف (4)
+            "سكاكا", "القريات", "دومة الجندل", "طبرجل"
+        )
+        assertEquals(152, all152ArabicCitiesAndGovernorates.size)
+
+        val missing = all152ArabicCitiesAndGovernorates.filter { arabicName ->
+            val hits = searchEngine.searchOffline(arabicName)
+            hits.none { it.category == com.example.model.PlaceCategory.CITY }
+        }
+        assertTrue(
+            "Every one of the 152 Saudi capitals/governorates must exist offline; missing=$missing",
+            missing.isEmpty()
+        )
+
+        // Additional villages & settlements across provinces
+        for (extraTown in listOf("روضة سدير", "مدائن صالح", "ينبع الصناعية", "السودة", "وادي لجب", "الديسة", "رغدان", "أبو عجرم")) {
+            val hits = searchEngine.searchOffline(extraTown)
+            assertTrue("Expected extra Saudi town/village '$extraTown' to be searchable offline", hits.isNotEmpty())
+        }
+
+        // Map POI pinpoints for restaurants, pharmacies, hospitals, hotels, and serviced apartments
+        assertTrue(com.example.model.PlaceCategory.SERVICED_APARTMENT in com.example.data.saudi.SaudiAtlasData.mapPoiCategories)
+        val mapPois = com.example.data.saudi.SaudiAtlasData.mapPoiPlaces
+        assertTrue("Expected >= 20 offline serviced apartments", mapPois.count { it.category == com.example.model.PlaceCategory.SERVICED_APARTMENT } >= 20)
+        assertTrue("Expected >= 20 offline restaurants", mapPois.count { it.category == com.example.model.PlaceCategory.RESTAURANT } >= 20)
+        assertTrue("Expected >= 15 offline pharmacies", mapPois.count { it.category == com.example.model.PlaceCategory.PHARMACY } >= 15)
+        assertTrue("Expected >= 15 offline hospitals", mapPois.count { it.category == com.example.model.PlaceCategory.HOSPITAL } >= 15)
+        assertTrue("Expected >= 20 offline hotels", mapPois.count { it.category == com.example.model.PlaceCategory.HOTEL } >= 20)
+
+        // Live OSM & ArcGIS classification for serviced apartments, hotels, pharmacies, hospitals, restaurants
+        assertEquals(
+            com.example.model.PlaceCategory.SERVICED_APARTMENT,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "شقق بودل", tourism = "apartment")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.SERVICED_APARTMENT,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "بودل للشقق المخدومة", tourism = "hotel")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.HOTEL,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "Hilton Riyadh", tourism = "hotel")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.PHARMACY,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "صيدلية المجتمع", healthcare = "pharmacy")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.HOSPITAL,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyOsmPoiTags("", "", "", "", "مجمع المواساة الطبي", healthcare = "clinic")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.SERVICED_APARTMENT,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory("Serviced Apartment", "العييري للوحدات السكنية المفروشة")
+        )
+        assertEquals(
+            com.example.model.PlaceCategory.RESTAURANT,
+            com.example.engine.LiveNeighborhoodPoiEngine.classifyArcGisCategory("Restaurant", "مطعم الرومانسية")
+        )
+
+        // PlacePhotoEngine relevance checks for Saudi cities, governorates, serviced apartments, hospitals, pharmacies, restaurants
+        assertTrue(
+            "Major city Riyadh must accept Riyadh skyline photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Riyadh skyline at sunset.jpg", "", "Riyadh", "الرياض", com.example.model.PlaceCategory.CITY
+            )
+        )
+        assertTrue(
+            "Governorate Al-Namas must accept Arabic governorate photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "محافظة النماص عسير.jpg", "", "Al-Namas", "النماص", com.example.model.PlaceCategory.CITY
+            )
+        )
+        assertTrue(
+            "Serviced apartment brand Boudl must accept Boudl photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Boudl Hotel Suites Riyadh.jpg", "", "Boudl Serviced Apartments", "بودل للشقق المخدومة", com.example.model.PlaceCategory.SERVICED_APARTMENT
+            )
+        )
+        assertFalse(
+            "Serviced apartment must reject unrelated apartment photo",
+            com.example.engine.PlacePhotoEngine.isRelevantPhotoTitle(
+                "Luxury apartment in Manhattan.jpg", "", "Boudl Serviced Apartments", "بودل للشقق المخدومة", com.example.model.PlaceCategory.SERVICED_APARTMENT
+            )
+        )
     }
 
     @Test

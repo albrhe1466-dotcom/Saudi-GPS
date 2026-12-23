@@ -65,6 +65,7 @@ val PoiCafeColor = Color(0xFFA65E2E)         // Rich Coffee Amber for Coffee Sho
 val PoiBookstoreColor = Color(0xFFC9382B)    // Crimson for Bookstores
 val PoiParkColor = Color(0xFF1B9E4B)         // Lush Green for Parks
 val PoiHotelColor = Color(0xFF6D28D9)        // Royal Plum for Hotels
+val PoiApartmentColor = Color(0xFF4F46E5)    // Royal Indigo for Serviced Apartments
 val PoiMosqueColor = Color(0xFF0B6B4F)       // Royal Saudi Emerald for Mosques
 val PoiHospitalColor = Color(0xFFDC2626)     // Medical Crimson for Hospitals & Clinics
 val PoiPharmacyColor = Color(0xFF0D9488)     // Medical Teal for Pharmacies (Pill Icon)

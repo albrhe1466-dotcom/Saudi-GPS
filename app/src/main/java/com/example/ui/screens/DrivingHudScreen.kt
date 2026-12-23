@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.TileCacheManager
+import com.example.engine.openInGoogleMapsNavigation
 import com.example.model.*
 import com.example.ui.components.CommunityReportSheet
 import com.example.ui.components.colorForHazard
@@ -670,10 +672,10 @@ fun InlineDrivingHud(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val primaryBottomText = if (session.hasArrived) {
-                                if (isAr) "لقد وصلت بنجاح" else "You have arrived"
-                            } else {
-                                GeoMath.formatDuration(
+                            val primaryBottomText = when {
+                                session.hasArrived -> if (isAr) "لقد وصلت بنجاح" else "You have arrived"
+                                session.isRerouting -> if (isAr) "إعادة حساب المسار…" else "Rerouting…"
+                                else -> GeoMath.formatDuration(
                                     session.remainingDurationSeconds,
                                     uiState.settings.language
                                 )
@@ -685,12 +687,23 @@ fun InlineDrivingHud(
                             ) { label ->
                                 Text(
                                     text = label,
-                                    fontSize = if (session.hasArrived) 21.sp else 26.sp,
-                                    lineHeight = if (session.hasArrived) 26.sp else 30.sp,
+                                    fontSize = if (session.hasArrived || session.isRerouting) 18.sp else 26.sp,
+                                    lineHeight = if (session.hasArrived || session.isRerouting) 23.sp else 30.sp,
                                     color = RoyalEmerald,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (session.isRerouting) {
+                                LinearProgressIndicator(
+                                    color = RoyalEmerald,
+                                    trackColor = RoyalEmerald.copy(alpha = 0.16f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .testTag("hud_rerouting_indicator")
                                 )
                             }
                             val subPillText = if (session.hasArrived) {
@@ -870,6 +883,29 @@ fun InlineDrivingHud(
                                         }
                                     }
                                 }
+                            }
+                            val hudContext = LocalContext.current
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    openInGoogleMapsNavigation(
+                                        context = hudContext,
+                                        destination = session.activeRoute.destination,
+                                        mode = session.activeRoute.transportMode
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth().height(42.dp).testTag("hud_pair_google_maps_button")
+                            ) {
+                                Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAr) "فتح المسار في خرائط جوجل" else "Pair with Google Maps",
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                         }
                     }

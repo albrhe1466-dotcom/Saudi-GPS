@@ -45,7 +45,10 @@ enum class AlertSoundProfile {
     CONSTRUCTION_WORK,
 
     /** Three-step caution cadence for Lane Closure. */
-    LANE_CLOSURE_WARN
+    LANE_CLOSURE_WARN,
+
+    /** Clean dual recalculation chime when rerouting off-course. */
+    REROUTE_CHIME
 }
 
 internal data class PcmClip(
@@ -360,6 +363,11 @@ class VoiceGuidanceEngine(context: Context) {
                 Triple(659.25, 95, 0.50),
                 Triple(0.0, 40, 0.0),
                 Triple(523.25, 160, 0.48)
+            )
+            AlertSoundProfile.REROUTE_CHIME -> listOf(
+                Triple(587.33, 85, 0.50),
+                Triple(0.0, 35, 0.0),
+                Triple(783.99, 120, 0.54)
             )
         }
 

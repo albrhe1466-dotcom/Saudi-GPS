@@ -250,10 +250,15 @@ object SaudiRoadGraph {
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
-        options: RouteOptions
+        options: RouteOptions,
+        driverHeadingDeg: Float? = null
     ): List<NavigationRoute> {
         val directDist = GeoMath.distanceMeters(origin, destination.location)
-        val startNode = findNearestNode(origin)
+        val startNode = findForwardStartNode(origin, destination.location, driverHeadingDeg)
+            ?: return listOf(
+                buildLocalUrbanRoute(origin, originName, destination, options, variant = 0),
+                buildLocalUrbanRoute(origin, originName, destination, options, variant = 1)
+            )
         val endNode = findNearestNode(destination.location)
 
         // Only use the simple 2-leg street-grid fallback for very short neighborhood hops (< 1.8 km)
@@ -321,6 +326,32 @@ object SaudiRoadGraph {
 
     private fun findNearestNode(point: GeoPoint): RoadNode {
         return nodes.values.minBy { GeoMath.distanceMeters(point, it.point) }
+    }
+
+    /**
+     * Picks the nearest arterial junction strictly AHEAD of [origin] toward [destination]
+     * (rejecting nodes > 115° behind [driverHeadingDeg] or > 350 m farther from destination)
+     * so offline routing NEVER pulls the driver backwards into a reverse/house-cutting V-triangle.
+     */
+    private fun findForwardStartNode(
+        origin: GeoPoint,
+        destination: GeoPoint,
+        driverHeadingDeg: Float?
+    ): RoadNode? {
+        val originToDest = GeoMath.distanceMeters(origin, destination)
+        val forwardCandidates = nodes.values.filter { node ->
+            val dOrigin = GeoMath.distanceMeters(origin, node.point)
+            if (dOrigin < 35.0) return@filter true
+            val dDest = GeoMath.distanceMeters(node.point, destination)
+            if (dDest > originToDest + 350.0) return@filter false
+            if (driverHeadingDeg != null && driverHeadingDeg.isFinite()) {
+                val bearing = GeoMath.bearingDegrees(origin, node.point)
+                val diff = abs(GeoMath.normalizeAngleDiff(bearing, driverHeadingDeg))
+                if (diff > 115f) return@filter false
+            }
+            true
+        }
+        return forwardCandidates.minByOrNull { GeoMath.distanceMeters(origin, it.point) }
     }
 
     private fun runDijkstra(
@@ -812,7 +843,10 @@ object SaudiRoadGraph {
         val combined = "$roadNameEn $roadNameAr".lowercase()
         if (combined.contains("alley") || combined.contains("lane") ||
             combined.contains("زقاق") || combined.contains("ممر") ||
-            combined.contains("شارع رقم")
+            combined.contains("شارع رقم") ||
+            combined.contains("الشارع المحلي") || combined.contains("local street") ||
+            combined.contains("service") || combined.contains("ramp") ||
+            combined.contains("exit") || combined.contains("link")
         ) return true
         if (NUMBERED_STREET_EN.containsMatchIn(roadNameEn)) return true
         if (NUMBERED_ROUTE_AR.containsMatchIn(roadNameAr) && stepDistanceMeters < 900.0) return true
@@ -1158,11 +1192,15 @@ object SaudiRoadGraph {
         if (isLocalResidentialRoad(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)) {
             return currentSpans
         }
+        if (currentStep.distanceMeters < 800.0 && !isMajorNamedArterial(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)) {
+            return currentSpans
+        }
 
+        // Strict anti-false-traffic guard: stopping at a red light or behind 2 cars NEVER paints yellow/red!
         val targetCondition: RouteLaneCondition = when {
-            realGpsSpeedKmh >= 42f -> RouteLaneCondition.CLEAR_BLUE
-            consecutiveSlowTicks >= 3 && realGpsSpeedKmh < 16f -> RouteLaneCondition.HEAVY_RED
-            consecutiveSlowTicks >= 3 && realGpsSpeedKmh in 16f..34f -> RouteLaneCondition.MILD_YELLOW
+            realGpsSpeedKmh >= 38f -> RouteLaneCondition.CLEAR_BLUE
+            consecutiveSlowTicks >= 18 && realGpsSpeedKmh < 10f -> RouteLaneCondition.HEAVY_RED
+            consecutiveSlowTicks >= 12 && realGpsSpeedKmh in 8f..22f -> RouteLaneCondition.MILD_YELLOW
             else -> return currentSpans
         }
 

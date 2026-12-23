@@ -149,6 +149,29 @@ object LocalStreetGraph {
         enqueueCellFetch(cLat, cLon)
     }
 
+    /**
+     * Pre-warms real OSM street cells every ~1.2 km along an active route (up to 10 cells)
+     * so when Wi-Fi/cellular drops mid-trip, offline rerouting stays strictly on real streets!
+     */
+    fun warmAlongRoute(geometry: List<GeoPoint>, isOnline: Boolean) {
+        if (!isOnline || geometry.size < 2) return
+        val seenCells = HashSet<String>()
+        var distAccum = 1_200.0
+        for (i in geometry.indices) {
+            if (i > 0) {
+                distAccum += GeoMath.distanceMeters(geometry[i - 1], geometry[i])
+            }
+            if (distAccum < 1_200.0 && i != geometry.lastIndex) continue
+            distAccum = 0.0
+            val pt = geometry[i]
+            val key = "${floor(pt.latitude / CELL_SIZE_DEG).toInt()}_${floor(pt.longitude / CELL_SIZE_DEG).toInt()}"
+            if (seenCells.add(key)) {
+                warmAreaAround(pt, isOnline = true)
+                if (seenCells.size >= 10) break
+            }
+        }
+    }
+
     private fun enqueueCellFetch(cellLat: Int, cellLon: Int) {
         val key = "${cellLat}_${cellLon}"
         if (!attemptedCells.add(key)) return

@@ -86,7 +86,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 val b2 = async {
                     runCatching {
                         queryArcGisCategories(
-                            categories = "Food,Restaurant,Shopping Center,Bookstore",
+                            categories = "Food,Restaurant,Fast Food,Bakery,Grill,Shopping Center,Bookstore",
                             center = center,
                             searchExtent = extent,
                             langCode = langCode,
@@ -97,7 +97,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 val b3 = async {
                     runCatching {
                         queryArcGisCategories(
-                            categories = "Park,Mosque,Cemetery,Gas Station,School,College,University,Hospital,Clinic,Pharmacy,Hotel,Bus Station,Metro Station,Airport",
+                            categories = "Park,Mosque,Cemetery,Gas Station,School,College,University,Hospital,Clinic,Medical Center,Pharmacy,Hotel,Resort,Motel,Serviced Apartment,Apartments,Guest House,Bus Station,Metro Station,Airport",
                             center = center,
                             searchExtent = extent,
                             langCode = langCode,
@@ -105,10 +105,10 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                         )
                     }.getOrDefault(emptyList())
                 }
-                // Batch 4: Real OpenStreetMap neighborhood POIs (catches small local coffee shops, baqalas & pharmacies!)
+                // Batch 4: Real OpenStreetMap neighborhood POIs (catches small local coffee shops, baqalas, serviced apartments, hotels, restaurants, hospitals & pharmacies!)
                 val b4 = async {
                     runCatching {
-                        fetchOsmNeighborhoodPois(minLon, minLat, maxLon, maxLat, language)
+                        fetchOsmNeighborhoodPois(minLon, minLat, maxLon, maxLat)
                     }.getOrDefault(emptyList())
                 }
                 QuadResults(b1.await(), b2.await(), b3.await(), b4.await())
@@ -160,7 +160,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.0.9 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -184,7 +184,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 val rawType = attrs.optString("Type").trim()
                 val rawAddr = attrs.optString("Place_addr").trim().ifBlank { c.optString("address").trim() }
                 val rawCity = attrs.optString("City").trim().ifBlank {
-                    if (language == AppLanguage.ARABIC) "الرياض" else "Saudi Arabia"
+                    if (language == AppLanguage.ARABIC) "السعودية" else "Saudi Arabia"
                 }
 
                 val category = classifyArcGisCategory(rawType, rawName) ?: continue
@@ -215,8 +215,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
         minLon: Double,
         minLat: Double,
         maxLon: Double,
-        maxLat: Double,
-        language: AppLanguage
+        maxLat: Double
     ): List<SaudiPlace> {
         // Clamp bbox to <= 0.016 deg so OSM map.json responds in ~1.2 s
         val cLat = (minLat + maxLat) * 0.5
@@ -229,7 +228,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
         )
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.0.9 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .header("Accept", "application/json")
             .build()
 
@@ -266,7 +265,9 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                     leisure = tags.optString("leisure"),
                     highway = tags.optString("highway"),
                     name = bestName,
-                    landuse = tags.optString("landuse")
+                    landuse = tags.optString("landuse"),
+                    tourism = tags.optString("tourism"),
+                    healthcare = tags.optString("healthcare")
                 ) ?: continue
 
                 val pt: GeoPoint = if (el.optString("type") == "node") {
@@ -300,8 +301,8 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                         nameAr = pureAr.ifBlank { bestName },
                         subtitleEn = category.labelEn,
                         subtitleAr = category.labelAr,
-                        regionEn = if (language == AppLanguage.ARABIC) "Saudi Arabia" else "Riyadh",
-                        regionAr = if (language == AppLanguage.ARABIC) "الرياض" else "السعودية",
+                        regionEn = "Saudi Arabia",
+                        regionAr = "السعودية",
                         category = category,
                         location = pt,
                         isOfflineBundled = false
@@ -384,7 +385,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
     companion object {
         private const val CELL_SIZE_DEG = 0.015 // ~1.6 km neighborhood bucket
         private const val CELL_PAD_DEG = 0.005
-        private const val MAX_CACHED_POIS = 900
+        private const val MAX_CACHED_POIS = 1500
 
         /**
          * Pure testable classifier mapping OpenStreetMap POI tags to exact Saudi GPS categories.
@@ -395,20 +396,31 @@ class LiveNeighborhoodPoiEngine(context: Context) {
             leisure: String,
             highway: String,
             name: String,
-            landuse: String = ""
+            landuse: String = "",
+            tourism: String = "",
+            healthcare: String = ""
         ): PlaceCategory? {
             val am = amenity.lowercase()
             val sh = shop.lowercase()
             val le = leisure.lowercase()
             val hw = highway.lowercase()
             val lu = landuse.lowercase()
+            val tu = tourism.lowercase()
+            val hc = healthcare.lowercase()
             return when {
                 lu == "cemetery" || am == "grave_yard" -> PlaceCategory.CEMETERY
+                tu in setOf("apartment", "guest_house", "chalet") -> PlaceCategory.SERVICED_APARTMENT
+                tu in setOf("hotel", "motel", "resort", "hostel") -> {
+                    val lowerName = name.lowercase()
+                    if (isServicedApartmentName(lowerName)) PlaceCategory.SERVICED_APARTMENT else PlaceCategory.HOTEL
+                }
                 am == "cafe" || sh == "coffee" || sh == "tea" -> PlaceCategory.CAFE
                 sh in setOf("convenience", "supermarket", "grocery", "greengrocer", "mini_market", "general") ->
                     PlaceCategory.GROCERY
-                am == "pharmacy" -> PlaceCategory.PHARMACY
-                am == "hospital" || am == "clinic" || am == "doctors" || am == "dentist" -> PlaceCategory.HOSPITAL
+                am == "pharmacy" || hc == "pharmacy" -> PlaceCategory.PHARMACY
+                am == "hospital" || am == "clinic" || am == "doctors" || am == "dentist" ||
+                    hc in setOf("hospital", "clinic", "doctor", "dentist", "centre", "laboratory") ->
+                    PlaceCategory.HOSPITAL
                 am == "restaurant" || am == "fast_food" -> PlaceCategory.RESTAURANT
                 am == "place_of_worship" -> PlaceCategory.MOSQUE
                 am == "fuel" -> PlaceCategory.FUEL
@@ -418,7 +430,7 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 sh == "mall" || sh == "department_store" -> PlaceCategory.MALL
                 le == "park" || le == "garden" -> PlaceCategory.PARK
                 hw == "bus_stop" || am == "bus_station" -> PlaceCategory.BUS_STOP
-                else -> classifyArcGisCategory("$am $sh $le $hw $lu", name)
+                else -> classifyArcGisCategory("$am $sh $le $hw $lu $tu $hc", name)
             }
         }
 
@@ -491,24 +503,61 @@ class LiveNeighborhoodPoiEngine(context: Context) {
                 t.contains("pharmacy") || t.contains("drugstore") || t.contains("chemist") ||
                     n.contains("pharmacy") || n.contains("صيدلية") || n.contains("صيدليه") || n.contains("صيدليات") ||
                     n.contains("النهدي") || n.contains("nahdi") || n.contains("الدواء") || n.contains("aldawaa") ||
-                    n.contains("al dawaa") || n.contains("وايتس") || n.contains("whites") || n.contains("آدم") ->
+                    n.contains("al dawaa") || n.contains("وايتس") || n.contains("whites") || n.contains("آدم") ||
+                    n.contains("المجتمع") || n.contains("al mujtama") || n.contains("ليمون") || n.contains("lemon pharmacy") ||
+                    n.contains("كنوز") || n.contains("kunooz") || n.contains("المتحدة") || n.contains("united pharmacy") ||
+                    n.contains("أورانج") || n.contains("غيداء") ->
                     PlaceCategory.PHARMACY
                 t.contains("hospital") || t.contains("clinic") || t.contains("medical") || t.contains("dentist") ||
+                    t.contains("healthcare") || t.contains("polyclinic") ||
                     n.contains("hospital") || n.contains("clinic") || n.contains("مستشفى") || n.contains("مستوصف") ||
-                    n.contains("عيادة") || n.contains("عيادات") || n.contains("طبي") || n.contains("physio") ->
+                    n.contains("عيادة") || n.contains("عيادات") || n.contains("طبي") || n.contains("physio") ||
+                    n.contains("الحبيب") || n.contains("al habib") || n.contains("دله") || n.contains("dallah") ||
+                    n.contains("المواساة") || n.contains("mouwasat") || n.contains("فقيه") || n.contains("fakeeh") ||
+                    n.contains("السعودي الألماني") || n.contains("saudi german") || n.contains("الحمادي") ||
+                    n.contains("al hammadi") || n.contains("مجمع طبي") || n.contains("مركز صحي") ||
+                    n.contains("رعاية صحية") || n.contains("medical center") ->
                     PlaceCategory.HOSPITAL
+                t.contains("serviced apartment") || t.contains("hotel apartment") || t.contains("aparthotel") ||
+                    t.contains("apartment") || t.contains("guest house") || t.contains("guesthouse") ||
+                    t.contains("chalet") || t.contains("furnished") || isServicedApartmentName(n) ->
+                    PlaceCategory.SERVICED_APARTMENT
                 t.contains("hotel") || t.contains("resort") || t.contains("motel") || t.contains("lodging") ||
                     n.contains("hotel") || n.contains("فندق") || n.contains("أجنحة") || n.contains("منتجع") ->
                     PlaceCategory.HOTEL
                 t.contains("food") || t.contains("restaurant") || t.contains("pizza") || t.contains("burger") ||
                     t.contains("bakery") || t.contains("grill") || t.contains("chicken") || t.contains("steak") ||
-                    t.contains("sushi") || t.contains("seafood") || t.contains("diner") ||
-                    n.contains("مطعم") || n.contains("بوفية") || n.contains("بوفيه") || n.contains("بيتزا") ||
-                    n.contains("برجر") || n.contains("شاورما") || n.contains("بروست") || n.contains("فول") ||
-                    n.contains("بخاري") || n.contains("مندی") || n.contains("مندي") || n.contains("albaik") || n.contains("البيك") ->
+                    t.contains("sushi") || t.contains("seafood") || t.contains("diner") || t.contains("fast food") ||
+                    t.contains("cafeteria") ||
+                    n.contains("مطعم") || n.contains("مطاعم") || n.contains("مطبخ") || n.contains("مطابخ") ||
+                    n.contains("بوفية") || n.contains("بوفيه") || n.contains("بيتزا") || n.contains("برجر") ||
+                    n.contains("شاورما") || n.contains("بروست") || n.contains("فول") || n.contains("بخاري") ||
+                    n.contains("مندی") || n.contains("مندي") || n.contains("كبسة") || n.contains("مظبي") ||
+                    n.contains("مضغوط") || n.contains("مشويات") || n.contains("كباب") || n.contains("مأكولات") ||
+                    n.contains("albaik") || n.contains("البيك") || n.contains("herfy") || n.contains("هرفي") ||
+                    n.contains("kudu") || n.contains("كودو") || n.contains("shawarmer") || n.contains("شاورمر") ||
+                    n.contains("al tazaj") || n.contains("الطازج") || n.contains("al romansiah") || n.contains("الرومانسية") ||
+                    n.contains("mcdonald") || n.contains("ماكدونالدز") || n.contains("kfc") || n.contains("كنتاكي") ||
+                    n.contains("hardee") || n.contains("هارديز") || n.contains("burger king") || n.contains("برجر كنج") ||
+                    n.contains("dominos") || n.contains("دومينوز") ->
                     PlaceCategory.RESTAURANT
                 else -> null
             }
+        }
+
+        private fun isServicedApartmentName(n: String): Boolean {
+            return n.contains("serviced apartment") || n.contains("hotel apartment") || n.contains("aparthotel") ||
+                n.contains("furnished apartment") || n.contains("apartments") || n.contains("residence inn") ||
+                (n.contains("شقق") && (n.contains("مخدوم") || n.contains("فندقي") || n.contains("مفروش"))) ||
+                n.contains("للشقق") ||
+                (n.contains("أجنحة") && n.contains("فندقي")) || (n.contains("اجنحة") && n.contains("فندقي")) ||
+                (n.contains("وحدات") && (n.contains("سكني") || n.contains("مفروش"))) ||
+                n.contains("شاليه") || n.contains("شاليهات") || n.contains("استراحة") ||
+                n.contains("boudl") || n.contains("بودل") || n.contains("braira") || n.contains("برايرا") ||
+                n.contains("ascott") || n.contains("أسكوت") || n.contains("اسكوت") ||
+                n.contains("citadines") || n.contains("سيتادين") || n.contains("fraser suites") ||
+                n.contains("فريزر سويتس") || n.contains("alayyeri") || n.contains("العييري") ||
+                n.contains("al muhaidb") || n.contains("المهيدب") || n.contains("ريزيدنس إن")
         }
     }
 }

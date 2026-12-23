@@ -51,6 +51,7 @@ object SaudiProvincesGazetteer {
         town("t_khurma", "Al Khurma", "الخرمة", "Makkah", "مكة المكرمة", 21.9086, 42.0339, listOf("khurma")),
         town("t_muwayh", "Al Muwayh", "المويه", "Makkah", "مكة المكرمة", 22.4333, 41.7583, listOf("muwayh")),
         town("t_adham", "Adham", "أضم", "Makkah", "مكة المكرمة", 20.4744, 40.8622, listOf("adham")),
+        town("t_ardiyat", "Al Ardiyat", "العرضيات", "Makkah", "مكة المكرمة", 19.4550, 41.7610, listOf("ardiyat", "al ardiyat", "namirah", "نمرة", "ثريبان")),
         town("t_bahrah", "Bahrah", "بحرة", "Makkah", "مكة المكرمة", 21.4017, 39.4508, listOf("bahrah")),
         town("t_thuwal", "Thuwal", "ثول", "Makkah", "مكة المكرمة", 22.2836, 39.1041, listOf("thuwal")),
         town("t_alhada", "Al Hada", "الهدا", "Makkah", "مكة المكرمة", 21.3653, 40.2785, listOf("hada", "taif mountain")),
@@ -80,7 +81,8 @@ object SaudiProvincesGazetteer {
         town("t_qaryat_ulya", "Qaryat Al Ulya", "قرية العليا", "Eastern Province", "المنطقة الشرقية", 27.5586, 47.7058, listOf("qaryat")),
         town("t_mubarraz", "Al Mubarraz", "المبرز", "Eastern Province", "المنطقة الشرقية", 25.4077, 49.5903, listOf("mubarraz", "ahsa")),
         town("t_oyoun", "Al Oyoun", "العيون", "Eastern Province", "المنطقة الشرقية", 25.5886, 49.5986, listOf("oyoun")),
-        town("t_udeid", "Al Udeid (Salwa)", "العديد (سلوى)", "Eastern Province", "المنطقة الشرقية", 24.7392, 50.7422, listOf("salwa", "udeid")),
+        town("t_udeid", "Al Udeid (Salwa)", "العديد (سلوى)", "Eastern Province", "المنطقة الشرقية", 24.7392, 50.7422, listOf("salwa", "udeid", "العديد")),
+        town("t_albayda_ep", "Al Bayda", "البيضاء", "Eastern Province", "المنطقة الشرقية", 26.4711, 49.7975, listOf("al bayda", "bayda", "البيضاء", "البيضا")),
 
         // === 5. AL-QASSIM PROVINCE (منطقة القصيم) ===
         town("t_unaizah", "Unaizah", "عنيزة", "Al-Qassim", "القصيم", 26.0840, 43.9935, listOf("onaizah", "unaizah")),
@@ -105,6 +107,7 @@ object SaudiProvincesGazetteer {
         town("t_tanomah", "Tanomah", "تنومة", "Asir", "عسير", 18.9261, 42.1722, listOf("tanomah")),
         town("t_bareq", "Bareq", "بارق", "Asir", "عسير", 18.9261, 41.9369, listOf("bareq")),
         town("t_majardah", "Al Majardah", "المجاردة", "Asir", "عسير", 19.1244, 41.9231, listOf("majardah")),
+        town("t_turaib", "Turaib", "طريب", "Asir", "عسير", 19.0969, 42.8638, listOf("turaib", "tarib", "طريب")),
 
         // === 7. TABUK PROVINCE (منطقة تبوك) ===
         town("t_neom", "NEOM / The Line", "نيوم / ذا لاين", "Tabuk", "تبوك", 28.2500, 35.1100, listOf("neom", "the line", "oxagon", "sharma")),
@@ -137,10 +140,12 @@ object SaudiProvincesGazetteer {
         town("t_baysh", "Baysh", "بيش", "Jazan", "جازان", 17.3764, 42.5408, listOf("baysh")),
         town("t_addarb", "Ad Darb", "الدرب", "Jazan", "جازان", 17.7219, 42.2539, listOf("darb")),
         town("t_ahad_masarihah", "Ahad Al Masarihah", "أحد المسارحة", "Jazan", "جازان", 16.7097, 42.9553, listOf("masarihah")),
-        town("t_farasan", "Farasan Island", "جزر فرسان", "Jazan", "جازان", 16.7022, 42.1183, listOf("farasan")),
-        town("t_fayfa", "Fayfa Mountains", "جبال فيفاء", "Jazan", "جازان", 17.2650, 43.1061, listOf("fayfa", "faifa")),
+        town("t_farasan", "Farasan Island", "فرسان", "Jazan", "جازان", 16.7022, 42.1183, listOf("farasan", "جزر فرسان")),
+        town("t_fayfa", "Fayfa Mountains", "فيفاء", "Jazan", "جازان", 17.2650, 43.1061, listOf("fayfa", "faifa", "جبال فيفاء", "فيفا")),
         town("t_damad", "Damad", "ضمد", "Jazan", "جازان", 17.1050, 42.7717, listOf("damad")),
-        town("t_dayer", "Al Dayer", "الداير (بني مالك)", "Jazan", "جازان", 17.3408, 43.1511, listOf("dayer")),
+        town("t_dayer", "Al Dayer", "الدائر", "Jazan", "جازان", 17.3408, 43.1511, listOf("dayer", "الداير", "بني مالك")),
+        town("t_harth", "Al Harth (Al Khubah)", "الحرث", "Jazan", "جازان", 16.8000, 43.1500, listOf("harth", "al harth", "khubah", "الخوبة")),
+        town("t_rayth", "Al Rayth", "الريث", "Jazan", "جازان", 17.3500, 42.8800, listOf("rayth", "al rayth", "الريث")),
 
         // === 11. NAJRAN PROVINCE (منطقة نجران) ===
         town("t_sharurah", "Sharurah", "شرورة", "Najran", "نجران", 17.4851, 47.1162, listOf("sharurah")),
@@ -149,6 +154,7 @@ object SaudiProvincesGazetteer {
         town("t_yadamah", "Yadamah", "يدمة", "Najran", "نجران", 18.4369, 44.1603, listOf("yadamah")),
         town("t_thar", "Thar", "ثار", "Najran", "نجران", 17.9519, 44.1725, listOf("thar")),
         town("t_khubash", "Khubash", "خباش", "Najran", "نجران", 17.5472, 44.7169, listOf("khubash")),
+        town("t_kharkhir", "Al Kharkhir", "الخرخير", "Najran", "نجران", 18.8607, 51.1292, listOf("kharkhir", "al kharkhir", "الخرخير")),
 
         // === 12. AL-BAHA PROVINCE (منطقة الباحة) ===
         town("t_baljurashi", "Baljurashi", "بلجرشي", "Al-Baha", "الباحة", 19.8594, 41.5572, listOf("baljurashi")),
@@ -157,6 +163,8 @@ object SaudiProvincesGazetteer {
         town("t_qilwah", "Qilwah", "قلوة", "Al-Baha", "الباحة", 19.9514, 41.2414, listOf("qilwah")),
         town("t_aqiq", "Al Aqiq", "العقيق", "Al-Baha", "الباحة", 20.2683, 41.6589, listOf("aqiq")),
         town("t_qura", "Al Qura", "القرى", "Al-Baha", "الباحة", 20.1419, 41.4258, listOf("qura")),
+        town("t_hajrah", "Al Hajrah", "الحجرة", "Al-Baha", "الباحة", 20.2333, 41.0500, listOf("hajrah", "al hajrah", "الحجرة")),
+        town("t_bani_hasan", "Bani Hasan", "بني حسن", "Al-Baha", "الباحة", 20.0564, 41.3661, listOf("bani hasan", "بني حسن")),
 
         // === 13. AL-JOUF PROVINCE (منطقة الجوف) ===
         town("t_dumat", "Dumat Al Jandal", "دومة الجندل", "Al-Jouf", "الجوف", 29.8117, 39.8672, listOf("dumat", "domat")),
@@ -230,6 +238,112 @@ object SaudiProvincesGazetteer {
         town("t_wadeeah", "Al Wadeeah", "الوديعة", "Najran", "نجران", 16.9600, 47.0900, listOf("wadeeah")),
         town("t_dhee_ain", "Thee Ain Heritage Village", "قرية ذي عين التراثية", "Al-Baha", "الباحة", 19.9294, 41.4419, listOf("thee ain", "dhee ain")),
         town("t_ghamid_zinad", "Ghamid Al Zinad", "غامد الزناد", "Al-Baha", "الباحة", 19.5911, 41.5236, listOf("ghamid zinad")),
+
+        // === EXPANDED SAUDI TOWNS, VILLAGES, HERITAGE SETTLEMENTS & BORDER HUBS (ALL 13 PROVINCES) ===
+        // Riyadh Province Towns & Villages
+        town("t_rawdat_sudair", "Rawdat Sudair", "روضة سدير", "Riyadh", "الرياض", 25.5889, 45.5731, listOf("rawdat sudair", "سدير")),
+        town("t_jubailah", "Al Jubailah", "الجبيلة", "Riyadh", "الرياض", 24.8964, 46.4472, listOf("jubailah")),
+        town("t_banban", "Banban", "بنبان", "Riyadh", "الرياض", 24.9964, 46.5972, listOf("banban")),
+        town("t_khamasin", "Al Khamasin", "الخماسين", "Riyadh", "الرياض", 20.4711, 44.7567, listOf("khamasin", "wadi dawasir")),
+        town("t_ammariyah", "Al Ammariyah", "العمارية", "Riyadh", "الرياض", 24.8153, 46.4472, listOf("ammariyah")),
+        town("t_salbukh", "Salbukh", "صلبوخ", "Riyadh", "الرياض", 25.0750, 46.3450, listOf("salbukh")),
+        town("t_malham", "Malham", "ملهم", "Riyadh", "الرياض", 25.1586, 46.3264, listOf("malham")),
+        town("t_ruwaydah", "Al Ruwaydah", "الرويضة", "Riyadh", "الرياض", 23.8167, 44.7833, listOf("ruwaydah", "رويضة العرض")),
+        town("t_khasirah", "Al Khasirah", "الخاصرة", "Riyadh", "الرياض", 23.4333, 43.7833, listOf("khasirah")),
+        town("t_haddar", "Al Haddar", "الهدار", "Riyadh", "الرياض", 21.9767, 45.9511, listOf("haddar", "aflaj")),
+        // Makkah Province Towns & Villages
+        town("t_sail_kabir", "Al Sail Al Kabir", "السيل الكبير", "Makkah", "مكة المكرمة", 21.6228, 40.4222, listOf("sail kabir", "qarn al manazil", "قرن المنازل")),
+        town("t_sail_saghir", "Al Sail Al Saghir", "السيل الصغير", "Makkah", "مكة المكرمة", 21.5250, 40.4917, listOf("sail saghir")),
+        town("t_asfan", "Asfan", "عسفان", "Makkah", "مكة المكرمة", 21.9189, 39.3472, listOf("asfan")),
+        town("t_dhahban", "Dhahban", "ذهبان", "Makkah", "مكة المكرمة", 21.9228, 39.1153, listOf("dhahban")),
+        town("t_shuaybah", "Al Shuaybah", "الشعيبة", "Makkah", "مكة المكرمة", 20.6800, 39.5200, listOf("shuaybah")),
+        town("t_hawiyah", "Al Hawiyah", "الحوية", "Makkah", "مكة المكرمة", 21.4342, 40.4944, listOf("hawiyah", "taif")),
+        town("t_namirah", "Namirah (Al Ardiyat)", "نمرة (العرضيات)", "Makkah", "مكة المكرمة", 19.5667, 41.6833, listOf("namirah", "ardiyat")),
+        town("t_qiya", "Qiya", "قيا", "Makkah", "مكة المكرمة", 20.7667, 40.9167, listOf("qiya", "maysan")),
+        // Madinah Province Towns & Villages
+        town("t_hegra", "Hegra (Madain Salih)", "مدائن صالح (الحجر)", "Madinah", "المدينة المنورة", 26.7889, 37.9531, listOf("hegra", "madain salih", "الحجر", "alula")),
+        town("t_yanbu_ind", "Yanbu Industrial City", "ينبع الصناعية", "Madinah", "المدينة المنورة", 23.9889, 38.2211, listOf("yanbu industrial", "royal commission")),
+        town("t_furaysh", "Al Furaysh", "الفريش", "Madinah", "المدينة المنورة", 24.2139, 39.2597, listOf("furaysh")),
+        town("t_suwaydirah", "As Suwaydirah", "الصويدرة", "Madinah", "المدينة المنورة", 24.6944, 40.1306, listOf("suwaydirah")),
+        town("t_suwayriqiyah", "As Suwayriqiyah", "السويرقية", "Madinah", "المدينة المنورة", 23.3500, 40.3167, listOf("suwayriqiyah")),
+        town("t_abyar_mashi", "Abyar Al Mashi", "أبيار الماشي", "Madinah", "المدينة المنورة", 24.2028, 39.6167, listOf("abyar al mashi")),
+        // Al-Qassim Province Towns & Villages
+        town("t_khabra", "Al Khabra", "الخبراء", "Al-Qassim", "القصيم", 26.0778, 43.6000, listOf("khabra", "old khabra")),
+        town("t_dukhnah", "Dukhnah", "دخنة", "Al-Qassim", "القصيم", 25.3711, 43.6111, listOf("dukhnah")),
+        town("t_abanat", "Abanat", "أبانات", "Al-Qassim", "القصيم", 25.7333, 42.9667, listOf("abanat")),
+        town("t_basr", "Al Basr", "البصر", "Al-Qassim", "القصيم", 26.3222, 43.8389, listOf("basr")),
+        town("t_qusayba", "Qusayba", "قصيباء", "Al-Qassim", "القصيم", 26.9250, 43.5750, listOf("qusayba")),
+        town("t_mulayda", "Al Mulayda", "المليداء", "Al-Qassim", "القصيم", 26.2981, 43.7764, listOf("mulayda")),
+        town("t_shari", "Shari", "شري", "Al-Qassim", "القصيم", 27.2417, 43.3750, listOf("shari")),
+        town("t_ain_fuhayd", "Ain Ibn Fuhayd", "عين بن فهيد", "Al-Qassim", "القصيم", 26.7675, 44.2136, listOf("ain ibn fuhayd", "asyah")),
+        // Eastern Province Towns & Villages
+        town("t_jafr", "Al Jafr", "الجفر", "Eastern Province", "المنطقة الشرقية", 25.3778, 49.7208, listOf("jafr", "ahsa")),
+        town("t_umran", "Al Umran", "العمران", "Eastern Province", "المنطقة الشرقية", 25.4194, 49.7139, listOf("umran", "ahsa")),
+        town("t_taraf", "Al Taraf", "الطرف", "Eastern Province", "المنطقة الشرقية", 25.3639, 49.7264, listOf("taraf", "ahsa")),
+        town("t_uqair", "Al Uqair", "العقير", "Eastern Province", "المنطقة الشرقية", 25.6431, 50.2139, listOf("uqair", "beach")),
+        town("t_safaniyah", "Al Safaniyah", "السفانية", "Eastern Province", "المنطقة الشرقية", 27.9778, 48.7250, listOf("safaniyah")),
+        town("t_mulayjah", "Mulayjah", "مليجة", "Eastern Province", "المنطقة الشرقية", 27.2722, 48.4250, listOf("mulayjah")),
+        town("t_ras_khair", "Ras Al Khair", "رأس الخير", "Eastern Province", "المنطقة الشرقية", 27.5472, 49.2111, listOf("ras al khair")),
+        town("t_jubail_ind", "Jubail Industrial City", "الجبيل الصناعية", "Eastern Province", "المنطقة الشرقية", 27.1319, 49.5569, listOf("jubail industrial", "fanateer", "الفناتير")),
+        town("t_qudayh", "Al Qudayh", "القديح", "Eastern Province", "المنطقة الشرقية", 26.5653, 49.9972, listOf("qudayh", "qatif")),
+        town("t_umm_sahik", "Umm Al Sahik", "أم الساهك", "Eastern Province", "المنطقة الشرقية", 26.6472, 49.9153, listOf("umm al sahik")),
+        town("t_rafiah_ep", "Al Rafiah", "الرفيعة", "Eastern Province", "المنطقة الشرقية", 27.0014, 47.0681, listOf("rafiah")),
+        // Asir Province Towns & Villages
+        town("t_soudah", "Al Soudah", "السودة", "Asir", "عسير", 18.2667, 42.3694, listOf("soudah", "jabal sawda")),
+        town("t_wadiyayn", "Al Wadiyayn", "الواديين", "Asir", "عسير", 18.0819, 42.7903, listOf("wadiyayn")),
+        town("t_habala", "Al Habala", "الحبلة", "Asir", "عسير", 18.0347, 42.8639, listOf("habala")),
+        town("t_farshah", "Al Farshah", "الفرشة", "Asir", "عسير", 17.7528, 43.2556, listOf("farshah")),
+        town("t_qana", "Qana", "قنا", "Asir", "عسير", 18.3389, 41.9472, listOf("qana")),
+        town("t_bahr_sukaynah", "Bahr Abu Sukaynah", "بحر أبو سكينة", "Asir", "عسير", 18.3667, 41.8833, listOf("bahr abu sukaynah")),
+        town("t_bashair", "Al Bashair", "البشائر", "Asir", "عسير", 19.7500, 41.9000, listOf("bashair")),
+        town("t_haridah", "Al Haridah", "الحريضة", "Asir", "عسير", 17.7681, 41.9264, listOf("haridah")),
+        town("t_qahmah", "Al Qahmah", "القحمة", "Asir", "عسير", 18.0056, 41.6778, listOf("qahmah")),
+        town("t_tandahah", "Tandahah", "تندحة", "Asir", "عسير", 18.3181, 42.8681, listOf("tandahah")),
+        // Tabuk Province Towns & Villages
+        town("t_oxagon", "Oxagon (NEOM)", "أوكساجون (نيوم)", "Tabuk", "تبوك", 27.9300, 35.2900, listOf("oxagon", "neom")),
+        town("t_sindalah", "Sindalah Island (NEOM)", "جزيرة سندالة (نيوم)", "Tabuk", "تبوك", 28.0467, 34.7167, listOf("sindalah", "neom")),
+        town("t_gayal", "Gayal", "قيال", "Tabuk", "تبوك", 28.1333, 35.0333, listOf("gayal", "qayyal")),
+        town("t_magna", "Magna", "مقنا", "Tabuk", "تبوك", 28.4000, 34.7500, listOf("magna", "maqna")),
+        town("t_disah", "Al Disah Valley", "وادي الديسة", "Tabuk", "تبوك", 27.6000, 36.4333, listOf("disah", "wadi al disah")),
+        town("t_bir_hirmas", "Bir Ibn Hirmas", "بئر بن هرماس", "Tabuk", "تبوك", 28.8667, 36.2500, listOf("bir ibn hirmas")),
+        town("t_khuraybah", "Al Khuraybah", "الخريبة", "Tabuk", "تبوك", 28.0556, 35.1667, listOf("khuraybah")),
+        town("t_shuwaq", "Shuwaq", "شواق", "Tabuk", "تبوك", 27.3667, 36.3667, listOf("shuwaq")),
+        // Hail Province Towns & Villages
+        town("t_turbah_hail", "Turbah (Hail)", "تربة حائل", "Hail", "حائل", 28.2167, 42.9333, listOf("turbah hail")),
+        town("t_rawdah_hail", "Al Rawdah (Hail)", "الروضة (حائل)", "Hail", "حائل", 26.8014, 41.5861, listOf("rawdah hail")),
+        town("t_hulayfah", "Al Hulayfah As Sufla", "الحليفة السفلى", "Hail", "حائل", 26.0139, 40.7833, listOf("hulayfah")),
+        town("t_kahfah", "Al Kahfah", "الكهفة", "Hail", "حائل", 27.2667, 43.2500, listOf("kahfah")),
+        town("t_khittah", "Al Khittah", "الخطة", "Hail", "حائل", 27.9583, 41.9333, listOf("khittah")),
+        town("t_qina", "Qina", "قناء", "Hail", "حائل", 27.7750, 41.5667, listOf("qina")),
+        // Northern Borders Towns & Villages
+        town("t_jadidat_arar", "Jadidat Arar", "جديدة عرعر", "Northern Borders", "الحدود الشمالية", 31.3583, 41.4417, listOf("jadidat arar", "iraq border")),
+        town("t_shubat_nisab", "Shubat Nisab", "شعبة نصاب", "Northern Borders", "الحدود الشمالية", 29.0292, 44.7167, listOf("shubat nisab", "الشعبة")),
+        town("t_talat_timyat", "Talat Al Timyat", "طلعة التمياط", "Northern Borders", "الحدود الشمالية", 29.8333, 43.1167, listOf("talat al timyat")),
+        town("t_rawdat_habbas", "Rawdat Al Habbas", "روضة الهباس", "Northern Borders", "الحدود الشمالية", 29.1333, 44.3167, listOf("rawdat al habbas")),
+        // Jazan Province Towns & Villages
+        town("t_shuqaiq", "Al Shuqaiq", "الشقيق", "Jazan", "جازان", 17.7167, 42.0250, listOf("shuqaiq")),
+        town("t_mawsim", "Al Mawsim", "الموسم", "Jazan", "جازان", 16.4167, 42.8333, listOf("mawsim")),
+        town("t_haqw", "Al Haqw", "الحقو", "Jazan", "جازان", 17.5083, 42.7333, listOf("haqw")),
+        town("t_aliyah_jz", "Al Aliyah", "العالية", "Jazan", "جازان", 17.2417, 42.5833, listOf("aliyah jazan")),
+        town("t_kadmi", "Al Kadmi", "الكدمي", "Jazan", "جازان", 17.2417, 42.7417, listOf("kadmi")),
+        town("t_qafl", "Al Qafl", "القفل", "Jazan", "جازان", 16.5833, 43.0833, listOf("qafl")),
+        town("t_wadi_lajab", "Wadi Lajab", "وادي لجب", "Jazan", "جازان", 17.5944, 42.9278, listOf("wadi lajab", "rayth")),
+        // Najran Province Towns & Villages
+        town("t_ukhdud", "Al Ukhdud Archaeological Site", "الأخدود الأثري", "Najran", "نجران", 17.4767, 44.1783, listOf("ukhdud", "okhdood")),
+        town("t_bir_askar", "Bir Askar", "بئر عسكر", "Najran", "نجران", 17.5750, 44.0417, listOf("bir askar")),
+        town("t_husayniyah", "Al Husayniyah", "الحصينية", "Najran", "نجران", 17.7167, 44.2833, listOf("husayniyah")),
+        // Al-Baha Province Towns & Villages
+        town("t_atawilah", "Al Atawilah", "الأطاولة", "Al-Baha", "الباحة", 20.2667, 41.3667, listOf("atawilah", "qura")),
+        town("t_raghadan", "Raghadan Forest Park", "غابة رغدان", "Al-Baha", "الباحة", 20.0250, 41.4486, listOf("raghadan")),
+        town("t_bani_kabir", "Bani Kabir", "بني كبير", "Al-Baha", "الباحة", 19.9083, 41.5833, listOf("bani kabir")),
+        town("t_mashuqah", "Mashuqah", "معشوقة", "Al-Baha", "الباحة", 20.4167, 41.4333, listOf("mashuqah")),
+        town("t_nawan", "Nawan", "ناوان", "Al-Baha", "الباحة", 19.6333, 41.0500, listOf("nawan")),
+        // Al-Jouf Province Towns & Villages
+        town("t_isawiyah", "Al Isawiyah", "العيساوية", "Al-Jouf", "الجوف", 30.7250, 37.9833, listOf("isawiyah")),
+        town("t_abu_ajram", "Abu Ajram", "أبو عجرم", "Al-Jouf", "الجوف", 29.9083, 39.2167, listOf("abu ajram")),
+        town("t_zallum", "Zallum", "زلوم", "Al-Jouf", "الجوف", 30.1583, 40.2833, listOf("zallum")),
+        town("t_qara", "Qara", "قارا", "Al-Jouf", "الجوف", 29.8833, 40.2250, listOf("qara")),
+        town("t_nabk_qasr", "Al Nabk Abu Qasr", "النبك أبو قصر", "Al-Jouf", "الجوف", 30.3500, 38.4500, listOf("nabk abu qasr")),
 
         // === KEY RIYADH METRO TRANSIT HUBS ===
         town("m_kafd_hub", "KAFD Metro Station", "محطة مترو كافد", "Riyadh", "الرياض", 24.7654, 46.6409, listOf("metro", "مترو", "blue line", "yellow line", "purple line")),

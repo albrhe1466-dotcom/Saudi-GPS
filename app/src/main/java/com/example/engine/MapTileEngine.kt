@@ -283,9 +283,14 @@ class TileCacheManager(context: Context) {
         return foundFallback
     }
 
+    fun hasCachedTilesFor(layer: MapLayer, language: AppLanguage = AppLanguage.ARABIC): Boolean {
+        val prefix = "${providerForLayer(layer, language).id}_"
+        return memoryCache.snapshot().keys.any { it.startsWith(prefix) }
+    }
+
     /**
-     * Silently pre-warms a tiny 3x3 z=15 backdrop grid around live GPS for both Standard and Satellite
-     * layers (deduplicated per 0.02° cell) so switching modes or going offline shows loaded maps immediately.
+     * Silently pre-warms both z=15 AND sharp street-level z=16 (3x3 each) around live GPS for
+     * both Standard and Satellite layers (deduplicated per 0.02° cell) so Wi-Fi & offline maps stay crisp.
      */
     fun warmLocalBackdrop(
         center: com.example.model.GeoPoint,
@@ -300,20 +305,21 @@ class TileCacheManager(context: Context) {
 
         val streetProvider = providerForLayer(MapLayer.STANDARD, language)
         scope.launch {
-            val z = 15
-            val maxT = (1 shl z) - 1
-            val cx = kotlin.math.floor(GeoMath.lonToWorldX(center.longitude, z.toDouble())).toInt()
-            val cy = kotlin.math.floor(GeoMath.latToWorldY(center.latitude, z.toDouble())).toInt()
-            for (provider in listOf(EsriSatelliteTileProvider, streetProvider)) {
-                for (dx in -1..1) {
-                    for (dy in -1..1) {
-                        enqueueFetch(
-                            provider = provider,
-                            z = z,
-                            x = (cx + dx).coerceIn(0, maxT),
-                            y = (cy + dy).coerceIn(0, maxT),
-                            allowNetwork = true
-                        )
+            for (z in listOf(15, 16)) {
+                val maxT = (1 shl z) - 1
+                val cx = kotlin.math.floor(GeoMath.lonToWorldX(center.longitude, z.toDouble())).toInt()
+                val cy = kotlin.math.floor(GeoMath.latToWorldY(center.latitude, z.toDouble())).toInt()
+                for (provider in listOf(EsriSatelliteTileProvider, streetProvider)) {
+                    for (dx in -1..1) {
+                        for (dy in -1..1) {
+                            enqueueFetch(
+                                provider = provider,
+                                z = z,
+                                x = (cx + dx).coerceIn(0, maxT),
+                                y = (cy + dy).coerceIn(0, maxT),
+                                allowNetwork = true
+                            )
+                        }
                     }
                 }
             }
@@ -472,16 +478,40 @@ class TileCacheManager(context: Context) {
         val totalBytes: Long
     )
 
+    internal fun targetStreetZoomsForRegion(): IntRange = 14..16
+
     suspend fun downloadRegionTiles(
         pack: OfflineRegionPack,
         onProgress: (downloaded: Int, total: Int, bytes: Long) -> Unit
     ): RegionDownloadResult = withContext(Dispatchers.IO) {
         val tiles = mutableListOf<Triple<Int, Int, Int>>()
-        val maxZ = pack.maxZoom.coerceAtMost(11)
-        for (z in pack.minZoom..maxZ) {
-            tiles.addAll(GeoMath.tileBoundsForBox(pack.bounds, z))
+        val overviewMaxZ = pack.maxZoom.coerceAtMost(12)
+        for (z in pack.minZoom..overviewMaxZ) {
+            tiles.addAll(GeoMath.tileBoundsForBox(pack.bounds, z).take(40))
         }
-        val cappedTiles = tiles.take(180)
+        val overviewCapped = tiles.take(120).toMutableList()
+        val coreCenter = pack.bounds.center
+        val centerLat = coreCenter.latitude
+        val centerLon = coreCenter.longitude
+        LocalStreetGraph.warmAreaAround(coreCenter, isOnline = true)
+
+        val streetTiles = mutableListOf<Triple<Int, Int, Int>>()
+        for (z in targetStreetZoomsForRegion()) {
+            val maxT = (1 shl z) - 1
+            val cx = kotlin.math.floor(GeoMath.lonToWorldX(centerLon, z.toDouble())).toInt()
+            val cy = kotlin.math.floor(GeoMath.latToWorldY(centerLat, z.toDouble())).toInt()
+            val r = when (z) {
+                14 -> 3
+                15 -> 4
+                else -> 5
+            }
+            for (dx in -r..r) {
+                for (dy in -r..r) {
+                    streetTiles.add(Triple(z, (cx + dx).coerceIn(0, maxT), (cy + dy).coerceIn(0, maxT)))
+                }
+            }
+        }
+        val cappedTiles = (overviewCapped + streetTiles.take(300)).distinct()
         val total = cappedTiles.size.coerceAtLeast(1)
         var downloaded = 0
         var totalBytes = 0L

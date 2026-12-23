@@ -221,6 +221,22 @@ fun SaudiInteractiveMap(
         }
     }
 
+    // 4-Square initial map loader (browse/map-load only, NEVER during active navigation or stuck offline!)
+    var showInitialMapLoader by remember(activeLayer, language) {
+        mutableStateOf(!tileCacheManager.hasCachedTilesFor(activeLayer, language))
+    }
+    LaunchedEffect(tileRevisionState.intValue, activeLayer, language) {
+        if (tileRevisionState.intValue > 0 && tileCacheManager.hasCachedTilesFor(activeLayer, language)) {
+            showInitialMapLoader = false
+        }
+    }
+    LaunchedEffect(activeLayer, language) {
+        if (showInitialMapLoader) {
+            kotlinx.coroutines.delay(1_800L)
+            showInitialMapLoader = false
+        }
+    }
+
     // Smooth route reveal animation whenever a new route is calculated or selected
     val routeRevealProgress = remember { Animatable(1f) }
     LaunchedEffect(activeRoute?.id) {
@@ -867,6 +883,14 @@ fun SaudiInteractiveMap(
                 }
             }
         }
+
+        // Custom 4-Square Map Loading Animation (only when loading initial map tiles outside active navigation)
+        if (!isNavigating && showInitialMapLoader) {
+            com.example.ui.components.FourSquareMapLoader(
+                language = language,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.Center)
+            )
+        }
     }
 }
 
@@ -1345,8 +1369,9 @@ private fun DrawScope.drawSaudiMapPois(
             if (poi.category == PlaceCategory.GROCERY && projector.zoom < 13.4) continue
             if (poi.category == PlaceCategory.CAFE && projector.zoom < 12.6) continue
             if (poi.category == PlaceCategory.CEMETERY && projector.zoom < 12.4) continue
-            if ((poi.category == PlaceCategory.UNIVERSITY || poi.category == PlaceCategory.HOSPITAL) && projector.zoom < 11.8) continue
-            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 13.0) continue
+            if ((poi.category == PlaceCategory.UNIVERSITY || poi.category == PlaceCategory.HOSPITAL) && projector.zoom < 11.4) continue
+            if ((poi.category == PlaceCategory.HOTEL || poi.category == PlaceCategory.SERVICED_APARTMENT) && projector.zoom < 11.8) continue
+            if ((poi.category == PlaceCategory.RESTAURANT || poi.category == PlaceCategory.BOOKSTORE || poi.category == PlaceCategory.PARK || poi.category == PlaceCategory.SCHOOL || poi.category == PlaceCategory.PHARMACY) && projector.zoom < 12.4) continue
         }
 
         val ground = projector.project(poi.location)
@@ -1382,6 +1407,7 @@ private fun DrawScope.drawSaudiMapPois(
             PlaceCategory.BOOKSTORE -> PoiBookstoreColor
             PlaceCategory.PARK -> PoiParkColor
             PlaceCategory.HOTEL -> PoiHotelColor
+            PlaceCategory.SERVICED_APARTMENT -> PoiApartmentColor
             PlaceCategory.MOSQUE -> PoiMosqueColor
             PlaceCategory.HOSPITAL -> PoiHospitalColor
             PlaceCategory.PHARMACY -> PoiPharmacyColor
@@ -1569,6 +1595,28 @@ private fun DrawScope.drawPoiGlyph(category: PlaceCategory, center: Offset, s: F
                 topLeft = Offset(center.x - s * 0.10f, center.y - s * 0.20f),
                 size = Size(s * 0.95f, s * 0.56f),
                 cornerRadius = CornerRadius(2.5f, 2.5f)
+            )
+        }
+        PlaceCategory.SERVICED_APARTMENT -> {
+            // Crisp Serviced Apartment Suite Tower with illuminated windows + entrance arch
+            drawRoundRect(
+                color = white,
+                topLeft = Offset(center.x - s * 0.64f, center.y - s * 0.80f),
+                size = Size(s * 1.28f, s * 1.56f),
+                cornerRadius = CornerRadius(2.5f, 2.5f)
+            )
+            // 2x2 suite windows + doorway punched in Royal Indigo
+            val winW = s * 0.32f
+            val winH = s * 0.26f
+            drawRect(PoiApartmentColor, Offset(center.x - s * 0.42f, center.y - s * 0.58f), Size(winW, winH))
+            drawRect(PoiApartmentColor, Offset(center.x + s * 0.10f, center.y - s * 0.58f), Size(winW, winH))
+            drawRect(PoiApartmentColor, Offset(center.x - s * 0.42f, center.y - s * 0.16f), Size(winW, winH))
+            drawRect(PoiApartmentColor, Offset(center.x + s * 0.10f, center.y - s * 0.16f), Size(winW, winH))
+            drawRoundRect(
+                color = PoiApartmentColor,
+                topLeft = Offset(center.x - s * 0.18f, center.y + s * 0.28f),
+                size = Size(s * 0.36f, s * 0.48f),
+                cornerRadius = CornerRadius(2f, 2f)
             )
         }
         PlaceCategory.MOSQUE -> {

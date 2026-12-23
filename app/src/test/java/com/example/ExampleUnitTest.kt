@@ -890,11 +890,11 @@ class SaudiGpsCoreUnitTest {
     @Test
     fun `OSRM bearings helper constrains driving and bus headings and omits walking or cycling`() {
         assertEquals(
-            "&bearings=90,55;",
+            "&bearings=90,45;",
             HybridRoutingEngine.buildOsrmBearingsParam(90.2f, TransportMode.DRIVING)
         )
         assertEquals(
-            "&bearings=350,55;",
+            "&bearings=350,45;",
             HybridRoutingEngine.buildOsrmBearingsParam(-10f, TransportMode.BUS)
         )
         assertEquals("", HybridRoutingEngine.buildOsrmBearingsParam(180f, TransportMode.WALKING))

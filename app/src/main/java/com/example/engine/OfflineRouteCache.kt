@@ -207,7 +207,7 @@ object OfflineRouteCache {
             newSteps.addAll(remainingSteps)
         } else {
             // Case B: User moved left/right onto a parallel or side street -> orthogonal 90° grid rejoin
-            val rejoinIdx = pickForwardRejoinIndex(geom, snap.segmentIndex, origin, destination.location)
+            val rejoinIdx = pickForwardRejoinIndex(geom, snap.segmentIndex, origin, destination.location, driverHeadingDeg)
             val rejoinPt = geom[rejoinIdx]
 
             val localGridBearing = inferLocalStreetBearingDeg(origin)
@@ -293,7 +293,8 @@ object OfflineRouteCache {
         geom: List<GeoPoint>,
         snapSegmentIndex: Int,
         origin: GeoPoint,
-        destination: GeoPoint
+        destination: GeoPoint,
+        driverHeadingDeg: Float? = null
     ): Int {
         val originToDest = GeoMath.distanceMeters(origin, destination)
         val baseIdx = (snapSegmentIndex + 1).coerceAtMost(geom.lastIndex)
@@ -303,7 +304,11 @@ object OfflineRouteCache {
             val pt = geom[i]
             val dFromOrigin = GeoMath.distanceMeters(origin, pt)
             val dToDest = GeoMath.distanceMeters(pt, destination)
-            if (dToDest <= originToDest + 40.0 && dFromOrigin >= 45.0) {
+            val headingOk = if (driverHeadingDeg != null && driverHeadingDeg.isFinite()) {
+                val bearing = GeoMath.bearingDegrees(origin, pt)
+                abs(GeoMath.normalizeAngleDiff(bearing, driverHeadingDeg)) <= 100f
+            } else true
+            if (headingOk && dToDest <= originToDest + 40.0 && dFromOrigin >= 45.0) {
                 bestIdx = i
                 break
             }

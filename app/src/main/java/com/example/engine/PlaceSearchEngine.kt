@@ -503,6 +503,9 @@ class SaudiPlaceSearchEngine {
             type.contains("mosque") || lower.contains("mosque") || name.contains("مسجد") || name.contains("جامع") -> PlaceCategory.MOSQUE
             type.contains("fuel") || lower.contains("sasco") || lower.contains("aldrees") -> PlaceCategory.FUEL
             type.contains("mall") || lower.contains("mall") || name.contains("مول") || clazz == "shop" -> PlaceCategory.MALL
+            type.contains("apartment") || lower.contains("serviced apartment") || lower.contains("apartments") ||
+                name.contains("للشقق") || (name.contains("شقق") && (name.contains("مخدوم") || name.contains("فندقي") || name.contains("مفروش"))) ||
+                name.contains("أجنحة فندقية") || name.contains("وحدات سكنية") -> PlaceCategory.SERVICED_APARTMENT
             type.contains("hotel") || lower.contains("hotel") || name.contains("فندق") -> PlaceCategory.HOTEL
             clazz == "tourism" || clazz == "historic" -> PlaceCategory.TOURISM
             type == "suburb" || type == "neighbourhood" || type == "quarter" -> PlaceCategory.DISTRICT

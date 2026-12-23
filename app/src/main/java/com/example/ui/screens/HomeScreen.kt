@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +79,8 @@ private val nearbyCategories = listOf(
     NearbyCategoryOption(PlaceCategory.BUS_STOP, "الحافلات", "Bus Stops", PoiBusStopColor),
     NearbyCategoryOption(PlaceCategory.AIRPORT, "المطارات", "Airports", PoiAirportColor),
     NearbyCategoryOption(PlaceCategory.CEMETERY, "المقابر", "Cemeteries", PoiCemeteryColor),
-    NearbyCategoryOption(PlaceCategory.HOTEL, "الفنادق", "Hotels", PoiHotelColor)
+    NearbyCategoryOption(PlaceCategory.HOTEL, "الفنادق", "Hotels", PoiHotelColor),
+    NearbyCategoryOption(PlaceCategory.SERVICED_APARTMENT, "الشقق المخدومة", "Serviced Apts", PoiApartmentColor)
 )
 
 /**
@@ -1304,6 +1306,30 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold
                             )
+                        }
+                        val routePreviewContext = LocalContext.current
+                        uiState.selectedRoute?.let { targetRoute ->
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.engine.openInGoogleMapsNavigation(
+                                        context = routePreviewContext,
+                                        destination = targetRoute.destination,
+                                        mode = uiState.routeOptions.transportMode
+                                    )
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.2.dp, RoyalEmerald.copy(alpha = 0.50f)),
+                                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("pair_google_maps_button")
+                            ) {
+                                Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAr) "المسار عبر خرائط جوجل" else "Pair Route with Google Maps",
+                                    color = RoyalEmeraldDeep,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

@@ -1287,6 +1287,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             GeoMath.isInsideSaudiArabia(it) && state.customStartPoint == null
         }
         val focusPoint = validGps ?: route.geometry.first()
+        if (state.isEffectivelyOnline) {
+            LocalStreetGraph.warmAlongRoute(route.geometry, isOnline = true)
+        }
 
         // O(1) instant initial heading (microseconds on UI thread -> ZERO start-nav freeze!)
         val fastHeading = if (route.geometry.size >= 2) {
@@ -1705,9 +1708,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 )
 
                 val nextSlowTrafficTicks = when {
-                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..34f ->
+                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..22f ->
                         consecutiveTrafficSlowTicks + 1
-                    speedKmh >= 42f -> 0
+                    speedKmh >= 38f -> 0
                     else -> consecutiveTrafficSlowTicks
                 }
                 val liveTrafficSpans = if (!isWalking && route.transportMode == TransportMode.DRIVING && rawSnap != null) {
@@ -1792,7 +1795,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 val now = System.currentTimeMillis()
                 if (now - lastAutoRerouteMillis > 3_000L && rerouteJob?.isActive != true) {
                     lastAutoRerouteMillis = now
-                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = false, isManual = false)
+                    triggerReroute(currentLocation, route.destination, preferAlternateIfAvailable = true, isManual = false)
                 }
             }
 
@@ -1930,7 +1933,27 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val session = state.activeSession ?: return@launch
             val isAr = state.settings.language == AppLanguage.ARABIC
 
-            // Silent background GPS rerouting — ZERO loading spinner, ZERO "Rerouting..." banner, ZERO interruption!
+            // Bottom-card GPS rerouting loader + wrong-route chime (never blocks center map!)
+            _uiState.update { s ->
+                s.copy(activeSession = s.activeSession?.copy(isRerouting = true))
+            }
+            if (!isManual) {
+                voiceEngine.playChime(AlertSoundProfile.REROUTE_CHIME)
+                if (!session.voiceMuted && state.settings.voiceGuidanceEnabled) {
+                    val rerouteMsg = if (isAr) {
+                        "تم تغيير المسار، جاري التوجيه عبر طريق بديل"
+                    } else {
+                        "Wrong route detected, rerouting via a new road"
+                    }
+                    voiceEngine.speak(
+                        message = rerouteMsg,
+                        language = state.settings.language,
+                        isOnline = state.isEffectivelyOnline,
+                        dedupeKey = "wrong_route_${System.currentTimeMillis() / 4_000L}"
+                    )
+                }
+            }
+
             val newRoutes = try {
                 routingEngine.calculateRoutes(
                     origin = from,
@@ -1939,9 +1962,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     options = state.routeOptions,
                     allowOnline = state.isEffectivelyOnline,
                     activeRouteHint = session.activeRoute,
-                    driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees
+                    driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees ?: state.navigationArrowHeadingDeg
                 )
             } catch (ce: CancellationException) {
+                _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = false)) }
                 throw ce
             } catch (_: Exception) {
                 emptyList()
@@ -1999,6 +2023,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (isManual) {
                     showSnackbar(if (isAr) "تم تحديث المسار" else "Route updated")
+                }
+            } else {
+                _uiState.update { s ->
+                    s.copy(activeSession = s.activeSession?.copy(isRerouting = false))
                 }
             }
         }

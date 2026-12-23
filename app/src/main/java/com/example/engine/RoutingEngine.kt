@@ -82,7 +82,8 @@ class HybridRoutingEngine : RoutingProvider {
             if (!onlineRoutes.isNullOrEmpty()) {
                 OfflineRouteCache.recordOnlineRoutes(onlineRoutes)
                 onlineRoutes.forEach { LocalStreetGraph.ingestOnlineRoute(it) }
-                return@withContext onlineRoutes
+                LocalStreetGraph.warmAlongRoute(onlineRoutes.first().geometry, isOnline = true)
+                return@withContext sortRoutesForwardFirst(onlineRoutes, driverHeadingDeg)
             }
         }
 
@@ -112,7 +113,7 @@ class HybridRoutingEngine : RoutingProvider {
         }
 
         // 6. Offline Saudi Road Graph fallback (expanded arterial junctions + orthogonal grid alignment)
-        SaudiRoadGraph.computeOfflineRoutes(origin, originName, destination, options)
+        SaudiRoadGraph.computeOfflineRoutes(origin, originName, destination, options, driverHeadingDeg = driverHeadingDeg)
             .map { calibrateRouteDurationAndTraffic(it) }
     }
 
@@ -225,7 +226,7 @@ class HybridRoutingEngine : RoutingProvider {
                 put("locations", org.json.JSONArray().apply {
                     val originObj = JSONObject().put("lat", origin.latitude).put("lon", origin.longitude)
                     if (h != null) {
-                        originObj.put("heading", h).put("heading_tolerance", 55)
+                        originObj.put("heading", h).put("heading_tolerance", 45)
                     }
                     put(originObj)
                     put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
@@ -235,6 +236,7 @@ class HybridRoutingEngine : RoutingProvider {
                 if (costing == "auto") {
                     val autoOpts = JSONObject().apply {
                         put("maneuver_penalty", 15)
+                        put("uturn_penalty", 200)
                         put("use_tracks", 0.0)
                         put("ignore_oneways", false)
                         put("ignore_restrictions", false)
@@ -384,7 +386,27 @@ class HybridRoutingEngine : RoutingProvider {
             if (transportMode != TransportMode.DRIVING && transportMode != TransportMode.BUS) return ""
             if (driverHeadingDeg == null || !driverHeadingDeg.isFinite()) return ""
             val normalized = ((driverHeadingDeg.roundToInt() % 360) + 360) % 360
-            return "&bearings=$normalized,55;"
+            return "&bearings=$normalized,45;"
+        }
+
+        internal fun sortRoutesForwardFirst(
+            routes: List<NavigationRoute>,
+            driverHeadingDeg: Float?
+        ): List<NavigationRoute> {
+            if (routes.size <= 1 || driverHeadingDeg == null || !driverHeadingDeg.isFinite()) return routes
+            return routes.sortedBy { route ->
+                val geom = route.geometry
+                if (geom.size < 2) return@sortedBy 1
+                var target = geom[1]
+                for (i in 1 until geom.size) {
+                    if (GeoMath.distanceMeters(geom[0], geom[i]) >= 60.0) {
+                        target = geom[i]
+                        break
+                    }
+                }
+                val diff = abs(GeoMath.normalizeAngleDiff(GeoMath.bearingDegrees(geom[0], target), driverHeadingDeg))
+                if (diff <= 95f) 0 else 1
+            }
         }
 
         /**
