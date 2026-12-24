@@ -1,8 +1,8 @@
 {
-  "versionCode": 23,
-  "versionName": "6.3.5",
+  "versionCode": 24,
+  "versionName": "6.4.1",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "تحديث v6.3.5: تم إعادة بناء ملف APK الفعلي لإيقاف تكرار رسالة التحديث نهائياً، وإزالة الخطوط الصفراء المائلة وتنبيهات أعمال الطرق الوهمية بجانب المباني أو الطرق الضيقة، وتحسين دقة التفريق بين رادارات السرعة (ساهر) وكاميرات الإشارات المرورية.",
-  "notesEn": "Saudi GPS v6.3.5: Rebuilt and published APK to permanently stop the update loop, removed all diagonal yellow hazard lines and false construction/traffic warnings on tight or parked roads, and upgraded Saher speed-radar vs. red-light camera accuracy."
+  "notesAr": "تحديث جديد v6.4.1 — حدّث التطبيق الآن! تمت إضافة أيقونة رجل أعمال الطرق المرسومة (بدون إيموجي)، وزر تجريبي ثالث لصوت أعمال الطرق في الإعدادات، وإظهار دبابيس جميع الكاميرات والرادارات وأعمال الطرق الحقيقية على كامل المسار فور بدء الملاحة بدون أصوات عند البدء.",
+  "notesEn": "New Saudi GPS v6.4.1 — Please update now! Added our custom vector stick-man roadwork icon (zero emojis), a 3rd Construction chime demo button in Settings, and instant silent full-route pins for all real cameras, radars, and construction zones as soon as navigation starts."
 }

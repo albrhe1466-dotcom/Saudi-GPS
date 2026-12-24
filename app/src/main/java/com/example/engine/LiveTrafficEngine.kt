@@ -99,7 +99,7 @@ class LiveTrafficEngine {
         if (geometry.isEmpty()) return cachedLiveReports.toList()
         if (!isOnline) return cachedLiveReports.toList()
 
-        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 10_500.0, maxCells = 4)
+        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 8_000.0, maxCells = 6)
         for (pt in checkpoints) {
             refreshRouteCorridorHazards(pt, isOnline = true)
         }
@@ -195,7 +195,7 @@ class LiveTrafficEngine {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "SaudiGPS/6.3.5 (Android Navigation)")
+            setRequestProperty("User-Agent", "SaudiGPS/6.4.1 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {

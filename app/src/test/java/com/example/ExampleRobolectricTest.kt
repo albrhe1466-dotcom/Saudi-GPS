@@ -1675,6 +1675,80 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `v6_4_1 custom stick-man construction icon, 3rd demo button, and full-route instant camera and construction pins`() {
+        // 1. Custom vector stick-man roadworker icon (zero emojis!) wired for HazardType.CONSTRUCTION
+        val constrIcon = com.example.ui.components.iconForHazard(com.example.model.HazardType.CONSTRUCTION)
+        assertEquals(com.example.ui.components.ConstructionWorkerStickManIcon, constrIcon)
+        assertEquals("ConstructionWorkerStickMan", constrIcon.name)
+
+        // 2. Settings screen displays all 3 demo chime buttons: Radar, Crash, and Construction
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_tab_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("test_construction_chime_button"))
+        composeRule.onNodeWithTag("test_camera_chime_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_hazard_chime_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_construction_chime_button").assertIsDisplayed()
+
+        // 3. Full-route scan immediately pins distant real cameras & construction zones across the entire route (> 50 km),
+        //    while alertTriggerRadiusMeters keeps audio/banner triggers strictly near the driver (no startup burst).
+        val longGeom = (0..65).map { i -> com.example.model.GeoPoint(24.7000 + i * 0.009, 46.6700) } // ~65 km north
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val longRoute = com.example.model.NavigationRoute(
+            id = "long_641",
+            originName = "Start",
+            destination = dest,
+            geometry = longGeom,
+            steps = listOf(
+                com.example.model.RouteStep("Head", "انطلق", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.DEPART, 65_000.0, 2400.0, longGeom.first()),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, longGeom.last())
+            ),
+            totalDistanceMeters = 65_000.0,
+            totalDurationSeconds = 2400.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val scanRadius = com.example.viewmodel.SaudiGpsViewModel.fullRouteScanMeters(longRoute)
+        assertTrue("Full route scan must cover routes > 50 km", scanRadius >= 66_000.0)
+        val farCam = com.example.model.SaudiSpeedCamera(
+            id = "far_saher_55km",
+            roadAr = "طريق القصيم السريع",
+            roadEn = "Qassim Highway",
+            speedLimitKmh = 120,
+            location = longGeom[55] // ~55 km ahead
+        )
+        val now = System.currentTimeMillis()
+        val farWork = com.example.model.CommunityReport(
+            id = 641L,
+            type = com.example.model.HazardType.CONSTRUCTION,
+            latitude = longGeom[18].latitude,
+            longitude = longGeom[18].longitude, // ~18 km ahead on highway
+            roadLabel = "طريق الملك فهد",
+            note = "King Fahd Rd",
+            createdAtMillis = now,
+            expiresAtMillis = now + 60 * 60_000L
+        )
+        val pinned = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = longRoute,
+            currentLocation = longGeom.first(),
+            reports = listOf(farWork),
+            maxForwardMeters = scanRadius,
+            maxLateralMeters = 45.0,
+            speedCameras = listOf(farCam)
+        )
+        assertEquals("Both distant camera (55 km) and construction (18 km) must be pinned immediately", 2, pinned.size)
+        assertTrue(
+            "Distant pins must NOT trigger startup sound/banner alerts",
+            pinned.none { it.forwardDistanceMeters <= com.example.viewmodel.SaudiGpsViewModel.alertTriggerRadiusMeters(it.type) }
+        )
+
+        // 4. Update checker properly notifies v6.3.5 users about v6.4.1 and does not loop on v6.4.1
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(23, "6.3.5", 24, "6.4.1"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(24, "6.4.1", 24, "6.4.1"))
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

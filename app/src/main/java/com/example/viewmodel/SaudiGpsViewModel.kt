@@ -1273,7 +1273,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     route = curSess.activeRoute,
                     currentLocation = pos,
                     reports = allReports,
-                    maxForwardMeters = 50_000.0,
+                    maxForwardMeters = fullRouteScanMeters(curSess.activeRoute),
                     maxLateralMeters = 45.0,
                     speedCameras = allCameras
                 )
@@ -1347,6 +1347,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             state.gpsTelemetry.effectiveHeading
         }
 
+        // Instant on-frame scan across the ENTIRE route (all real Saher cameras + cached construction/alerts)
+        // with ZERO sounds played on start so users immediately see pins when zooming out to inspect the route!
+        val instantAlerts = computeOnRouteAlerts(
+            route = route,
+            currentLocation = focusPoint,
+            reports = reportsSnapshot,
+            maxForwardMeters = fullRouteScanMeters(route),
+            maxLateralMeters = 45.0,
+            speedCameras = trafficEngine.allKnownSpeedCameras()
+        )
         val session = ActiveNavigationSession(
             activeRoute = route,
             alternatives = enrichedAlternatives,
@@ -1354,8 +1364,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             remainingDistanceMeters = route.totalDistanceMeters,
             remainingDurationSeconds = route.totalDurationSeconds,
             distanceToNextStepMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0,
-            activeRoadAlert = null,
-            onRouteAlerts = emptyList(),
+            activeRoadAlert = instantAlerts.firstOrNull {
+                it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+            }?.toProximityAlert(),
+            onRouteAlerts = instantAlerts,
             voiceMuted = !state.settings.voiceGuidanceEnabled,
             cachedHeadingDeg = fastHeading
         )
@@ -1422,7 +1434,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentLocation = focusPoint,
                 currentSnap = initialSnap,
                 reports = reportsSnapshot,
-                maxForwardMeters = 50_000.0,
+                maxForwardMeters = fullRouteScanMeters(route),
                 maxLateralMeters = 45.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )
@@ -1576,6 +1588,22 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             language = state.settings.language,
             speakVoice = state.settings.voiceGuidanceEnabled,
             dedupeKey = "test_haz_${System.currentTimeMillis()}"
+        )
+    }
+
+    fun testConstructionChime() {
+        val state = _uiState.value
+        val isAr = state.settings.language == AppLanguage.ARABIC
+        showSnackbar(
+            if (isAr) "نغمة تنبيه أعمال طرق (تجريبية)"
+            else "Construction roadwork alert chime (demo)"
+        )
+        voiceEngine.playHazardAlert(
+            type = HazardType.CONSTRUCTION,
+            distanceMeters = 350.0,
+            language = state.settings.language,
+            speakVoice = state.settings.voiceGuidanceEnabled,
+            dedupeKey = "test_const_${System.currentTimeMillis()}"
         )
     }
 
@@ -1915,7 +1943,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     currentLocation = rawPos,
                     currentSnap = rawSnap,
                     reports = reportsSnapshot,
-                    maxForwardMeters = 50_000.0,
+                    maxForwardMeters = fullRouteScanMeters(route),
                     maxLateralMeters = 45.0,
                     speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
@@ -2701,10 +2729,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             return false
         }
 
+        internal fun fullRouteScanMeters(route: NavigationRoute): Double =
+            maxOf(route.totalDistanceMeters + 1_000.0, 200_000.0)
+
         internal fun alertTriggerRadiusMeters(type: HazardType): Double = when (type) {
             HazardType.CRASH, HazardType.LANE_CLOSURE -> 1_200.0
-            HazardType.CONSTRUCTION, HazardType.SLOWDOWN -> 850.0
-            HazardType.SPEED_CAMERA -> 650.0
+            HazardType.SLOWDOWN -> 850.0
+            HazardType.CONSTRUCTION -> 500.0
+            HazardType.SPEED_CAMERA -> 500.0
         }
 
         internal fun preserveLiveClearedTraffic(

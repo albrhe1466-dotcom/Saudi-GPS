@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.*
+import com.example.ui.components.ConstructionWorkerStickManIcon
 import com.example.ui.theme.*
 import com.example.viewmodel.SaudiGpsUiState
 import kotlin.math.roundToInt
@@ -38,6 +39,7 @@ fun SettingsScreen(
     onTestArabicVoice: () -> Unit,
     onTestCameraChime: () -> Unit,
     onTestHazardChime: () -> Unit,
+    onTestConstructionChime: () -> Unit = {},
     onSelectVoiceId: (String) -> Unit = {},
     onSelectVoiceStylePreset: (VoiceStylePreset) -> Unit = {},
     onSetRealisticMode: (Boolean) -> Unit,
@@ -97,7 +99,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.3.5" else "Settings & GPS Diagnostics • Version 6.3.5",
+                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.4.1" else "Settings & GPS Diagnostics • Version 6.4.1",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -400,6 +402,36 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onTestConstructionChime,
+                    border = BorderStroke(1.3.dp, Color(0xFFCC7A00)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_construction_chime_button")
+                ) {
+                    Surface(
+                        color = Color(0xFFF5A623),
+                        shape = CircleShape,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = ConstructionWorkerStickManIcon,
+                                contentDescription = if (isAr) "أعمال طرق" else "Construction",
+                                tint = Color(0xFF1A1A1A),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isAr) "تجربة نغمة أعمال الطرق" else "Construction Chime",
+                        color = Color(0xFF9A5C00),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

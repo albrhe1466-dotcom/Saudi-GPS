@@ -515,7 +515,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             currentLocation = rawPos,
             currentSnap = rawSnap,
             reports = snap.communityReports + trafficEngine.liveRoadReports.value,
-            maxForwardMeters = 50_000.0,
+            maxForwardMeters = SaudiGpsViewModel.fullRouteScanMeters(updatedRoute),
             maxLateralMeters = 45.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
@@ -634,7 +634,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 route = updated,
                 currentLocation = current.currentLocation,
                 reports = allReports,
-                maxForwardMeters = 50_000.0,
+                maxForwardMeters = SaudiGpsViewModel.fullRouteScanMeters(updated),
                 maxLateralMeters = 45.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )

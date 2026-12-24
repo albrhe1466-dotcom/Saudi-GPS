@@ -373,12 +373,15 @@ fun InlineDrivingHud(
                 session.activeRoadAlert?.let { alert ->
                     val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
                         (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+                    val isConstruction = alert.type == HazardType.CONSTRUCTION
                     val badgeColor = when {
                         isSignalCam -> Color(0xFFD32F2F)
                         alert.type == HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+                        isConstruction -> Color(0xFFF5A623)
                         alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
                         else -> colorForHazard(alert.type)
                     }
+                    val iconTint = if (isConstruction) Color(0xFF1A1A1A) else NavWhite
                     val shortTitle = when {
                         isSignalCam -> if (isAr) "كاميرا إشارة" else "Red-Light Cam"
                         alert.type == HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
@@ -414,8 +417,8 @@ fun InlineDrivingHud(
                                         Icon(
                                             imageVector = iconForHazard(alert.type),
                                             contentDescription = alert.type.labelEn,
-                                            tint = NavWhite,
-                                            modifier = Modifier.size(20.dp)
+                                            tint = iconTint,
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }

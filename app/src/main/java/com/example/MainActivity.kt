@@ -490,6 +490,7 @@ fun SaudiGpsRootApp(
                                 onTestArabicVoice = viewModel::testArabicVoice,
                                 onTestCameraChime = viewModel::testCameraChime,
                                 onTestHazardChime = viewModel::testHazardChime,
+                                onTestConstructionChime = viewModel::testConstructionChime,
                                 onSelectVoiceId = { viewModel.setSelectedVoiceId(it) },
                                 onSelectVoiceStylePreset = { viewModel.setVoiceStylePreset(it) },
                                 onSetRealisticMode = viewModel::setRealisticMode,

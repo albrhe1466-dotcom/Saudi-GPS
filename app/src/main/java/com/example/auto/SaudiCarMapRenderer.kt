@@ -629,10 +629,14 @@ class SaudiCarMapRenderer(
             val ax = projectX(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
             val ay = projectY(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
             if (ax < -40f || ax > w + 40f || ay < -40f || ay > h + 40f) continue
-            val badgeColor = when (alert.type) {
-                HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
-                HazardType.CRASH, HazardType.SLOWDOWN -> Color.parseColor("#D93025")
-                HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color.parseColor("#D97724")
+            val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
+                (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+            val badgeColor = when {
+                isSignalCam -> Color.parseColor("#D32F2F")
+                alert.type == HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
+                alert.type == HazardType.CONSTRUCTION -> Color.parseColor("#F5A623")
+                alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color.parseColor("#D93025")
+                else -> Color.parseColor("#D97724")
             }
             // Soft outer glow
             circleFillPaint.color = Color.argb(60, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor))
@@ -645,7 +649,14 @@ class SaudiCarMapRenderer(
             circleFillPaint.color = badgeColor
             canvas.drawCircle(ax, ay, 14.5f, circleFillPaint)
 
-            if (alert.type == HazardType.SPEED_CAMERA) {
+            if (isSignalCam) {
+                glyphPaint.color = Color.WHITE
+                canvas.drawRoundRect(ax - 4f, ay - 8f, ax + 4f, ay + 8f, 2f, 2f, glyphPaint)
+                circleFillPaint.color = badgeColor
+                canvas.drawCircle(ax, ay - 4.5f, 1.8f, circleFillPaint)
+                canvas.drawCircle(ax, ay, 1.6f, circleFillPaint)
+                canvas.drawCircle(ax, ay + 4.5f, 1.6f, circleFillPaint)
+            } else if (alert.type == HazardType.SPEED_CAMERA) {
                 // Crisp angled white Saher radar camera silhouette
                 canvas.save()
                 canvas.rotate(22f, ax, ay)
@@ -655,6 +666,25 @@ class SaudiCarMapRenderer(
                 glyphStrokePaint.strokeWidth = 2f
                 canvas.drawLine(ax - 2f, ay + 3f, ax - 5f, ay + 7f, glyphStrokePaint)
                 canvas.restore()
+            } else if (alert.type == HazardType.CONSTRUCTION) {
+                // Custom black stick-man roadworker holding shovel beside dirt mound (NO emoji!)
+                val ink = Color.parseColor("#1A1A1A")
+                glyphPaint.color = ink
+                glyphStrokePaint.color = ink
+                glyphStrokePaint.strokeWidth = 2.0f
+                canvas.drawCircle(ax - 2.6f, ay - 5.8f, 2.2f, glyphPaint)
+                canvas.drawLine(ax - 2.8f, ay - 3.0f, ax - 4.2f, ay + 2.0f, glyphStrokePaint)
+                canvas.drawLine(ax - 4.2f, ay + 2.0f, ax - 6.6f, ay + 7.4f, glyphStrokePaint)
+                canvas.drawLine(ax - 4.2f, ay + 2.0f, ax - 1.5f, ay + 7.4f, glyphStrokePaint)
+                canvas.drawLine(ax - 3.0f, ay - 1.8f, ax + 1.8f, ay + 0.6f, glyphStrokePaint)
+                canvas.drawLine(ax - 1.4f, ay - 1.8f, ax + 4.4f, ay + 4.4f, glyphStrokePaint)
+                iconPath.rewind()
+                iconPath.moveTo(ax + 0.5f, ay + 7.6f)
+                iconPath.lineTo(ax + 5.2f, ay + 3.0f)
+                iconPath.lineTo(ax + 8.6f, ay + 7.6f)
+                iconPath.close()
+                canvas.drawPath(iconPath, glyphPaint)
+                glyphStrokePaint.color = Color.WHITE
             } else {
                 // Crisp white warning triangle + exclamation mark
                 iconPath.rewind()
@@ -688,6 +718,7 @@ class SaudiCarMapRenderer(
         val badgeColor = when {
             isSignalCam -> Color.parseColor("#D32F2F")
             alert.type == HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
+            alert.type == HazardType.CONSTRUCTION -> Color.parseColor("#F5A623")
             alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color.parseColor("#D93025")
             else -> Color.parseColor("#D97724")
         }
@@ -724,8 +755,28 @@ class SaudiCarMapRenderer(
         circleFillPaint.color = badgeColor
         canvas.drawCircle(iconCx, iconCy, 14f, circleFillPaint)
         glyphPaint.color = Color.WHITE
-        if (alert.type == HazardType.SPEED_CAMERA) {
+        if (isSignalCam) {
+            glyphPaint.color = Color.WHITE
+            canvas.drawRoundRect(iconCx - 3.2f, iconCy - 6.5f, iconCx + 3.2f, iconCy + 6.5f, 1.5f, 1.5f, glyphPaint)
+        } else if (alert.type == HazardType.SPEED_CAMERA) {
             canvas.drawRoundRect(iconCx - 6f, iconCy - 4f, iconCx + 5f, iconCy + 3f, 1.8f, 1.8f, glyphPaint)
+        } else if (alert.type == HazardType.CONSTRUCTION) {
+            val ink = Color.parseColor("#1A1A1A")
+            glyphPaint.color = ink
+            glyphStrokePaint.color = ink
+            glyphStrokePaint.strokeWidth = 1.8f
+            canvas.drawCircle(iconCx - 2f, iconCy - 4.6f, 1.8f, glyphPaint)
+            canvas.drawLine(iconCx - 2.2f, iconCy - 2.4f, iconCx - 3.3f, iconCy + 1.6f, glyphStrokePaint)
+            canvas.drawLine(iconCx - 3.3f, iconCy + 1.6f, iconCx - 5.2f, iconCy + 5.8f, glyphStrokePaint)
+            canvas.drawLine(iconCx - 3.3f, iconCy + 1.6f, iconCx - 1.1f, iconCy + 5.8f, glyphStrokePaint)
+            canvas.drawLine(iconCx - 1.5f, iconCy - 1.5f, iconCx + 3.6f, iconCy + 3.5f, glyphStrokePaint)
+            iconPath.rewind()
+            iconPath.moveTo(iconCx + 0.5f, iconCy + 6f)
+            iconPath.lineTo(iconCx + 4.2f, iconCy + 2.4f)
+            iconPath.lineTo(iconCx + 6.8f, iconCy + 6f)
+            iconPath.close()
+            canvas.drawPath(iconPath, glyphPaint)
+            glyphStrokePaint.color = Color.WHITE
         } else {
             iconPath.rewind()
             iconPath.moveTo(iconCx, iconCy - 6.5f)

@@ -817,13 +817,15 @@ fun SaudiInteractiveMap(
             }
 
             // 9. Speed Cameras & Road Incidents:
-            //    - During Active Navigation: ALL strictly on-route alerts ahead (snapped <= 45m), seated INSIDE the route lane!
-            //    - During Browse Mode: live OSM + bundled Saher cameras & active reports across the viewport.
+            //    - During Active Navigation: ALL strictly on-route alerts across the ENTIRE route ahead,
+            //      pinned immediately with pointer bubbles (ZERO sounds on start!).
+            //    - During Route Preview / Browse Mode: live OSM + bundled Saher cameras & active reports.
             drawSaudiSpeedCamerasAndHazards(
                 projector = projector,
                 reports = communityReports,
                 pulse = browseAnims.hazardPulse.value,
                 isNavigating = isNavigating,
+                hasRoutePreview = !isNavigating && activeRoute != null,
                 onRouteAlerts = onRouteAlerts,
                 speedCameras = speedCameras,
                 buffers = drawBuffers
@@ -2828,27 +2830,37 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
     reports: List<CommunityReport>,
     pulse: Float,
     isNavigating: Boolean = false,
+    hasRoutePreview: Boolean = false,
     onRouteAlerts: List<RouteBoundAlert> = emptyList(),
     speedCameras: List<SaudiSpeedCamera> = SaudiAtlasData.knownSpeedCameras,
     buffers: MapDrawBuffers
 ) {
-    // Active Navigation: strictly show ONLY snapped on-route alerts ahead (<= 45m lateral),
-    // seated directly INSIDE the blue/yellow/red route lane (ZERO off-route side-street cameras!).
+    // Active Navigation: show ALL real on-route cameras, red-light cams & construction zones
+    // along the entire route IMMEDIATELY (even when zoomed out to inspect!) with crisp pointer pins.
     if (isNavigating) {
         for (alert in onRouteAlerts) {
             val p = projector.project(alert.snappedLocation)
-            if (!projector.isVisible(p, 80f)) continue
-            drawOnRouteAlertBubble(p, alert.type)
+            if (!projector.isVisible(p, 90f)) continue
+            val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
+                (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+            drawOnRouteAlertBubble(p, alert.type, isSignalCam, buffers)
         }
         return
     }
 
-    // Browse Mode: Real Live OSM + Bundled Saudi Saher Speed Cameras & Active Road Reports
-    if (projector.zoom >= 11.2) {
+    // Route Preview & Browse Mode: show real Saher speed cameras & active roadworks even when zoomed out
+    val camMinZoom = if (hasRoutePreview) 9.8 else 10.6
+    if (projector.zoom >= camMinZoom) {
         for (cam in speedCameras) {
             val p = projector.project(cam.location)
             if (!projector.isVisible(p)) continue
-            drawRoadAlertBadge(p, HazardType.SPEED_CAMERA, pulse, buffers)
+            drawRoadAlertBadge(
+                roadAnchor = p,
+                type = HazardType.SPEED_CAMERA,
+                pulse = pulse,
+                buffers = buffers,
+                isSignalCam = cam.kind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+            )
         }
     }
 
@@ -2862,48 +2874,78 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
 }
 
 /**
- * Draws an on-route camera/accident/traffic alert circular bubble centered directly INSIDE
- * the active blue/yellow/red route lane (never shifted off to the side of the road!).
+ * Draws a crisp white-bordered pointer-pin bubble anchored directly to the route centerline:
+ * - Vivid amber (#F5A623) + black stick-man worker shoveling gravel for Construction
+ * - Vivid orange (#E66800) + white angled Saher radar silhouette for Speed Radar
+ * - Crimson (#D32F2F) + white 3-light traffic signal for Red-Light Camera
  */
 private fun DrawScope.drawOnRouteAlertBubble(
     laneCenter: Offset,
-    type: HazardType
+    type: HazardType,
+    isSignalCam: Boolean = false,
+    buffers: MapDrawBuffers? = null
 ) {
-    val badgeColor = when (type) {
-        HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B)
-        HazardType.SPEED_CAMERA -> Color(0xFFE66800)
-        HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color(0xFFD97724)
+    val badgeColor = when {
+        isSignalCam -> Color(0xFFD32F2F)
+        type == HazardType.CRASH || type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
+        type == HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+        type == HazardType.CONSTRUCTION -> Color(0xFFF5A623)
+        else -> Color(0xFFD97724)
     }
+    val bubbleCenter = Offset(laneCenter.x + 12f, laneCenter.y - 18f)
     val outerR = 19.5f
-    val innerR = 15.5f
+    val innerR = 15.8f
+
+    if (buffers != null) {
+        val tailShadow = buffers.alertTailShadowPath.apply {
+            rewind()
+            moveTo(laneCenter.x, laneCenter.y + 2f)
+            lineTo(bubbleCenter.x - 11f, bubbleCenter.y + 2f)
+            lineTo(bubbleCenter.x - 1f, bubbleCenter.y + 13f)
+            close()
+        }
+        drawPath(tailShadow, Color.Black.copy(alpha = 0.20f))
+        val pointerTail = buffers.alertTailPath.apply {
+            rewind()
+            moveTo(laneCenter.x, laneCenter.y)
+            lineTo(bubbleCenter.x - 12f, bubbleCenter.y + 1f)
+            lineTo(bubbleCenter.x - 1f, bubbleCenter.y + 14f)
+            close()
+        }
+        drawPath(pointerTail, Color.White)
+    }
 
     drawCircle(
         color = Color.Black.copy(alpha = 0.24f),
-        radius = outerR + 1.5f,
-        center = Offset(laneCenter.x, laneCenter.y + 2.5f)
+        radius = outerR + 1.2f,
+        center = Offset(bubbleCenter.x, bubbleCenter.y + 2.5f)
     )
-    drawCircle(Color.White, radius = outerR, center = laneCenter)
-    drawCircle(badgeColor, radius = innerR, center = laneCenter)
-    drawAlertGlyphInsideCircle(laneCenter, type, badgeColor, 8.8f)
+    drawCircle(Color.White, radius = outerR, center = bubbleCenter)
+    drawCircle(badgeColor, radius = innerR, center = bubbleCenter)
+    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.0f, isSignalCam)
 }
 
 /**
  * Draws a crisp Google-Maps-style Map Pointer Bubble directly anchored to the road edge:
  * - White-bordered circular speech bubble with sharp bottom-left directional pointer tail
  * - Orange (#E66800) + white angled speed-radar silhouette for Speed Radar
+ * - Crimson (#D32F2F) + white 3-light signal for Red-Light Camera
+ * - Vivid Amber (#F5A623) + black custom stick-man roadworker shoveling gravel for Construction
  * - Crimson (#C93B2B) + white car-crash icon for Crash
- * - Clean consistent pointer-bubble badges for Slowdown, Construction, and Lane Closure.
  */
 private fun DrawScope.drawRoadAlertBadge(
     roadAnchor: Offset,
     type: HazardType,
     pulse: Float,
-    buffers: MapDrawBuffers
+    buffers: MapDrawBuffers,
+    isSignalCam: Boolean = false
 ) {
-    val badgeColor = when (type) {
-        HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B) // Crimson Red
-        HazardType.SPEED_CAMERA -> Color(0xFFE66800) // Vivid Speed-Radar Orange
-        HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color(0xFFD97724) // Construction Orange
+    val badgeColor = when {
+        isSignalCam -> Color(0xFFD32F2F)
+        type == HazardType.CRASH || type == HazardType.SLOWDOWN -> Color(0xFFC93B2B) // Crimson Red
+        type == HazardType.SPEED_CAMERA -> Color(0xFFE66800) // Vivid Speed-Radar Orange
+        type == HazardType.CONSTRUCTION -> Color(0xFFF5A623) // Vivid Construction Amber
+        else -> Color(0xFFD97724)
     }
 
     // Offset bubble up-right from the exact road anchor so the sharp pointer tail touches the road cleanly
@@ -2944,17 +2986,30 @@ private fun DrawScope.drawRoadAlertBadge(
     drawCircle(Color.White, radius = outerR, center = bubbleCenter)
     drawCircle(badgeColor, radius = innerR, center = bubbleCenter)
 
-    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.0f)
+    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.2f, isSignalCam)
 }
 
 private fun DrawScope.drawAlertGlyphInsideCircle(
     center: Offset,
     type: HazardType,
     badgeColor: Color,
-    s: Float
+    s: Float,
+    isSignalCam: Boolean = false
 ) {
-    when (type) {
-        HazardType.SPEED_CAMERA -> {
+    when {
+        isSignalCam -> {
+            // Crisp white 3-light traffic signal silhouette for red-light cameras
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(center.x - s * 0.42f, center.y - s * 0.88f),
+                size = Size(s * 0.84f, s * 1.76f),
+                cornerRadius = CornerRadius(3.2f, 3.2f)
+            )
+            drawCircle(badgeColor, radius = s * 0.18f, center = Offset(center.x, center.y - s * 0.48f))
+            drawCircle(badgeColor.copy(alpha = 0.5f), radius = s * 0.16f, center = Offset(center.x, center.y))
+            drawCircle(badgeColor.copy(alpha = 0.3f), radius = s * 0.16f, center = Offset(center.x, center.y + s * 0.48f))
+        }
+        type == HazardType.SPEED_CAMERA -> {
             // Angled white roadside Speed-Enforcement Radar camera silhouette
             rotate(degrees = 26f, pivot = center) {
                 drawRoundRect(
@@ -2990,7 +3045,7 @@ private fun DrawScope.drawAlertGlyphInsideCircle(
                 center = Offset(center.x + s * 0.76f, center.y + s * 0.32f)
             )
         }
-        HazardType.CRASH -> {
+        type == HazardType.CRASH -> {
             drawRoundRect(
                 color = Color.White,
                 topLeft = Offset(center.x - s * 0.92f, center.y - s * 0.16f),
@@ -3009,7 +3064,7 @@ private fun DrawScope.drawAlertGlyphInsideCircle(
             drawLine(Color.White, Offset(center.x + s * 0.42f, center.y - s * 0.82f), Offset(center.x + s * 0.88f, center.y - s * 0.34f), strokeWidth = 2.3f, cap = StrokeCap.Round)
             drawLine(Color.White, Offset(center.x + s * 0.92f, center.y - s * 0.82f), Offset(center.x + s * 0.44f, center.y - s * 0.36f), strokeWidth = 2.3f, cap = StrokeCap.Round)
         }
-        HazardType.SLOWDOWN -> {
+        type == HazardType.SLOWDOWN -> {
             drawRoundRect(
                 color = Color.White,
                 topLeft = Offset(center.x - s * 0.9f, center.y - s * 0.1f),
@@ -3023,17 +3078,41 @@ private fun DrawScope.drawAlertGlyphInsideCircle(
                 cornerRadius = CornerRadius(2.5f, 2.5f)
             )
         }
-        HazardType.CONSTRUCTION -> {
-            val cone = Path().apply {
-                moveTo(center.x, center.y - s * 0.95f)
-                lineTo(center.x + s * 0.9f, center.y + s * 0.8f)
-                lineTo(center.x - s * 0.9f, center.y + s * 0.8f)
+        type == HazardType.CONSTRUCTION -> {
+            // Custom black stick-man roadworker holding a shovel beside a dirt/gravel mound (NO emoji!)
+            val ink = Color(0xFF1A1A1A)
+            // Head
+            drawCircle(ink, radius = s * 0.25f, center = Offset(center.x - s * 0.25f, center.y - s * 0.65f))
+            // Torso leaning toward the gravel mound
+            val hip = Offset(center.x - s * 0.45f, center.y + s * 0.22f)
+            val shoulder = Offset(center.x - s * 0.28f, center.y - s * 0.34f)
+            drawLine(ink, shoulder, hip, strokeWidth = 2.6f, cap = StrokeCap.Round)
+            // Legs braced
+            drawLine(ink, hip, Offset(center.x - s * 0.72f, center.y + s * 0.85f), strokeWidth = 2.3f, cap = StrokeCap.Round)
+            drawLine(ink, hip, Offset(center.x - s * 0.14f, center.y + s * 0.85f), strokeWidth = 2.3f, cap = StrokeCap.Round)
+            // Arms gripping shovel shaft
+            drawLine(ink, Offset(center.x - s * 0.32f, center.y - s * 0.22f), Offset(center.x + s * 0.08f, center.y + s * 0.02f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            drawLine(ink, Offset(center.x - s * 0.36f, center.y - s * 0.04f), Offset(center.x + s * 0.24f, center.y + s * 0.20f), strokeWidth = 2.0f, cap = StrokeCap.Round)
+            // Shovel shaft & blade
+            drawLine(ink, Offset(center.x - s * 0.12f, center.y - s * 0.20f), Offset(center.x + s * 0.46f, center.y + s * 0.46f), strokeWidth = 1.9f, cap = StrokeCap.Round)
+            val blade = Path().apply {
+                moveTo(center.x + s * 0.34f, center.y + s * 0.36f)
+                lineTo(center.x + s * 0.62f, center.y + s * 0.38f)
+                lineTo(center.x + s * 0.56f, center.y + s * 0.68f)
+                lineTo(center.x + s * 0.30f, center.y + s * 0.56f)
                 close()
             }
-            drawPath(cone, Color.White)
-            drawLine(badgeColor, Offset(center.x - s * 0.4f, center.y + s * 0.1f), Offset(center.x + s * 0.4f, center.y + s * 0.1f), strokeWidth = 2.2f)
+            drawPath(blade, ink)
+            // Dirt / gravel mound on the right
+            val mound = Path().apply {
+                moveTo(center.x + s * 0.04f, center.y + s * 0.88f)
+                lineTo(center.x + s * 0.58f, center.y + s * 0.38f)
+                lineTo(center.x + s * 0.96f, center.y + s * 0.88f)
+                close()
+            }
+            drawPath(mound, ink)
         }
-        HazardType.LANE_CLOSURE -> {
+        else -> {
             drawRoundRect(
                 color = Color.White,
                 topLeft = Offset(center.x - s * 0.95f, center.y - s * 0.55f),

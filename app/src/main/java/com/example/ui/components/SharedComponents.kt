@@ -30,7 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -86,17 +91,86 @@ fun iconForManeuver(maneuver: ManeuverType): ImageVector = when (maneuver) {
     ManeuverType.ARRIVE -> Icons.Default.Flag
 }
 
+/**
+ * Custom Saudi GPS Stick-Man Roadworker shoveling a gravel mound (pure vector path — ZERO emoji).
+ * Used on the map pins, HUD banner, Report sheet, and Settings Construction Demo Sound button.
+ */
+val ConstructionWorkerStickManIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ConstructionWorkerStickMan",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Head
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {
+            moveTo(9.8f, 4.1f)
+            arcTo(1.75f, 1.75f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.79f, 4.1f)
+            close()
+        }
+        // Body, braced legs, and arms holding the shovel shaft
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Spine leaning forward slightly
+            moveTo(9.3f, 7.6f)
+            lineTo(7.7f, 13.3f)
+            // Back leg
+            moveTo(7.7f, 13.3f)
+            lineTo(5.2f, 19.6f)
+            // Front leg
+            moveTo(7.7f, 13.3f)
+            lineTo(10.8f, 19.6f)
+            // Arms gripping shovel handle
+            moveTo(9.0f, 8.9f)
+            lineTo(12.2f, 11.4f)
+            moveTo(8.5f, 10.6f)
+            lineTo(13.8f, 13.2f)
+        }
+        // Diagonal shovel shaft
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.55f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(10.6f, 8.9f)
+            lineTo(16.2f, 15.8f)
+        }
+        // Shovel blade
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(15.2f, 14.9f)
+            lineTo(17.7f, 15.1f)
+            lineTo(17.1f, 18.0f)
+            lineTo(14.8f, 17.0f)
+            close()
+        }
+        // Dirt / gravel mound
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12.3f, 20.0f)
+            lineTo(17.2f, 15.6f)
+            lineTo(20.6f, 20.0f)
+            close()
+        }
+    }.build()
+}
+
 fun iconForHazard(type: HazardType): ImageVector = when (type) {
     HazardType.SPEED_CAMERA -> Icons.Default.Radar
     HazardType.CRASH -> Icons.Default.CarCrash
     HazardType.SLOWDOWN -> Icons.Default.Commute
-    HazardType.CONSTRUCTION -> Icons.Default.Construction
+    HazardType.CONSTRUCTION -> ConstructionWorkerStickManIcon
     HazardType.LANE_CLOSURE -> Icons.Default.DoNotDisturbOn
 }
 
 fun colorForHazard(type: HazardType): Color = when (type) {
     HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B)
-    HazardType.SPEED_CAMERA, HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color(0xFFD97724)
+    HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+    HazardType.CONSTRUCTION -> Color(0xFFDF8B00)
+    HazardType.LANE_CLOSURE -> Color(0xFFD97724)
 }
 
 /**
