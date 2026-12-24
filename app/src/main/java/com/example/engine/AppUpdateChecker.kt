@@ -37,6 +37,7 @@ object AppUpdateChecker {
         remoteVersionName: String
     ): Boolean {
         if (remoteVersionCode > currentVersionCode) return true
+        if (remoteVersionCode < currentVersionCode) return false
         return compareSemver(remoteVersionName, currentVersionName) > 0
     }
 

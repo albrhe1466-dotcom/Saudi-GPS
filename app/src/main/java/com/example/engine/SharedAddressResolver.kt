@@ -242,7 +242,7 @@ object SharedAddressResolver {
         repeat(6) {
             val req = Request.Builder()
                 .url(currentUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SaudiGPS/6.3.4")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SaudiGPS/6.3.5")
                 .build()
             val hopResult = runCatching {
                 redirectClient.newCall(req).execute().use { resp ->

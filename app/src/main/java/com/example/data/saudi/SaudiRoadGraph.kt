@@ -1102,12 +1102,18 @@ object SaudiRoadGraph {
             }
         }
 
-        // 4. Verified active Crash / Slowdown / Construction / Lane Closure reports strictly ON this route (<= 85m)
+        // 4. Verified active Crash / Slowdown / Lane Closure reports strictly ON this route
+        //    (CONSTRUCTION never paints yellow; LANE_CLOSURE tightened to 22m on carriageway only)
         for (report in liveReports) {
             if (report.type == HazardType.SPEED_CAMERA) continue
             val reportPt = GeoPoint(report.latitude, report.longitude)
             val snap = GeoMath.snapToPolyline(reportPt, geometry) ?: continue
-            if (snap.distanceMeters > 85.0) continue
+            val maxReportLateral = if (report.type == HazardType.LANE_CLOSURE || report.type == HazardType.CONSTRUCTION) {
+                22.0
+            } else {
+                85.0
+            }
+            if (snap.distanceMeters > maxReportLateral) continue
             val anchor = snap.segmentIndex.coerceIn(0, segCount - 1)
             when (report.type) {
                 HazardType.CRASH, HazardType.LANE_CLOSURE -> {

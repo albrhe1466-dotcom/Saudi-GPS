@@ -257,6 +257,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
     private fun checkForAppUpdate() {
         viewModelScope.launch {
+            val persistedDismissed = runCatching {
+                settingsStore.dismissedUpdateVersionCodeFlow.first()
+            }.getOrDefault(dismissedUpdateVersionCode)
+            dismissedUpdateVersionCode = max(dismissedUpdateVersionCode, persistedDismissed)
             val online = _uiState.value.isDeviceOnline
             val update = AppUpdateChecker.checkForUpdate(
                 currentVersionCode = com.example.BuildConfig.VERSION_CODE,
@@ -295,8 +299,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissUpdateDialog() {
-        _uiState.value.availableUpdate?.let {
-            dismissedUpdateVersionCode = it.versionCode
+        _uiState.value.availableUpdate?.let { info ->
+            dismissedUpdateVersionCode = max(dismissedUpdateVersionCode, info.versionCode)
+            val codeToSave = dismissedUpdateVersionCode
+            viewModelScope.launch {
+                runCatching { settingsStore.updateDismissedUpdateVersionCode(codeToSave) }
+            }
         }
         _uiState.update { it.copy(availableUpdate = null) }
     }
@@ -2898,10 +2906,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 // Fast bounding pre-check before polyline projection
                 if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 220.0) return
                 val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
-                val effectiveMaxLateral = if (type == HazardType.SPEED_CAMERA) {
-                    minOf(maxLateralMeters, 30.0)
-                } else {
-                    if (maxLateralMeters >= 45.0) maxOf(maxLateralMeters, 85.0) else maxLateralMeters
+                val effectiveMaxLateral = when (type) {
+                    // Wide 6-lane Saudi divided highways need 38m tolerance to catch roadside Saher poles
+                    HazardType.SPEED_CAMERA -> minOf(maxLateralMeters, 38.0)
+                    // Construction & lane closures must sit strictly on the driven carriageway (never 85m behind buildings)
+                    HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> minOf(maxLateralMeters, 22.0)
+                    else -> if (maxLateralMeters >= 45.0) maxOf(maxLateralMeters, 85.0) else maxLateralMeters
                 }
                 if (alertSnap.distanceMeters > effectiveMaxLateral) return
 
@@ -2941,15 +2951,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             }
 
             for (cam in speedCameras) {
+                val isSignalCam = cam.kind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
                 evaluateCandidate(
                     id = cam.id,
                     type = HazardType.SPEED_CAMERA,
                     rawLocation = cam.location,
-                    titleAr = "كاميرا سرعة (ساهر) • ${cam.speedLimitKmh} كم/س",
-                    titleEn = "Speed Camera • ${cam.speedLimitKmh} km/h",
+                    titleAr = if (isSignalCam) "كاميرا إشارة مرورية (ساهر)" else "رادار سرعة (ساهر) • ${cam.speedLimitKmh} كم/س",
+                    titleEn = if (isSignalCam) "Red-Light Camera (Saher)" else "Speed Radar (Saher) • ${cam.speedLimitKmh} km/h",
                     subtitleAr = cam.roadAr,
                     subtitleEn = cam.roadEn,
-                    speedLimitKmh = cam.speedLimitKmh,
+                    speedLimitKmh = if (isSignalCam) null else cam.speedLimitKmh,
                     cameraDirectionDeg = cam.directionDeg
                 )
             }

@@ -683,18 +683,22 @@ class SaudiCarMapRenderer(
             ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
         val topY = (safe?.top?.toFloat() ?: 0f) + 14f
         val centerX = safe?.exactCenterX() ?: (w * 0.5f)
-        val badgeColor = when (alert.type) {
-            HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
-            HazardType.CRASH, HazardType.SLOWDOWN -> Color.parseColor("#D93025")
-            HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> Color.parseColor("#D97724")
+        val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
+            (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+        val badgeColor = when {
+            isSignalCam -> Color.parseColor("#D32F2F")
+            alert.type == HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
+            alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color.parseColor("#D93025")
+            else -> Color.parseColor("#D97724")
         }
         val isAr = snap.language == AppLanguage.ARABIC
-        val title = when (alert.type) {
-            HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
-            HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
-            HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
-            HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
-            HazardType.LANE_CLOSURE -> if (isAr) "مسار مغلق" else "Lane Closed"
+        val title = when {
+            isSignalCam -> if (isAr) "كاميرا إشارة" else "Red-Light Cam"
+            alert.type == HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+            alert.type == HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
+            alert.type == HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
+            alert.type == HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
+            else -> if (isAr) "مسار مغلق" else "Lane Closed"
         }
         val distLabel = GeoMath.formatDistance(alert.distanceMeters, snap.distanceUnit, snap.language)
         pillTextPaint.textSize = 20f

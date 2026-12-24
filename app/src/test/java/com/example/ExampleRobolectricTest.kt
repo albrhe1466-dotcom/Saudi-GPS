@@ -1568,6 +1568,113 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `v6_3_5 prevents update loop, rejects unnamed or off-road construction, and separates speed radars from red-light cameras`() {
+        // 1. Update checker must NEVER loop when versionCode matches or exceeds remote
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(23, "6.3.5", 23, "6.3.5"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(24, "6.4.0", 23, "6.3.5"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(22, "6.3.4", 23, "6.3.5"))
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(20, "6.3.2", 23, "6.3.5"))
+
+        // 2. Construction validation rejects unnamed desert plots, residential/service alleys, accepts named major roads
+        assertFalse(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("primary", "", ""))
+        assertFalse(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("residential", "شارع فرعي", "Side St"))
+        assertFalse(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("service", "طريق خدمة", "Service Rd"))
+        assertFalse(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("", "طريق عثمان بن عفان", "Othman Bin Affan Rd"))
+        assertTrue(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("primary", "طريق عثمان بن عفان", "Othman Bin Affan Rd"))
+        assertTrue(com.example.engine.LiveTrafficEngine.isValidActiveRoadConstruction("motorway", "", "King Fahd Rd"))
+
+        // 3. Camera vs. radar classification strictly separates speed radars, red-light signal cameras, and unknown sensors
+        assertEquals(
+            com.example.model.SpeedCameraKind.SPEED_RADAR,
+            com.example.engine.LiveTrafficEngine.classifyEnforcementCamera("speed_camera", "maxspeed", isEnforcementRel = false, nameAndDesc = "King Fahd Rd")
+        )
+        assertEquals(
+            com.example.model.SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA,
+            com.example.engine.LiveTrafficEngine.classifyEnforcementCamera("", "traffic_signals", isEnforcementRel = false, nameAndDesc = "Intersection")
+        )
+        assertNull(
+            com.example.engine.LiveTrafficEngine.classifyEnforcementCamera("", "", isEnforcementRel = true, nameAndDesc = "Unknown relation")
+        )
+        assertNull(
+            com.example.engine.LiveTrafficEngine.classifyEnforcementCamera("", "not_stopping", isEnforcementRel = false, nameAndDesc = "Stop line")
+        )
+        assertFalse(
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(highway = "", enforcement = "traffic_signals")
+        )
+        assertFalse(
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(highway = "", enforcement = "not_stopping")
+        )
+        assertTrue(
+            com.example.engine.LiveTrafficEngine.isValidTrafficSignalCamera(enforcement = "traffic_signals", nameAndDesc = "Othman Bin Affan Intersection")
+        )
+
+        // 4. Spatial guard: CONSTRUCTION & LANE_CLOSURE 40m off centerline must NOT trigger on route,
+        //    while wide-highway Saher SPEED_CAMERA at 35m and CRASH at 70m DO trigger, and red-light camera is labeled accurately.
+        val northGeom = (0..18).map { i -> com.example.model.GeoPoint(24.7000 + i * 0.0009, 46.6700) }
+        val hwySteps = listOf(
+            com.example.model.RouteStep("Head", "انطلق", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.DEPART, 1800.0, 90.0, northGeom.first()),
+            com.example.model.RouteStep("Arrive", "وصلت", "Dest", "الوجهة", com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, northGeom.last())
+        )
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val hwyRoute = com.example.model.NavigationRoute(
+            id = "hwy_635",
+            originName = "Start",
+            destination = dest,
+            geometry = northGeom,
+            steps = hwySteps,
+            totalDistanceMeters = 1800.0,
+            totalDurationSeconds = 90.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val now = System.currentTimeMillis()
+        val offRoadConstruction = com.example.model.CommunityReport(
+            id = 901L,
+            type = com.example.model.HazardType.CONSTRUCTION,
+            latitude = 24.7054,
+            longitude = 46.67040, // ~40m east of centerline (building site beside road)
+            roadLabel = "طريق الثمامة",
+            note = "Building site",
+            createdAtMillis = now,
+            expiresAtMillis = now + 60 * 60_000L
+        )
+        val offRoadClosure = offRoadConstruction.copy(id = 902L, type = com.example.model.HazardType.LANE_CLOSURE)
+        val wideHighwayRadar = com.example.model.SaudiSpeedCamera(
+            id = "saher_wide_35m",
+            roadAr = "طريق الملك فهد",
+            roadEn = "King Fahd Rd",
+            speedLimitKmh = 100,
+            location = com.example.model.GeoPoint(24.7045, 46.67035), // ~35m east (wide 6-lane highway shoulder)
+            kind = com.example.model.SpeedCameraKind.SPEED_RADAR
+        )
+        val signalCam = com.example.model.SaudiSpeedCamera(
+            id = "saher_sig",
+            roadAr = "تقاطع أنس بن مالك",
+            roadEn = "Anas Ibn Malik Intersection",
+            speedLimitKmh = 0,
+            location = com.example.model.GeoPoint(24.7063, 46.67005),
+            kind = com.example.model.SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+        )
+        val alerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = hwyRoute,
+            currentLocation = northGeom.first(),
+            reports = listOf(offRoadConstruction, offRoadClosure),
+            maxForwardMeters = 3_000.0,
+            maxLateralMeters = 45.0,
+            speedCameras = listOf(wideHighwayRadar, signalCam)
+        )
+        assertTrue("Off-road construction 40m away must NOT trigger", alerts.none { it.type == com.example.model.HazardType.CONSTRUCTION })
+        assertTrue("Off-road lane closure 40m away must NOT trigger", alerts.none { it.type == com.example.model.HazardType.LANE_CLOSURE })
+        val radarAlert = alerts.firstOrNull { it.id == "saher_wide_35m" }
+        assertTrue("Wide-highway Saher radar 35m off centerline must trigger", radarAlert != null)
+        assertTrue("Speed radar title must label radar clearly", radarAlert!!.titleAr.contains("رادار سرعة"))
+        val sigAlert = alerts.firstOrNull { it.id == "saher_sig" }
+        assertTrue("Red-light signal camera must trigger with zero fake speed limit", sigAlert != null)
+        assertTrue("Red-light camera title must NOT claim speed radar", sigAlert!!.titleAr.contains("إشارة") && !sigAlert.titleEn.contains("Speed Radar"))
+    }
+
+    @Test
     fun `Settings screen removes useless Home Screen widget card`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_tab_settings").performClick()

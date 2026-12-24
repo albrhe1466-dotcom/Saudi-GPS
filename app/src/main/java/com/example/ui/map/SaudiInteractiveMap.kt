@@ -2375,7 +2375,12 @@ private fun DrawScope.drawLiveTrafficOverlaySegments(
     segPath: Path
 ) {
     for (seg in segments) {
-        if (seg.points.size < 2) continue
+        // Defense in depth: never render legacy 2-point synthetic diagonal hazard stubs
+        if (seg.points.size < 3) continue
+        if (seg.id.startsWith("osm_work_") ||
+            seg.id.startsWith("osm_blk_") ||
+            seg.id.startsWith("osm_note_")
+        ) continue
         if (!buildCulledRoutePath(
                 projector = projector,
                 points = seg.points,

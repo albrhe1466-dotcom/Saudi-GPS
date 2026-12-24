@@ -1,8 +1,8 @@
 {
-  "versionCode": 22,
-  "versionName": "6.3.4",
+  "versionCode": 23,
+  "versionName": "6.3.5",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "تحديث عاجل: تم إصلاح مشكلة الخطوط الصفراء الوهمية العشوائية التي كانت تظهر فجأة عند مناطق أعمال الطرق أو الحوادث، وإصلاح التوجيه الخاطئ عند مشاركة مسار. يرجى التحديث فوراً.",
-  "notesEn": "Urgent update: Completely fixed random floating yellow/traffic lines appearing around road closures, construction zones, and live accidents. Also fixed shared destination routing. Please update NOW."
+  "notesAr": "تحديث v6.3.5: تم إعادة بناء ملف APK الفعلي لإيقاف تكرار رسالة التحديث نهائياً، وإزالة الخطوط الصفراء المائلة وتنبيهات أعمال الطرق الوهمية بجانب المباني أو الطرق الضيقة، وتحسين دقة التفريق بين رادارات السرعة (ساهر) وكاميرات الإشارات المرورية.",
+  "notesEn": "Saudi GPS v6.3.5: Rebuilt and published APK to permanently stop the update loop, removed all diagonal yellow hazard lines and false construction/traffic warnings on tight or parked roads, and upgraded Saher speed-radar vs. red-light camera accuracy."
 }

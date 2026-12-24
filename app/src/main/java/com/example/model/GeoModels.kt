@@ -292,13 +292,19 @@ enum class HazardType(
     LANE_CLOSURE("lane_closure", "Lane closure", "إغلاق مسار", 360)
 }
 
+enum class SpeedCameraKind {
+    SPEED_RADAR,
+    TRAFFIC_SIGNAL_CAMERA
+}
+
 data class SaudiSpeedCamera(
     val id: String,
     val roadAr: String,
     val roadEn: String,
     val speedLimitKmh: Int,
     val location: GeoPoint,
-    val directionDeg: Float? = null
+    val directionDeg: Float? = null,
+    val kind: SpeedCameraKind = SpeedCameraKind.SPEED_RADAR
 )
 
 data class ProximityRoadAlert(

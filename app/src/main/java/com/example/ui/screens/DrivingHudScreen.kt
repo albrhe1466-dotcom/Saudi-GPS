@@ -371,17 +371,21 @@ fun InlineDrivingHud(
                 exit = slideOutVertically(tween(180)) { -it } + scaleOut(targetScale = 0.90f, animationSpec = tween(160)) + fadeOut(tween(160))
             ) {
                 session.activeRoadAlert?.let { alert ->
-                    val badgeColor = when (alert.type) {
-                        HazardType.SPEED_CAMERA -> Color(0xFFE66800)
-                        HazardType.CRASH, HazardType.SLOWDOWN -> Color(0xFFC93B2B)
+                    val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
+                        (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+                    val badgeColor = when {
+                        isSignalCam -> Color(0xFFD32F2F)
+                        alert.type == HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+                        alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
                         else -> colorForHazard(alert.type)
                     }
-                    val shortTitle = when (alert.type) {
-                        HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
-                        HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
-                        HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
-                        HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
-                        HazardType.LANE_CLOSURE -> if (isAr) "مسار مغلق" else "Lane Closed"
+                    val shortTitle = when {
+                        isSignalCam -> if (isAr) "كاميرا إشارة" else "Red-Light Cam"
+                        alert.type == HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+                        alert.type == HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
+                        alert.type == HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
+                        alert.type == HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
+                        else -> if (isAr) "مسار مغلق" else "Lane Closed"
                     }
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Surface(

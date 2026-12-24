@@ -25,9 +25,9 @@ import kotlin.math.floor
  * - Offline: returns 345 real physically mapped Saudi Saher speed cameras + local Room community
  *   reports + real-GPS traffic probe updates.
  * - Online: queries OpenStreetMap Overpass (`lz4.overpass-api.de` + `overpass-api.de`) for
- *   `speed_camera`, `enforcement=maxspeed|traffic_signals|not_stopping`, `type=enforcement`,
- *   `highway=construction`, `access=no` major closures, `barrier`, and `hazard` nodes, PLUS
- *   OpenStreetMap live open incident notes (last 72h) for real crash/closure keywords.
+ *   real `speed_camera`, `enforcement=maxspeed` (speed radar), `enforcement=traffic_signals`
+ *   (red-light camera, separately classified), named major `highway=construction`, named
+ *   `access=no` major closures, and `hazard` nodes, PLUS recent OpenStreetMap open incident notes.
  */
 class LiveTrafficEngine {
 
@@ -168,11 +168,11 @@ class LiveTrafficEngine {
             val east = center.longitude + delta
             val query = "[out:json][timeout:8];(" +
                 "node[\"highway\"=\"speed_camera\"]($south,$west,$north,$east);" +
-                "node[\"enforcement\"~\"^(maxspeed|traffic_signals|not_stopping)$\"]($south,$west,$north,$east);" +
-                "relation[\"type\"=\"enforcement\"]($south,$west,$north,$east);" +
-                "way[\"highway\"=\"construction\"]($south,$west,$north,$east);" +
+                "node[\"enforcement\"~\"^(maxspeed|traffic_signals)$\"]($south,$west,$north,$east);" +
+                "relation[\"type\"=\"enforcement\"][\"enforcement\"~\"^(maxspeed|traffic_signals)$\"]($south,$west,$north,$east);" +
+                "way[\"highway\"=\"construction\"][\"construction\"~\"^(motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link)$\"]($south,$west,$north,$east);" +
                 "way[\"access\"=\"no\"][\"highway\"~\"^(motorway|trunk|primary|secondary)$\"]($south,$west,$north,$east);" +
-                "node[\"barrier\"~\"^(block|jersey_barrier|roadblock|debris)$\"]($south,$west,$north,$east);" +
+                "node[\"barrier\"~\"^(jersey_barrier|roadblock)$\"][\"access\"=\"no\"]($south,$west,$north,$east);" +
                 "node[\"hazard\"]($south,$west,$north,$east);" +
                 ");out center 180;"
             val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return@withContext
@@ -195,7 +195,7 @@ class LiveTrafficEngine {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "SaudiGPS/6.3.4 (Android Navigation)")
+            setRequestProperty("User-Agent", "SaudiGPS/6.3.5 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {
@@ -307,34 +307,58 @@ class LiveTrafficEngine {
             if (!lat.isFinite() || !lon.isFinite()) continue
 
             val pt = GeoPoint(lat, lon)
-            val roadAr = tags.optString("name:ar").ifBlank { tags.optString("name") }.ifBlank { "طريق رئيسي" }
-            val roadEn = tags.optString("name:en").ifBlank { tags.optString("name") }.ifBlank { "Main Road" }
+            val rawNameAr = tags.optString("name:ar").ifBlank { tags.optString("name") }.trim()
+            val rawNameEn = tags.optString("name:en").ifBlank { tags.optString("name") }.trim()
+            val hasRealRoadName = rawNameAr.isNotBlank() || rawNameEn.isNotBlank()
+            val roadAr = rawNameAr.ifBlank { rawNameEn }.ifBlank { "طريق رئيسي" }
+            val roadEn = rawNameEn.ifBlank { rawNameAr }.ifBlank { "Main Road" }
             val highway = tags.optString("highway")
+            val constructionTag = tags.optString("construction")
             val enforcement = tags.optString("enforcement")
             val barrier = tags.optString("barrier")
             val access = tags.optString("access")
             val isEnforcementRel = elType == "relation" && tags.optString("type") == "enforcement"
+            val descMeta = "$roadEn $roadAr ${tags.optString("description")} ${tags.optString("operator")}"
+            val cameraKind = classifyEnforcementCamera(
+                highway = highway,
+                enforcement = enforcement,
+                isEnforcementRel = isEnforcementRel,
+                nameAndDesc = descMeta
+            )
 
-            if (highway == "speed_camera" || enforcement in setOf("maxspeed", "traffic_signals", "not_stopping") || isEnforcementRel) {
-                val effEnforcement = enforcement.ifBlank { if (isEnforcementRel) "maxspeed" else "" }
-                if (!isValidHighwaySpeedRadar(
+            if (cameraKind != null) {
+                val isSignalCam = cameraKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                val valid = if (isSignalCam) {
+                    isValidTrafficSignalCamera(
+                        enforcement = enforcement,
+                        manMade = tags.optString("man_made"),
+                        surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
+                        cameraType = tags.optString("camera:type"),
+                        access = access,
+                        nameAndDesc = descMeta
+                    )
+                } else {
+                    isValidHighwaySpeedRadar(
                         highway = highway,
-                        enforcement = effEnforcement,
+                        enforcement = enforcement,
                         manMade = tags.optString("man_made"),
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
                         cameraType = tags.optString("camera:type"),
                         access = access,
                         maxSpeedRaw = tags.optString("maxspeed"),
-                        nameAndDesc = "$roadEn $roadAr ${tags.optString("description")} ${tags.optString("operator")}"
+                        nameAndDesc = descMeta
                     )
-                ) {
-                    continue
                 }
-                val defaultLimit = if (effEnforcement == "traffic_signals") 80 else 100
-                val maxSpeed = tags.optString("maxspeed")
-                    .filter { it.isDigit() }
-                    .toIntOrNull()
-                    ?.coerceIn(60, 140) ?: defaultLimit
+                if (!valid) continue
+
+                val maxSpeed = if (isSignalCam) {
+                    0
+                } else {
+                    tags.optString("maxspeed")
+                        .filter { it.isDigit() }
+                        .toIntOrNull()
+                        ?.coerceIn(60, 140) ?: 100
+                }
                 val dirDeg = parseCameraDirectionDeg(tags.optString("direction"))
                 newCameras.add(
                     SaudiSpeedCamera(
@@ -343,10 +367,12 @@ class LiveTrafficEngine {
                         roadEn = roadEn,
                         speedLimitKmh = maxSpeed,
                         location = pt,
-                        directionDeg = dirDeg
+                        directionDeg = dirDeg,
+                        kind = cameraKind
                     )
                 )
             } else if (highway == "construction") {
+                if (!isValidActiveRoadConstruction(constructionTag, rawNameAr, rawNameEn)) continue
                 newReports.add(
                     CommunityReport(
                         id = 9_000_000L + (osmId % 999_999L),
@@ -359,8 +385,10 @@ class LiveTrafficEngine {
                         expiresAtMillis = nowMs + 45L * 60_000L
                     )
                 )
-            } else if (barrier in setOf("block", "jersey_barrier", "roadblock", "debris") ||
-                (access == "no" && highway in setOf("motorway", "trunk", "primary", "secondary"))
+            } else if (hasRealRoadName && (
+                (barrier in setOf("jersey_barrier", "roadblock") && access == "no") ||
+                    (access == "no" && highway in setOf("motorway", "trunk", "primary", "secondary"))
+                )
             ) {
                 newReports.add(
                     CommunityReport(
@@ -491,9 +519,85 @@ class LiveTrafficEngine {
             }
         }
 
+        private val MAJOR_CONSTRUCTION_ROAD_CLASSES = setOf(
+            "motorway", "trunk", "primary", "secondary", "tertiary",
+            "motorway_link", "trunk_link", "primary_link"
+        )
+
+        private val SIGNAL_CAMERA_KEYWORDS = listOf(
+            "red light", "red-light", "traffic signal", "traffic_signal", "stopline", "stop line",
+            "إشارة", "اشارة", "قطع إشارة", "قطع اشارة"
+        )
+
+        /**
+         * Rejects unnamed desert plots, side-building construction, and residential/service alleys.
+         * Only named active major-road construction zones may produce a roadworks warning.
+         */
+        fun isValidActiveRoadConstruction(
+            constructionTag: String,
+            nameAr: String,
+            nameEn: String
+        ): Boolean {
+            val cls = constructionTag.lowercase(Locale.US).trim()
+            if (cls !in MAJOR_CONSTRUCTION_ROAD_CLASSES) return false
+            return nameAr.isNotBlank() || nameEn.isNotBlank()
+        }
+
+        /**
+         * Distinguishes highway Saher speed radars from red-light/traffic-signal cameras,
+         * and rejects blank/unknown enforcement relations or stop-line sensors (`not_stopping`).
+         */
+        fun classifyEnforcementCamera(
+            highway: String,
+            enforcement: String,
+            isEnforcementRel: Boolean = false,
+            nameAndDesc: String = ""
+        ): SpeedCameraKind? {
+            val hw = highway.lowercase(Locale.US).trim()
+            val enf = enforcement.lowercase(Locale.US).trim()
+            val text = nameAndDesc.lowercase(Locale.US)
+            if (enf == "not_stopping") return null
+            if (enf == "traffic_signals") return SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+            if (isEnforcementRel && enf != "maxspeed") return null
+            if (hw == "speed_camera" || enf == "maxspeed") {
+                return if (SIGNAL_CAMERA_KEYWORDS.any { text.contains(it) }) {
+                    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                } else {
+                    SpeedCameraKind.SPEED_RADAR
+                }
+            }
+            return null
+        }
+
+        /**
+         * Strict check for red-light / intersection signal cameras (rejects home CCTV & private gates).
+         */
+        fun isValidTrafficSignalCamera(
+            enforcement: String,
+            manMade: String = "",
+            surveillance: String = "",
+            cameraType: String = "",
+            access: String = "",
+            nameAndDesc: String = ""
+        ): Boolean {
+            val enf = enforcement.lowercase(Locale.US).trim()
+            val mm = manMade.lowercase(Locale.US).trim()
+            val surv = surveillance.lowercase(Locale.US).trim()
+            val cam = cameraType.lowercase(Locale.US).trim()
+            val acc = access.lowercase(Locale.US).trim()
+            val text = nameAndDesc.lowercase(Locale.US)
+            if (enf != "traffic_signals") return false
+            if (mm == "surveillance" || surv.isNotEmpty()) return false
+            if (cam in setOf("dome", "panning", "cctv", "security")) return false
+            if (acc in setOf("private", "no", "customers", "destination")) return false
+            if (SURVEILLANCE_OR_HOME_KEYWORDS.any { text.contains(it) }) return false
+            return true
+        }
+
         /**
          * Strict highway-radar filter ensuring private home CCTV, building security cameras,
-         * and neighborhood residential streets are NEVER classified as Saher speed/seatbelt/phone radars.
+         * red-light signal cameras, stop-line sensors, and neighborhood residential streets are
+         * NEVER classified as Saher highway speed radars.
          */
         fun isValidHighwaySpeedRadar(
             highway: String,
@@ -513,7 +617,8 @@ class LiveTrafficEngine {
             val acc = access.lowercase().trim()
             val text = nameAndDesc.lowercase()
 
-            if (hw != "speed_camera" && enf !in setOf("maxspeed", "traffic_signals", "not_stopping")) {
+            if (enf in setOf("traffic_signals", "not_stopping")) return false
+            if (hw != "speed_camera" && enf != "maxspeed") {
                 return false
             }
             if (mm == "surveillance" || surv.isNotEmpty()) return false
@@ -523,6 +628,7 @@ class LiveTrafficEngine {
                 return false
             }
             if (SURVEILLANCE_OR_HOME_KEYWORDS.any { text.contains(it) }) return false
+            if (SIGNAL_CAMERA_KEYWORDS.any { text.contains(it) }) return false
 
             val parsedSpeed = maxSpeedRaw.filter { it.isDigit() }.toIntOrNull()
             if (parsedSpeed != null && parsedSpeed < 60) return false

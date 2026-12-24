@@ -28,7 +28,14 @@ class SettingsDataStore(private val context: Context) {
         val DEFAULT_PREFERENCE = stringPreferencesKey("default_route_preference")
         val SELECTED_VOICE_ID = stringPreferencesKey("selected_voice_id")
         val VOICE_STYLE_PRESET = stringPreferencesKey("voice_style_preset")
+        val DISMISSED_UPDATE_VERSION_CODE = intPreferencesKey("dismissed_update_version_code")
     }
+
+    val dismissedUpdateVersionCodeFlow: Flow<Int> = context.saudiGpsDataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs -> prefs[Keys.DISMISSED_UPDATE_VERSION_CODE] ?: 0 }
 
     val settingsFlow: Flow<AppSettings> = context.saudiGpsDataStore.data
         .catch { e ->
@@ -95,5 +102,9 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun updateVoiceStylePreset(preset: VoiceStylePreset) {
         context.saudiGpsDataStore.edit { it[Keys.VOICE_STYLE_PRESET] = preset.name }
+    }
+
+    suspend fun updateDismissedUpdateVersionCode(versionCode: Int) {
+        context.saudiGpsDataStore.edit { it[Keys.DISMISSED_UPDATE_VERSION_CODE] = versionCode }
     }
 }
