@@ -1,16 +1,24 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -34,6 +42,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -41,7 +50,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -1101,3 +1112,223 @@ fun DestinationPhotosGallery(
         }
     }
 }
+
+/** Deep crimson dark-red ring color used for silent overspeed warning (HERE WeGo / Sygic style). */
+val OverspeedDarkRed = Color(0xFF8B0000)
+val SaudiSignCrimson = Color(0xFFD32F2F)
+
+/**
+ * Pure overspeed check: true strictly when live GPS speed exceeds the posted Saudi speed limit
+ * (no audio chime — visual dark-red speedometer ring pulse ONLY until driver slows down!).
+ */
+fun isDriverOverSpeedLimit(currentSpeedKmh: Float?, speedLimitKmh: Int?): Boolean {
+    if (currentSpeedKmh == null || speedLimitKmh == null) return false
+    if (!currentSpeedKmh.isFinite() || speedLimitKmh !in 5..140) return false
+    return currentSpeedKmh > speedLimitKmh.toFloat()
+}
+
+/**
+ * Authentic Saudi Arabia Circular Red-Bordered Road Speed Limit Sign (5..140 km/h).
+ * Displays directly above the speedometer with smooth scale+fade animation when crossing
+ * into a new speed zone (e.g., 140 -> 120 -> 80 -> 50).
+ */
+@Composable
+fun SaudiSpeedLimitSign(
+    speedLimitKmh: Int,
+    distanceUnit: DistanceUnit = DistanceUnit.KILOMETERS,
+    size: Dp = 48.dp,
+    isOverLimit: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val displayLimit = remember(speedLimitKmh, distanceUnit) {
+        val clamped = speedLimitKmh.coerceIn(5, 140)
+        if (distanceUnit == DistanceUnit.MILES) {
+            ((clamped * 0.621371f) / 5f).roundToInt().coerceAtLeast(1) * 5
+        } else {
+            clamped
+        }
+    }
+    val ringTint by animateColorAsState(
+        targetValue = if (isOverLimit) OverspeedDarkRed else SaudiSignCrimson,
+        animationSpec = tween(250),
+        label = "speed_sign_border"
+    )
+    Surface(
+        color = Color.White,
+        shape = CircleShape,
+        border = BorderStroke(1.5.dp, Color.White),
+        shadowElevation = 8.dp,
+        modifier = modifier.size(size)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = this.size.minDimension * 0.135f
+                drawCircle(
+                    color = Color.White,
+                    radius = this.size.minDimension / 2f
+                )
+                drawCircle(
+                    color = ringTint,
+                    radius = (this.size.minDimension - strokePx) / 2f - 1.dp.toPx(),
+                    style = Stroke(width = strokePx)
+                )
+            }
+            AnimatedContent(
+                targetState = displayLimit,
+                transitionSpec = {
+                    (scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.72f)) + fadeIn(tween(180))) togetherWith
+                        (scaleOut(targetScale = 0.82f, animationSpec = tween(140)) + fadeOut(tween(140)))
+                },
+                label = "speed_limit_sign_value"
+            ) { limitVal ->
+                Text(
+                    text = "$limitVal",
+                    fontSize = when {
+                        limitVal >= 100 -> (size.value * 0.34f).sp
+                        else -> (size.value * 0.39f).sp
+                    },
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF111815),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * HERE WeGo / Sygic-inspired Stacked Saudi Speed Limit Sign + Circular Speedometer:
+ * - Authentic circular red Saudi speed sign (`5..140 km/h`) sits cleanly ON TOP of the speedometer.
+ * - While driving at or below the posted limit, the speedometer ring stays calm Royal Emerald.
+ * - The instant the driver exceeds the limit (`currentSpeedKmh > speedLimitKmh`), the speedometer
+ *   ring turns DARK RED (`#8B0000`) and smoothly fades in & out over a 1-second animation loop
+ *   (1000ms fade in / 1000ms fade out) until the driver slows back down — 100% SILENT (no sound!).
+ */
+@Composable
+fun SaudiSpeedometerWithLimitSign(
+    speedKmh: Float?,
+    speedLimitKmh: Int?,
+    distanceUnit: DistanceUnit,
+    isAr: Boolean,
+    dialSize: Dp = 68.dp,
+    signSize: Dp = 48.dp,
+    signTag: String = "hud_speed_limit_sign",
+    dialTag: String = "hud_speed_badge",
+    modifier: Modifier = Modifier
+) {
+    val displaySpeedTarget = if (speedKmh != null) {
+        val converted = if (distanceUnit == DistanceUnit.KILOMETERS) speedKmh else speedKmh * 0.621371f
+        converted.roundToInt().coerceAtLeast(0)
+    } else null
+    val animatedSpeedInt by animateIntAsState(
+        targetValue = displaySpeedTarget ?: 0,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
+        label = "speedometer_anim"
+    )
+    val isOverLimit = isDriverOverSpeedLimit(speedKmh, speedLimitKmh)
+
+    // Smooth 1-second fade-in / fade-out dark-red ring animation ONLY when exceeding the posted speed limit (silent!)
+    val overspeedPulseAlpha: Float = if (isOverLimit) {
+        val pulseTransition = rememberInfiniteTransition(label = "overspeed_dark_red_pulse")
+        val anim by pulseTransition.animateFloat(
+            initialValue = 0.18f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "overspeed_ring_alpha"
+        )
+        anim
+    } else {
+        1f
+    }
+
+    val calmRingColor by animateColorAsState(
+        targetValue = if (isOverLimit) OverspeedDarkRed else RoyalEmerald,
+        animationSpec = tween(durationMillis = 280),
+        label = "speed_ring_base"
+    )
+    val speedTextColor by animateColorAsState(
+        targetValue = if (isOverLimit) OverspeedDarkRed else TextPrimary,
+        animationSpec = tween(durationMillis = 280),
+        label = "speed_text_color"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+    ) {
+        // Real Saudi circular red Speed Limit Sign positioned cleanly ON TOP of the speedometer
+        AnimatedVisibility(
+            visible = speedLimitKmh != null && speedLimitKmh in 5..140,
+            enter = scaleIn(initialScale = 0.82f, animationSpec = spring(dampingRatio = 0.78f)) + fadeIn(tween(220)),
+            exit = scaleOut(targetScale = 0.82f, animationSpec = tween(160)) + fadeOut(tween(160))
+        ) {
+            if (speedLimitKmh != null && speedLimitKmh in 5..140) {
+                SaudiSpeedLimitSign(
+                    speedLimitKmh = speedLimitKmh,
+                    distanceUnit = distanceUnit,
+                    size = signSize,
+                    isOverLimit = isOverLimit,
+                    modifier = Modifier.testTag(signTag)
+                )
+            }
+        }
+
+        // Circular Speedometer with silent 1-second fade-in / fade-out dark-red ring when over limit
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(dialSize + 8.dp)
+        ) {
+            if (isOverLimit) {
+                // Soft dark-red pulsing outer halo synced with the 1s fade-in / fade-out ring
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = OverspeedDarkRed.copy(alpha = 0.34f * overspeedPulseAlpha),
+                        radius = size.minDimension / 2f
+                    )
+                }
+            }
+            Surface(
+                color = NavWhite.copy(alpha = 0.97f),
+                shape = CircleShape,
+                border = BorderStroke(
+                    width = if (isOverLimit) 4.dp else 2.4.dp,
+                    color = if (isOverLimit) OverspeedDarkRed.copy(alpha = overspeedPulseAlpha) else calmRingColor
+                ),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .size(dialSize)
+                    .testTag(dialTag)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (displaySpeedTarget != null) "$animatedSpeedInt" else "0",
+                        fontSize = (dialSize.value * 0.34f).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = speedTextColor
+                    )
+                    Text(
+                        text = if (distanceUnit == DistanceUnit.KILOMETERS) {
+                            if (isAr) "كم/س" else "km/h"
+                        } else {
+                            if (isAr) "ميل/س" else "mph"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isOverLimit) OverspeedDarkRed else RoyalEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+

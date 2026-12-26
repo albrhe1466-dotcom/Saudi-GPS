@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.example.engine.TileCacheManager
 import com.example.model.*
 import com.example.ui.components.CommunityReportSheet
+import com.example.ui.components.SaudiSpeedometerWithLimitSign
 import com.example.ui.components.colorForCameraKind
 import com.example.ui.components.colorForHazard
 import com.example.ui.components.iconForCameraKind
@@ -84,24 +85,7 @@ fun InlineDrivingHud(
     }
 
     val speedRaw = uiState.gpsTelemetry.speedKmh
-    val displaySpeedTarget = if (speedRaw != null) {
-        val converted = if (uiState.settings.distanceUnit == DistanceUnit.KILOMETERS) speedRaw else speedRaw * 0.621371f
-        converted.roundToInt().coerceAtLeast(0)
-    } else null
-    val animatedSpeedInt by animateIntAsState(
-        targetValue = displaySpeedTarget ?: 0,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f),
-        label = "speedometer_anim"
-    )
-    val speedBorderColor by animateColorAsState(
-        targetValue = when {
-            speedRaw == null -> RoyalEmerald
-            speedRaw >= 125f -> AlertRed
-            speedRaw >= 100f -> TrafficModerate
-            else -> RoyalEmerald
-        },
-        label = "speed_ring"
-    )
+    val currentSpeedLimitKmh = uiState.currentSpeedLimit?.limitKmh
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("active_driving_hud")) {
         if (isInPipMode) {
@@ -510,42 +494,21 @@ fun InlineDrivingHud(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Start Side: Crisp Modern Speedometer + Floating "Re-centre / إعادة التمركز" Pill
+                // Start Side: Saudi Speed Limit Sign ON TOP of Speedometer (silent 1s dark-red fade pulse on overspeed) + Re-centre Pill
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.Start
                 ) {
-                    Surface(
-                        color = NavWhite.copy(alpha = 0.97f),
-                        shape = CircleShape,
-                        border = BorderStroke(2.2.dp, speedBorderColor),
-                        shadowElevation = 10.dp,
-                        modifier = Modifier
-                            .size(if (isCarLandscape) 76.dp else 68.dp)
-                            .testTag("hud_speed_badge")
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = if (displaySpeedTarget != null) "$animatedSpeedInt" else "0",
-                                fontSize = 23.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (speedRaw != null && speedRaw >= 125f) AlertRed else TextPrimary
-                            )
-                            Text(
-                                text = if (uiState.settings.distanceUnit == DistanceUnit.KILOMETERS) {
-                                    if (isAr) "كم/س" else "km/h"
-                                } else {
-                                    if (isAr) "ميل/س" else "mph"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = RoyalEmerald,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    SaudiSpeedometerWithLimitSign(
+                        speedKmh = speedRaw,
+                        speedLimitKmh = currentSpeedLimitKmh,
+                        distanceUnit = uiState.settings.distanceUnit,
+                        isAr = isAr,
+                        dialSize = if (isCarLandscape) 76.dp else 68.dp,
+                        signSize = if (isCarLandscape) 52.dp else 48.dp,
+                        signTag = "hud_speed_limit_sign",
+                        dialTag = "hud_speed_badge"
+                    )
 
                     AnimatedVisibility(
                         visible = !uiState.isCameraFollowingGps,

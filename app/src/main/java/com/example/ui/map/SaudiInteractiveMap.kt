@@ -3014,7 +3014,7 @@ private fun cameraTagLabel(
 ): String {
     val isAr = language == AppLanguage.ARABIC
     return when (kind) {
-        SpeedCameraKind.SPEED_RADAR -> if (speedLimitKmh != null && speedLimitKmh in 60..140) {
+        SpeedCameraKind.SPEED_RADAR -> if (speedLimitKmh != null && speedLimitKmh in 50..140) {
             if (isAr) "سرعة $speedLimitKmh" else "$speedLimitKmh km/h"
         } else {
             if (isAr) kind.shortBadgeAr else kind.shortBadgeEn

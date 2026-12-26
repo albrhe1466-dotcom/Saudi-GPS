@@ -169,6 +169,8 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
     override fun onCreate(owner: LifecycleOwner) {
         LocalStreetGraph.init(appContext)
         OfflineRouteCache.init(appContext)
+        SaudiSpeedLimitEngine.ensureLoadedFromDisk(appContext)
+        trafficEngine.bindContext(appContext)
         mapRenderer.onSurfaceRecenterClick = { recenterMap() }
         mapRenderer.attach()
         runCatching {
@@ -523,7 +525,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             currentSnap = rawSnap,
             reports = snap.communityReports + trafficEngine.liveRoadReports.value,
             maxForwardMeters = SaudiGpsViewModel.fullRouteScanMeters(updatedRoute),
-            maxLateralMeters = 55.0,
+            maxLateralMeters = 65.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
         val topAlert = alerts.firstOrNull {
@@ -555,6 +557,12 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             }
         }
 
+        val carSpeedLimit = SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+            location = rawSnap?.takeIf { it.distanceMeters <= 24.0 }?.snappedPoint ?: loc,
+            currentStep = updatedRoute.steps.getOrNull(stepIdx),
+            nearbyCameras = trafficEngine.allKnownSpeedCameras(),
+            activeAlert = topAlert
+        )
         val next = snap.copy(
             currentLocation = rawSnap?.takeIf { it.distanceMeters <= 18.0 }?.snappedPoint ?: loc,
             headingDegrees = forwardHeading,
@@ -565,7 +573,8 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             remainingDurationSeconds = remDur,
             distanceToNextStepMeters = distToStep,
             activeRoadAlert = topAlert,
-            onRouteAlerts = alerts
+            onRouteAlerts = alerts,
+            currentSpeedLimitKmh = carSpeedLimit.limitKmh
         )
         _state.value = next
         mapRenderer.updateSnapshot(next)
@@ -642,7 +651,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 currentLocation = current.currentLocation,
                 reports = allReports,
                 maxForwardMeters = SaudiGpsViewModel.fullRouteScanMeters(updated),
-                maxLateralMeters = 45.0,
+                maxLateralMeters = 65.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )
             val topAlert = refreshedAlerts.firstOrNull {

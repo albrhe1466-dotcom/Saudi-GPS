@@ -185,7 +185,7 @@ class TileCacheManager(context: Context) {
         .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS/6.5.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .header("User-Agent", "SaudiGPS/7.5.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
                 .header("Accept", "image/jpeg,image/png,image/webp,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)

@@ -1,8 +1,8 @@
 {
-  "versionCode": 25,
-  "versionName": "6.5.5",
+  "versionCode": 26,
+  "versionName": "7.5.1",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "تحديث جديد v6.5.5 — القمر الصناعي عالي الدقة أصبح الطبقة الافتراضية دون رسالة عدم توفر البيانات، تحريك فوري وسلس للخريطة ثلاثية الأبعاد أثناء سحب الإصبع، تثبيت دقيق للسهم على الطرق وإعادة توجيه فورية للأمام عند المنعطف الخاطئ، قاعدة بيانات شاملة لرادارات السرعة وكاميرات الحزام والجوال والمخالفات بأيقونات مميزة، إزالة الزحام الأصفر الوهمي وزر خرائط جوجل، تحسين البحث عن عناوين المنازل السعودية، وحماية كاملة لمواقعك ومساراتك المحفوظة عند التحديث.",
-  "notesEn": "New Saudi GPS v6.5.5 — Crisp HD Satellite Mode is now the default layer with zero 'Map data not available yet' errors, real-time 3D panning while dragging, strict road-snapped navigation arrow & instant forward dynamic re-routing, expanded Saudi radar database with distinct labeled icons (Speed, Seatbelt & Phone, Reckless/Violation, Red-Light), eliminated false yellow traffic alerts, removed Google Maps offload buttons, upgraded Saudi home/residential address search, and automatic triple-layer backup preserving all saved locations & routes across updates."
+  "notesAr": "تحديث جديد v7.5.1 — إضافة لوحة السرعة السعودية الدائرية الحمراء الحقيقية (5 إلى 140 كم/س) أعلى عداد السرعة بالإنترنت وبدون إنترنت، مع وميض حلقة العداد باللون الأحمر الداكن بسلاسة (ثانية تلاشي دخول وخروج صامت بدون صوت) عند تجاوز السرعة مثل HERE WeGo و Sygic! توسعة شاملة لكاميرات ورادارات الطرق السريعة (ومنها طريق الرياض القصيم السريع 65) والشوارع والطرق الفرعية (الخدمة) لتتجاوز 520 كاميرا، تحسين دقة المرور الحقيقي ورصد الحوادث على كامل المسار، تحسين سلاسة الحركات، وحفظ دائم لجميع مواقعك ومساراتك عند التحديث.",
+  "notesEn": "New Saudi GPS v7.5.1 — Adds the real Saudi circular red Speed Limit Sign (5–140 km/h, online & 100% offline) directly above the speedometer, with a silent 1-second dark-red fade-in/fade-out speedometer ring pulse when exceeding the limit (HERE WeGo / Sygic style — zero sound!). Expanded 520+ real Saudi radars & cameras across highways (including Riyadh–Al Qassim Hwy 65), urban streets, and local service roads (al-far'i), upgraded real speed-limit-aware traffic & full-corridor crash scanning, smoother animations, and guaranteed saved locations & routes preservation across updates."
 }

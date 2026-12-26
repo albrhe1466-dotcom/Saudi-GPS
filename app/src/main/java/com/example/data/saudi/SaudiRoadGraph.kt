@@ -809,6 +809,34 @@ object SaudiRoadGraph {
         return false
     }
 
+    /**
+     * Narrow residential interior alley check (used by camera filtering so narrow numbered alleys
+     * like `Street 492` / `شارع رقم 492` stay free of bogus home-CCTV alerts, WHILE real Saudi
+     * service roads (`طريق الخدمة / الفرعي / service road`), highway ramps/exits, and named urban
+     * streets DO show both speed radars and street/al-far'i enforcement cameras!).
+     */
+    internal fun isNarrowNeighborhoodAlley(
+        roadNameEn: String,
+        roadNameAr: String,
+        stepDistanceMeters: Double
+    ): Boolean {
+        val combined = "$roadNameEn $roadNameAr".lowercase()
+        if (combined.contains("service") || combined.contains("الخدمة") ||
+            combined.contains("الفرعي") || combined.contains("فرعي") ||
+            combined.contains("frontage") || combined.contains("ramp") ||
+            combined.contains("exit") || combined.contains("link")
+        ) return false
+        if (combined.contains("alley") || combined.contains("lane") ||
+            combined.contains("زقاق") || combined.contains("ممر") ||
+            combined.contains("شارع رقم") ||
+            combined.contains("الشارع المحلي") || combined.contains("local street")
+        ) return true
+        if (NUMBERED_STREET_EN.containsMatchIn(roadNameEn)) return true
+        if (NUMBERED_ROUTE_AR.containsMatchIn(roadNameAr) && stepDistanceMeters < 900.0) return true
+        if (NUMBERED_ROUTE_EN.containsMatchIn(roadNameEn) && stepDistanceMeters < 900.0) return true
+        return false
+    }
+
     internal fun isMajorNamedArterial(roadNameEn: String, roadNameAr: String, stepDistanceMeters: Double): Boolean {
         val nameLower = "$roadNameEn $roadNameAr".lowercase()
         return stepDistanceMeters >= 450.0 ||
@@ -937,8 +965,29 @@ object SaudiRoadGraph {
             promoteRange(s, e, cond, allowResidential)
         }
 
-        // 1. Verified per-segment speed annotations across MAJOR arterials ONLY — NO artificial
-        //    time-of-day inflation so clear 30–120 km/h roads ALWAYS render crisp CLEAR_BLUE!
+        // 1. Verified per-segment speed annotations compared against real Saudi road class speed limits —
+        //    ZERO synthetic time-of-day inflation so clear 30–140 km/h roads stay crisp CLEAR_BLUE,
+        //    while genuine crash/jam slowdowns on 120–140 km/h highways (e.g., Riyadh–Qassim Hwy 65)
+        //    immediately highlight MILD_YELLOW / HEAVY_RED!
+        val segmentPostedLimitKmh = IntArray(segCount) { 80 }
+        for (sIdx in steps.indices) {
+            val step = steps[sIdx]
+            if (step.maneuver == ManeuverType.ARRIVE) continue
+            val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
+            val to = if (sIdx + 1 < steps.size) {
+                (stepStartIndices[sIdx + 1] - 1).coerceIn(from, segCount - 1)
+            } else {
+                segCount - 1
+            }
+            val lim = com.example.engine.SaudiSpeedLimitEngine.lookupNamedSaudiRoadLimit(
+                step.roadNameEn,
+                step.roadNameAr,
+                step.distanceMeters,
+                step.durationSeconds
+            )
+            for (i in from..to) segmentPostedLimitKmh[i] = lim
+        }
+
         if (segmentSpeedsMps != null && segmentSpeedsMps.isNotEmpty() && !allStepsAreResidential) {
             val rawSegCond = Array(segCount) { RouteLaneCondition.CLEAR_BLUE }
             val limit = minOf(segCount, segmentSpeedsMps.size)
@@ -947,9 +996,20 @@ object SaudiRoadGraph {
                 val mps = segmentSpeedsMps[i]
                 if (!mps.isFinite() || mps <= 0.1) continue
                 val rawKmh = mps * 3.6
+                val postedKmh = segmentPostedLimitKmh[i]
+                val heavyThresholdKmh = when {
+                    postedKmh >= 130 -> 28.0
+                    postedKmh >= 110 -> 18.0
+                    else -> 15.0
+                }
+                val mildThresholdKmh = when {
+                    postedKmh >= 130 -> 46.0
+                    postedKmh >= 110 -> 34.0
+                    else -> 23.0
+                }
                 rawSegCond[i] = when {
-                    rawKmh < 15.0 -> RouteLaneCondition.HEAVY_RED
-                    rawKmh < 23.0 -> RouteLaneCondition.MILD_YELLOW
+                    rawKmh < heavyThresholdKmh -> RouteLaneCondition.HEAVY_RED
+                    rawKmh < mildThresholdKmh -> RouteLaneCondition.MILD_YELLOW
                     else -> RouteLaneCondition.CLEAR_BLUE
                 }
             }
@@ -1015,8 +1075,25 @@ object SaudiRoadGraph {
             if (snap.distanceMeters > maxReportLateral) continue
             val anchor = snap.segmentIndex.coerceIn(0, segCount - 1)
             when (report.type) {
-                HazardType.CRASH, HazardType.LANE_CLOSURE -> {
-                    // Upstream mild yellow queue feeding into vivid heavy red jam at the incident
+                HazardType.CRASH -> {
+                    // Severe highway crashes back up traffic noticeably further on 110–140 km/h expressways
+                    val isExpressway = segmentPostedLimitKmh[anchor] >= 110
+                    promoteMetersAround(
+                        anchorSeg = anchor,
+                        upstreamMeters = if (isExpressway) 1_450.0 else 650.0,
+                        downstreamMeters = 200.0,
+                        cond = RouteLaneCondition.MILD_YELLOW,
+                        allowResidential = true
+                    )
+                    promoteMetersAround(
+                        anchorSeg = anchor,
+                        upstreamMeters = if (isExpressway) 850.0 else 340.0,
+                        downstreamMeters = 150.0,
+                        cond = RouteLaneCondition.HEAVY_RED,
+                        allowResidential = true
+                    )
+                }
+                HazardType.LANE_CLOSURE -> {
                     promoteMetersAround(
                         anchorSeg = anchor,
                         upstreamMeters = 620.0,

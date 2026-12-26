@@ -9,6 +9,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
@@ -86,6 +89,16 @@ class SaudiCarMapRenderer(
     private var followGps: Boolean = true
     private var panCenter: GeoPoint = snapshot.currentLocation
     private var zoomLevel: Double = 15.6
+
+    // Silent 1-second fade-in/fade-out dark-red overspeed pulse scheduler (active ONLY when over limit)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var overspeedPulseScheduled = false
+    private val overspeedPulseRunnable = Runnable {
+        overspeedPulseScheduled = false
+        if (surface?.isValid == true) {
+            requestRedraw()
+        }
+    }
 
     // Reusable drawing primitives (zero per-frame allocations)
     private val bgPaint = Paint()
@@ -283,6 +296,8 @@ class SaudiCarMapRenderer(
     }
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        mainHandler.removeCallbacks(overspeedPulseRunnable)
+        overspeedPulseScheduled = false
         surface = null
         surfaceWidth = 0
         surfaceHeight = 0
@@ -870,52 +885,93 @@ class SaudiCarMapRenderer(
         val cy = (safeBottom - radius - 16f).coerceIn(radius + 12f, (h - radius - 12f).coerceAtLeast(radius + 12f))
 
         val (speedVal, unitText) = computeCarSpeedDisplay(snap.speedKmh, snap.distanceUnit, snap.language)
-        val speedLimit = extractSpeedLimitKmh(snap.activeRoadAlert)
-        val overLimit = speedLimit != null && snap.speedKmh > speedLimit + 2f
-        val ringColor = when {
-            overLimit || snap.speedKmh >= 125f -> Color.parseColor("#E53935")
-            snap.speedKmh >= 100f -> Color.parseColor("#F9AB00")
-            else -> Color.parseColor("#0A8A65")
+        val speedLimit = snap.currentSpeedLimitKmh ?: extractSpeedLimitKmh(snap.activeRoadAlert)
+        val overLimit = speedLimit != null && speedLimit in 5..140 && snap.speedKmh > speedLimit.toFloat()
+
+        // Smooth 1-second fade-in / fade-out dark-red ring animation while exceeding posted speed limit (SILENT!)
+        val overspeedPulseAlpha = if (overLimit) {
+            val phaseSec = (SystemClock.uptimeMillis() % 2000L) / 1000.0
+            val wave = (1.0 - cos(phaseSec * PI)) * 0.5 // 0 -> 1 over 1s, 1 -> 0 over next 1s
+            (0.20f + 0.80f * wave.toFloat()).coerceIn(0.20f, 1.0f)
+        } else {
+            1.0f
+        }
+        val darkRedBase = Color.parseColor("#8B0000")
+        val ringColor = if (overLimit) {
+            Color.argb(
+                (overspeedPulseAlpha * 255f).roundToInt().coerceIn(50, 255),
+                Color.red(darkRedBase),
+                Color.green(darkRedBase),
+                Color.blue(darkRedBase)
+            )
+        } else {
+            Color.parseColor("#0A8A65")
         }
 
         val darkDial = isDark || isRealistic
         speedBgPaint.color = if (darkDial) Color.argb(242, 18, 30, 26) else Color.argb(248, 255, 254, 250)
         speedTrackPaint.color = if (darkDial) Color.argb(90, 255, 255, 255) else Color.argb(42, 20, 35, 29)
         speedRingPaint.color = ringColor
-        speedValuePaint.color = if (darkDial) Color.WHITE else Color.parseColor("#14231D")
-        speedUnitPaint.color = if (darkDial) Color.parseColor("#C2DDD1") else Color.parseColor("#4E5D57")
+        speedValuePaint.color = when {
+            overLimit -> darkRedBase
+            darkDial -> Color.WHITE
+            else -> Color.parseColor("#14231D")
+        }
+        speedUnitPaint.color = when {
+            overLimit -> darkRedBase
+            darkDial -> Color.parseColor("#C2DDD1")
+            else -> Color.parseColor("#4E5D57")
+        }
+
+        // Pulsing dark-red outer halo synced with 1s fade-in / fade-out while overspeeding
+        if (overLimit) {
+            circleFillPaint.color = Color.argb(
+                (overspeedPulseAlpha * 115f).roundToInt().coerceIn(20, 120),
+                139, 0, 0
+            )
+            canvas.drawCircle(cx, cy, radius + 7f, circleFillPaint)
+            if (!overspeedPulseScheduled && surface?.isValid == true) {
+                overspeedPulseScheduled = true
+                mainHandler.postDelayed(overspeedPulseRunnable, 40L)
+            }
+        }
 
         canvas.drawCircle(cx, cy + 4f, radius + 2f, speedShadowPaint)
         canvas.drawCircle(cx, cy, radius, speedBgPaint)
 
-        // Modern 270-degree outer arc gauge
+        // Full outer ring when overspeeding (turns the entire speedometer ring dark red!),
+        // or crisp 270-degree emerald arc gauge when cruising within the speed limit
         val inset = 5.5f
         gaugeRect.set(cx - radius + inset, cy - radius + inset, cx + radius - inset, cy + radius - inset)
-        canvas.drawArc(gaugeRect, 135f, 270f, false, speedTrackPaint)
-        val sweep = (snap.speedKmh / 140f).coerceIn(0.06f, 1f) * 270f
-        canvas.drawArc(gaugeRect, 135f, sweep, false, speedRingPaint)
+        if (overLimit) {
+            canvas.drawArc(gaugeRect, 0f, 360f, false, speedRingPaint)
+        } else {
+            canvas.drawArc(gaugeRect, 135f, 270f, false, speedTrackPaint)
+            val sweep = (snap.speedKmh / 140f).coerceIn(0.06f, 1f) * 270f
+            canvas.drawArc(gaugeRect, 135f, sweep, false, speedRingPaint)
+        }
 
         speedValuePaint.textSize = radius * 0.72f
         speedUnitPaint.textSize = radius * 0.29f
         canvas.drawText(speedVal.toString(), cx, cy + radius * 0.14f, speedValuePaint)
         canvas.drawText(unitText, cx, cy + radius * 0.52f, speedUnitPaint)
 
-        // Optional Saher Speed-Limit Sign tucked beside the speedometer when approaching a camera
-        if (speedLimit != null) {
-            val slR = radius * 0.44f
-            val slCx = if (snap.language == AppLanguage.ARABIC) cx + radius + slR + 8f else cx - radius - slR - 8f
-            val slCy = cy + radius - slR
-            if (slCx in (slR + 6f)..(w - slR - 6f)) {
-                canvas.drawCircle(slCx, slCy + 2f, slR + 1f, speedShadowPaint)
+        // Authentic Saudi Circular Red Speed-Limit Sign directly ON TOP OF the Speedometer (HERE WeGo / Sygic style)
+        if (speedLimit != null && speedLimit in 5..140) {
+            val slR = radius * 0.56f
+            val slCx = cx
+            val slCy = cy - radius - slR - 8f
+            if (slCy >= slR + 8f) {
+                canvas.drawCircle(slCx, slCy + 2f, slR + 2f, speedShadowPaint)
                 circleFillPaint.color = Color.WHITE
-                canvas.drawCircle(slCx, slCy, slR, circleFillPaint)
-                circleStrokePaint.strokeWidth = 3.8f
-                circleStrokePaint.color = Color.parseColor("#D93025")
-                canvas.drawCircle(slCx, slCy, slR - 1.9f, circleStrokePaint)
+                canvas.drawCircle(slCx, slCy, slR + 1.5f, circleFillPaint)
+                circleStrokePaint.strokeWidth = slR * 0.24f
+                circleStrokePaint.color = if (overLimit) darkRedBase else Color.parseColor("#D32F2F")
+                canvas.drawCircle(slCx, slCy, slR - (circleStrokePaint.strokeWidth * 0.5f), circleStrokePaint)
                 pillTextPaint.textAlign = Paint.Align.CENTER
-                pillTextPaint.textSize = slR * 0.85f
-                pillTextPaint.color = Color.parseColor("#14231D")
-                canvas.drawText(speedLimit.toString(), slCx, slCy + slR * 0.30f, pillTextPaint)
+                pillTextPaint.textSize = if (speedLimit >= 100) slR * 0.80f else slR * 0.92f
+                pillTextPaint.color = Color.parseColor("#111815")
+                canvas.drawText(speedLimit.toString(), slCx, slCy + pillTextPaint.textSize * 0.35f, pillTextPaint)
             }
         }
     }

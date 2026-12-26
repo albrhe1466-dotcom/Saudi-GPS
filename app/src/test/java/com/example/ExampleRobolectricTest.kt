@@ -2137,4 +2137,193 @@ class ExampleRobolectricTest {
         assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(24, "6.4.1", 25, "6.5.5"))
         assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(25, "6.5.5", 25, "6.5.5"))
     }
+
+    @Test
+    fun `v7_5_1 Saudi speed limit sign (5 to 140), silent dark-red overspeed pulse, street & al-fari cameras, Riyadh-Qassim Hwy 65 coverage, and speed-limit-aware traffic`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Real Saudi Speed Limit Engine (5..140 km/h legal range, online OSM maxspeed + 100% offline MOT database)
+        com.example.engine.SaudiSpeedLimitEngine.clearInMemoryForTest()
+        assertEquals(5, com.example.engine.SaudiSpeedLimitEngine.parseOsmMaxSpeed("5"))
+        assertEquals(50, com.example.engine.SaudiSpeedLimitEngine.parseOsmMaxSpeed("50 km/h"))
+        assertEquals(140, com.example.engine.SaudiSpeedLimitEngine.parseOsmMaxSpeed("140"))
+        assertEquals(140, com.example.engine.SaudiSpeedLimitEngine.snapToSaudiSpeedSign(155))
+        assertEquals(5, com.example.engine.SaudiSpeedLimitEngine.snapToSaudiSpeedSign(2))
+
+        val qassimStep = com.example.model.RouteStep(
+            "Continue on Riyadh-Qassim Hwy 65", "استمر على طريق الرياض القصيم السريع",
+            "Riyadh-Qassim Highway 65", "طريق الرياض القصيم السريع",
+            com.example.model.ManeuverType.STRAIGHT, 18_000.0, 500.0,
+            com.example.model.GeoPoint(25.4420, 46.0815)
+        )
+        assertEquals(
+            "Riyadh-Qassim Hwy 65 must resolve to 140 km/h offline",
+            140,
+            com.example.engine.SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                location = com.example.model.GeoPoint(25.5000, 46.0000),
+                currentStep = qassimStep,
+                nearbyCameras = emptyList()
+            ).limitKmh
+        )
+        val alFariStep = qassimStep.copy(
+            roadNameEn = "King Fahd Service Road (Al-Far'i)",
+            roadNameAr = "طريق الملك فهد الفرعي"
+        )
+        assertEquals(
+            "Saudi service road (الفرعي / al-far'i) must resolve to 50 km/h offline",
+            50,
+            com.example.engine.SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                location = com.example.model.GeoPoint(24.7500, 46.6500),
+                currentStep = alFariStep,
+                nearbyCameras = emptyList()
+            ).limitKmh
+        )
+        // Live OSM maxspeed segment overrides & persists cleanly
+        val osmPt = com.example.model.GeoPoint(24.7155, 46.6788)
+        com.example.engine.SaudiSpeedLimitEngine.recordOsmSpeedSegments(
+            listOf(
+                com.example.engine.SaudiSpeedLimitEngine.OsmSpeedSegment(
+                    id = "osm_way_50_test",
+                    location = osmPt,
+                    limitKmh = 50,
+                    roadNameEn = "Al-Far'i Local St",
+                    roadNameAr = "الشارع الفرعي"
+                )
+            ),
+            context = context
+        )
+        assertEquals(
+            "Recorded real OSM maxspeed=50 sign must be prioritized immediately",
+            50,
+            com.example.engine.SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                location = osmPt,
+                currentStep = null,
+                nearbyCameras = emptyList()
+            ).limitKmh
+        )
+        com.example.engine.SaudiSpeedLimitEngine.clearInMemoryForTest()
+
+        // 2. Pure silent overspeed detection: calm at 0..limit, dark-red pulse strictly when speed > limit (ZERO sound!)
+        assertFalse(com.example.ui.components.isDriverOverSpeedLimit(0f, 50))
+        assertFalse(com.example.ui.components.isDriverOverSpeedLimit(50f, 50))
+        assertFalse(com.example.ui.components.isDriverOverSpeedLimit(140f, 140))
+        assertTrue("51 km/h in 50 km/h zone must trigger silent dark-red ring pulse", com.example.ui.components.isDriverOverSpeedLimit(51f, 50))
+        assertTrue("142 km/h in 140 km/h zone must trigger silent dark-red ring pulse", com.example.ui.components.isDriverOverSpeedLimit(142f, 140))
+
+        // 3. Real cameras on BOTH highways (Riyadh-Al Qassim Hwy 65) AND streets/local service roads (الفرعي / al-far'i)
+        val allCams = com.example.data.saudi.SaudiAtlasData.knownSpeedCameras
+        assertTrue("Expanded Saudi camera DB must have >= 490 real cameras, got ${allCams.size}", allCams.size >= 490)
+
+        // 50 km/h service-road (الفرعي) radar MUST be accepted while 40 km/h residential CCTV remains rejected!
+        assertTrue(
+            "Real 50 km/h street / al-far'i Saher radar must be accepted",
+            com.example.engine.LiveTrafficEngine.isValidHighwaySpeedRadar(
+                highway = "speed_camera",
+                enforcement = "maxspeed",
+                maxSpeedRaw = "50",
+                nameAndDesc = "طريق الملك فهد الفرعي"
+            )
+        )
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val fariGeom = listOf(
+            com.example.model.GeoPoint(24.8060, 46.6205),
+            com.example.model.GeoPoint(24.8035, 46.6215),
+            com.example.model.GeoPoint(24.7738, 46.6358),
+            com.example.model.GeoPoint(24.7145, 46.6708),
+            com.example.model.GeoPoint(24.6962, 46.6798)
+        )
+        val fariRoute = com.example.model.NavigationRoute(
+            id = "fari_route_751",
+            originName = "Start",
+            destination = dest,
+            geometry = fariGeom,
+            steps = listOf(
+                alFariStep.copy(location = fariGeom.first(), distanceMeters = 14_000.0),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, fariGeom.last())
+            ),
+            totalDistanceMeters = 14_000.0,
+            totalDurationSeconds = 950.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val fariAlerts = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = fariRoute,
+            currentLocation = fariGeom.first(),
+            maxForwardMeters = 20_000.0,
+            maxLateralMeters = 65.0,
+            speedCameras = allCams
+        )
+        assertTrue(
+            "Local al-far'i service road route must detect >= 4 real radars & street cameras (got ${fariAlerts.size})",
+            fariAlerts.size >= 4
+        )
+
+        // Riyadh -> Al Qassim Highway 65 full expressway (~330 km) must detect >= 10 real radars/cameras across all types!
+        val hwy65Geom = listOf(
+            com.example.model.GeoPoint(24.8725, 46.5912),
+            com.example.model.GeoPoint(24.9460, 46.5485),
+            com.example.model.GeoPoint(25.0085, 46.5120),
+            com.example.model.GeoPoint(25.1320, 46.3980),
+            com.example.model.GeoPoint(25.2745, 46.2650),
+            com.example.model.GeoPoint(25.4420, 46.0815),
+            com.example.model.GeoPoint(25.6280, 45.7840),
+            com.example.model.GeoPoint(25.8980, 45.3620),
+            com.example.model.GeoPoint(26.0265, 44.9610),
+            com.example.model.GeoPoint(26.1180, 44.6120),
+            com.example.model.GeoPoint(26.1865, 44.3240),
+            com.example.model.GeoPoint(26.2540, 44.0920)
+        )
+        val hwy65Route = fariRoute.copy(
+            id = "hwy65_qassim_751",
+            geometry = hwy65Geom,
+            steps = listOf(
+                qassimStep.copy(location = hwy65Geom.first(), distanceMeters = 320_000.0, durationSeconds = 9_000.0),
+                com.example.model.RouteStep("Arrive", "وصلت", "Buraydah", "بريدة", com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, hwy65Geom.last())
+            ),
+            totalDistanceMeters = 320_000.0,
+            totalDurationSeconds = 9_000.0
+        )
+        val hwy65Cameras = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = hwy65Route,
+            currentLocation = hwy65Geom.first(),
+            maxForwardMeters = com.example.viewmodel.SaudiGpsViewModel.fullRouteScanMeters(hwy65Route),
+            maxLateralMeters = 65.0,
+            speedCameras = allCams
+        )
+        assertTrue(
+            "Riyadh-Al Qassim Hwy 65 must detect >= 10 real cameras/radars (found ${hwy65Cameras.size})",
+            hwy65Cameras.size >= 10
+        )
+
+        // 4. Speed-limit-aware highway traffic & severe Arabic/English crash classification
+        assertEquals(
+            com.example.model.HazardType.CRASH,
+            com.example.engine.LiveTrafficEngine.classifyLiveIncidentText("حادث مروع على طريق الرياض القصيم ووجود إسعاف")
+        )
+        assertEquals(
+            com.example.model.HazardType.CRASH,
+            com.example.engine.LiveTrafficEngine.classifyLiveIncidentText("Severe crash with ambulance on Hwy 65")
+        )
+        val hwy65SegSpeeds = DoubleArray(hwy65Geom.size - 1) { idx ->
+            when (idx) {
+                2 -> 6.5   // ~23.4 km/h on a 140 km/h highway -> HEAVY_RED crash jam!
+                5 -> 11.0  // ~39.6 km/h on a 140 km/h highway -> MILD_YELLOW slowdown!
+                else -> 34.0 // ~122 km/h cruising -> CLEAR_BLUE!
+            }
+        }
+        val hwy65Spans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = hwy65Geom,
+            steps = hwy65Route.steps,
+            activeReports = emptyList(),
+            segmentSpeedsMps = hwy65SegSpeeds
+        )
+        assertTrue("23 km/h crash jam on 140 km/h Hwy 65 must paint HEAVY_RED", hwy65Spans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        assertTrue("40 km/h slowdown on 140 km/h Hwy 65 must paint MILD_YELLOW", hwy65Spans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
+        assertTrue("122 km/h clear stretches on Hwy 65 must stay CLEAR_BLUE", hwy65Spans.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
+
+        // 5. Version bump check for v7.5.1 (versionCode 26)
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(25, "6.5.5", 26, "7.5.1"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(26, "7.5.1", 26, "7.5.1"))
+    }
 }

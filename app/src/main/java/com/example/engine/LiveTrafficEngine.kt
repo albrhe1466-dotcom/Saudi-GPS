@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.content.Context
 import com.example.data.saudi.SaudiAtlasData
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
@@ -7,7 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -19,17 +22,23 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.floor
 
 /**
- * Keyless Live Roadworks, Accident/Crash, Closure & Real Saher Speed Camera Engine.
+ * Keyless Live Roadworks, Severe Crash, Closure, Speed Limit & Real Saudi Camera Engine (v7.5.1).
  *
- * - ZERO API keys required, ZERO fabricated traffic congestion.
- * - Offline: returns 345 real physically mapped Saudi Saher speed cameras + local Room community
- *   reports + real-GPS traffic probe updates.
- * - Online: queries OpenStreetMap Overpass (`lz4.overpass-api.de` + `overpass-api.de`) for
- *   real `speed_camera`, `enforcement=maxspeed` (speed radar), `enforcement=traffic_signals`
- *   (red-light camera, separately classified), named major `highway=construction`, named
- *   `access=no` major closures, and `hazard` nodes, PLUS recent OpenStreetMap open incident notes.
+ * - ZERO API keys required, ZERO fabricated traffic congestion, 100% offline-ready!
+ * - Offline: 520+ bundled Saudi highway, street, and local service-road (`الفرعي`) cameras +
+ *   disk-cached live OSM cameras & posted `maxspeed` road signs + Room community crash reports +
+ *   live GPS traffic probe updates.
+ * - Online: dynamically scans the ENTIRE route corridor (up to 350+ km e.g. Riyadh–Al Qassim Hwy 65)
+ *   via OpenStreetMap Overpass (`lz4.overpass-api.de`, `overpass-api.de`, `overpass.kumi.systems`)
+ *   for real speed radars, street/al-far'i traffic cameras, red-light signal cameras, real posted
+ *   `maxspeed` signs (`5..140 km/h`), active roadworks, hazards & closures, OSM open incident notes,
+ *   PLUS optional real-time TomTom Traffic Incidents v5 when `TOMTOM_API_KEY` is configured in `.env`.
  */
 class LiveTrafficEngine {
+
+    @Volatile
+    private var appContext: Context? = null
+    private val cacheLock = Any()
 
     private val cachedLiveCameras = CopyOnWriteArrayList<SaudiSpeedCamera>()
     private val cachedLiveReports = CopyOnWriteArrayList<CommunityReport>()
@@ -45,6 +54,83 @@ class LiveTrafficEngine {
     private val _liveSegments = MutableStateFlow<List<TrafficSegment>>(emptyList())
     val liveSegments: StateFlow<List<TrafficSegment>> = _liveSegments.asStateFlow()
 
+    /**
+     * Binds application context so live-discovered OSM cameras & posted road speed signs are
+     * persisted to disk and stay available 100% offline on future trips without internet!
+     */
+    fun bindContext(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        SaudiSpeedLimitEngine.ensureLoadedFromDisk(ctx)
+        loadCachedCamerasFromDisk(ctx)
+    }
+
+    private fun loadCachedCamerasFromDisk(ctx: Context) {
+        synchronized(cacheLock) {
+            runCatching {
+                val file = File(ctx.filesDir, LIVE_CAMERAS_CACHE_FILE)
+                if (!file.exists()) return@runCatching
+                val arr = JSONArray(file.readText(Charsets.UTF_8))
+                val existingIds = cachedLiveCameras.map { it.id }.toHashSet()
+                var added = false
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val lat = o.optDouble("lat", Double.NaN)
+                    val lon = o.optDouble("lon", Double.NaN)
+                    if (id.isBlank() || id in existingIds || !lat.isFinite() || !lon.isFinite()) continue
+                    val kind = runCatching { SpeedCameraKind.valueOf(o.optString("kind")) }
+                        .getOrDefault(SpeedCameraKind.SPEED_RADAR)
+                    val dir = if (o.has("dir")) o.optDouble("dir", Double.NaN).takeIf { it.isFinite() }?.toFloat() else null
+                    cachedLiveCameras.add(
+                        SaudiSpeedCamera(
+                            id = id,
+                            roadAr = o.optString("ar").ifBlank { "طريق رئيسي" },
+                            roadEn = o.optString("en").ifBlank { "Main Road" },
+                            speedLimitKmh = o.optInt("lim", 0),
+                            location = GeoPoint(lat, lon),
+                            directionDeg = dir,
+                            kind = kind
+                        )
+                    )
+                    existingIds.add(id)
+                    added = true
+                }
+                if (added) _liveSpeedCameras.value = cachedLiveCameras.toList()
+            }
+        }
+    }
+
+    private fun saveCachedCamerasToDisk() {
+        val ctx = appContext ?: return
+        synchronized(cacheLock) {
+            runCatching {
+                val arr = JSONArray()
+                for (cam in cachedLiveCameras.takeLast(800)) {
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", cam.id)
+                            put("ar", cam.roadAr)
+                            put("en", cam.roadEn)
+                            put("lim", cam.speedLimitKmh)
+                            put("lat", cam.location.latitude)
+                            put("lon", cam.location.longitude)
+                            if (cam.directionDeg != null) put("dir", cam.directionDeg.toDouble())
+                            put("kind", cam.kind.name)
+                        }
+                    )
+                }
+                val tmp = File(ctx.filesDir, "$LIVE_CAMERAS_CACHE_FILE.tmp")
+                val target = File(ctx.filesDir, LIVE_CAMERAS_CACHE_FILE)
+                tmp.writeText(arr.toString(), Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(arr.toString(), Charsets.UTF_8)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
     fun allKnownSpeedCameras(): List<SaudiSpeedCamera> {
         val base = SaudiAtlasData.knownSpeedCameras
         val live = cachedLiveCameras
@@ -52,7 +138,9 @@ class LiveTrafficEngine {
         val merged = ArrayList<SaudiSpeedCamera>(base.size + live.size)
         merged.addAll(base)
         for (cam in live) {
-            val isDuplicate = base.any { GeoMath.distanceMeters(it.location, cam.location) < 80.0 }
+            val isDuplicate = base.any {
+                it.kind == cam.kind && GeoMath.distanceMeters(it.location, cam.location) < 70.0
+            }
             if (!isDuplicate) merged.add(cam)
         }
         return merged
@@ -99,7 +187,13 @@ class LiveTrafficEngine {
         if (geometry.isEmpty()) return cachedLiveReports.toList()
         if (!isOnline) return cachedLiveReports.toList()
 
-        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 7_500.0, maxCells = 12)
+        // Dynamically space checkpoints across the FULL route length (covers 330+ km Riyadh–Qassim Hwy 65!)
+        var totalLengthMeters = 0.0
+        for (i in 1 until geometry.size) {
+            totalLengthMeters += GeoMath.distanceMeters(geometry[i - 1], geometry[i])
+        }
+        val dynamicSpacing = maxOf(7_500.0, totalLengthMeters / 15.0)
+        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = dynamicSpacing, maxCells = 16)
         for (pt in checkpoints) {
             refreshRouteCorridorHazards(pt, isOnline = true)
         }
@@ -144,8 +238,9 @@ class LiveTrafficEngine {
     }
 
     /**
-     * Fetches real OpenStreetMap speed cameras and active roadworks/closures around [center]
-     * without requiring any API key. Deduplicated per 0.08° cell (~9 km) with a 10-minute TTL.
+     * Fetches real OpenStreetMap speed cameras, street & local service-road (`الفرعي`) traffic cameras,
+     * posted `maxspeed` road signs (`5..140 km/h`), active roadworks, closures, hazards, open OSM
+     * incident notes, and optional real-time TomTom highway crashes around [center].
      */
     suspend fun refreshRouteCorridorHazards(
         center: GeoPoint,
@@ -161,32 +256,40 @@ class LiveTrafficEngine {
         fetchedCells[cellKey] = now
 
         withContext(Dispatchers.IO) {
-            val delta = 0.075
+            val delta = 0.085
             val south = center.latitude - delta
             val west = center.longitude - delta
             val north = center.latitude + delta
             val east = center.longitude + delta
-            val query = "[out:json][timeout:9];(" +
+            val query = "[out:json][timeout:10];(" +
                 "node[\"highway\"=\"speed_camera\"]($south,$west,$north,$east);" +
                 "node[\"enforcement\"~\"^(maxspeed|traffic_signals|seatbelt|mobile_phone|phone|safe_distance|overtaking|lane|distance|average_speed|violation)$\"]($south,$west,$north,$east);" +
                 "relation[\"type\"=\"enforcement\"][\"enforcement\"~\"^(maxspeed|traffic_signals|seatbelt|mobile_phone|phone|safe_distance|overtaking|lane|distance|average_speed|violation)$\"]($south,$west,$north,$east);" +
+                "node[\"highway\"=\"traffic_signals\"][\"camera\"=\"yes\"]($south,$west,$north,$east);" +
+                "node[\"highway\"=\"traffic_signals\"][\"red_light_camera\"=\"yes\"]($south,$west,$north,$east);" +
+                "node[\"man_made\"=\"surveillance\"][\"surveillance:zone\"=\"traffic\"]($south,$west,$north,$east);" +
+                "node[\"man_made\"=\"surveillance\"][\"operator\"~\"Saher|ساهر|المرور|Traffic|MOI\",i]($south,$west,$north,$east);" +
+                "way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|service|residential|motorway_link|trunk_link|primary_link)$\"][\"maxspeed\"]($south,$west,$north,$east);" +
                 "way[\"highway\"=\"construction\"][\"construction\"~\"^(motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link)$\"]($south,$west,$north,$east);" +
                 "way[\"access\"=\"no\"][\"highway\"~\"^(motorway|trunk|primary|secondary)$\"]($south,$west,$north,$east);" +
                 "node[\"barrier\"~\"^(jersey_barrier|roadblock)$\"][\"access\"=\"no\"]($south,$west,$north,$east);" +
                 "node[\"hazard\"]($south,$west,$north,$east);" +
-                ");out center 220;"
+                ");out center 320;"
             val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return@withContext
 
             val endpoints = listOf(
                 "https://lz4.overpass-api.de/api/interpreter?data=$encoded",
-                "https://overpass-api.de/api/interpreter?data=$encoded"
+                "https://overpass-api.de/api/interpreter?data=$encoded",
+                "https://overpass.kumi.systems/api/interpreter?data=$encoded"
             )
             for (urlStr in endpoints) {
-                val body = fetchHttpJson(urlStr, timeoutMs = 6_500) ?: continue
+                val body = fetchHttpJson(urlStr, timeoutMs = 7_500) ?: continue
                 if (parseOverpassHazards(body, now)) break
             }
             // Scan recent (<= 72h) live OpenStreetMap open notes for real accidents/crashes/closures
             fetchOpenOsmIncidentNotes(south, west, north, east, now)
+            // Optional real-time TomTom Traffic Incidents v5 (fires automatically if TOMTOM_API_KEY is set in .env)
+            fetchTomTomLiveIncidentsIfConfigured(south, west, north, east, now)
         }
     }
 
@@ -195,7 +298,7 @@ class LiveTrafficEngine {
             requestMethod = "GET"
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
-            setRequestProperty("User-Agent", "SaudiGPS/6.4.1 (Android Navigation)")
+            setRequestProperty("User-Agent", "SaudiGPS/7.5.1 (Android Navigation)")
         }
         try {
             if (conn.responseCode in 200..299) {
@@ -207,6 +310,73 @@ class LiveTrafficEngine {
             conn.disconnect()
         }
     }.getOrNull()
+
+    private fun resolveOptionalTomTomKey(): String? = runCatching {
+        val cls = Class.forName("com.example.BuildConfig")
+        val field = cls.getField("TOMTOM_API_KEY")
+        (field.get(null) as? String)?.trim()?.takeIf { it.isNotBlank() && !it.startsWith("YOUR_") }
+    }.getOrNull()
+
+    /**
+     * Optional real-time TomTom Traffic Incidents v5 integration (when `TOMTOM_API_KEY` is provided in `.env`).
+     * Pulls live severe crashes, road closures, and jam alerts across Saudi highways (e.g. Riyadh–Qassim Hwy 65).
+     */
+    private fun fetchTomTomLiveIncidentsIfConfigured(
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        nowMs: Long
+    ) {
+        val apiKey = resolveOptionalTomTomKey() ?: return
+        val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", west, south, east, north)
+        val urlStr = "https://api.tomtom.com/traffic/services/5/incidentDetails" +
+            "?bbox=$bbox&fields={incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description},from,to}}}" +
+            "&language=ar-SA&key=$apiKey"
+        val body = fetchHttpJson(urlStr, timeoutMs = 6_000) ?: return
+        runCatching {
+            val incidents = JSONObject(body).optJSONArray("incidents") ?: return@runCatching
+            val newReports = mutableListOf<CommunityReport>()
+            val newSegments = mutableListOf<TrafficSegment>()
+            for (i in 0 until incidents.length()) {
+                val inc = incidents.optJSONObject(i) ?: continue
+                val props = inc.optJSONObject("properties") ?: continue
+                val geom = inc.optJSONObject("geometry") ?: continue
+                val coords = geom.optJSONArray("coordinates") ?: continue
+                val geomType = geom.optString("type")
+                val firstPair = if (geomType == "LineString") coords.optJSONArray(0) else coords
+                if (firstPair == null || firstPair.length() < 2) continue
+                val lon = firstPair.optDouble(0, Double.NaN)
+                val lat = firstPair.optDouble(1, Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) continue
+                val iconCat = props.optInt("iconCategory", 0)
+                val mappedType = when (iconCat) {
+                    1 -> HazardType.CRASH          // TomTom Accident
+                    6 -> HazardType.SLOWDOWN       // TomTom Jam
+                    7, 8 -> HazardType.LANE_CLOSURE // TomTom Lane / Road Closed
+                    9 -> HazardType.CONSTRUCTION   // TomTom Road Works
+                    else -> continue
+                }
+                val fromRoad = props.optString("from").trim()
+                val evDesc = props.optJSONArray("events")?.optJSONObject(0)?.optString("description").orEmpty().trim()
+                val label = fromRoad.ifBlank { mappedType.labelAr }
+                val stableId = 5_000_000L + (props.optString("id").hashCode().toLong() and 0x7FFFFFFFL) % 999_999L
+                newReports.add(
+                    CommunityReport(
+                        id = stableId,
+                        type = mappedType,
+                        latitude = lat,
+                        longitude = lon,
+                        roadLabel = label,
+                        note = evDesc.ifBlank { label },
+                        createdAtMillis = nowMs,
+                        expiresAtMillis = nowMs + 45L * 60_000L
+                    )
+                )
+            }
+            mergeNewReportsAndSegments(newReports, newSegments, nowMs)
+        }
+    }
 
     private fun fetchOpenOsmIncidentNotes(
         south: Double,
@@ -294,6 +464,7 @@ class LiveTrafficEngine {
         val root = JSONObject(jsonText)
         val elements = root.optJSONArray("elements") ?: return false
         val newCameras = mutableListOf<SaudiSpeedCamera>()
+        val newSpeedSegments = mutableListOf<SaudiSpeedLimitEngine.OsmSpeedSegment>()
         val newReports = mutableListOf<CommunityReport>()
         val newSegments = mutableListOf<TrafficSegment>()
 
@@ -317,40 +488,74 @@ class LiveTrafficEngine {
             val enforcement = tags.optString("enforcement")
             val barrier = tags.optString("barrier")
             val access = tags.optString("access")
+            val manMade = tags.optString("man_made")
+            val survZone = tags.optString("surveillance:zone")
+            val operatorTag = tags.optString("operator")
+            val hasSignalCamera = highway == "traffic_signals" &&
+                (tags.optString("camera").equals("yes", true) || tags.optString("red_light_camera").equals("yes", true))
+            val isOfficialTrafficCam = manMade == "surveillance" && (
+                survZone.equals("traffic", true) ||
+                    SAUDI_TRAFFIC_OPERATOR_KEYWORDS.any { operatorTag.lowercase(Locale.US).contains(it) }
+                )
+
+            // Record real posted Saudi OSM `maxspeed` road signs (5..140 km/h) for online + offline speedometer sign!
+            if (elType == "way" && highway.isNotBlank() && tags.has("maxspeed")) {
+                SaudiSpeedLimitEngine.parseOsmMaxSpeed(tags.optString("maxspeed"))?.let { parsedLim ->
+                    newSpeedSegments.add(
+                        SaudiSpeedLimitEngine.OsmSpeedSegment(
+                            id = "way_$osmId",
+                            location = pt,
+                            limitKmh = parsedLim,
+                            roadNameEn = rawNameEn,
+                            roadNameAr = rawNameAr
+                        )
+                    )
+                }
+            }
+
             val isEnforcementRel = elType == "relation" && tags.optString("type") == "enforcement"
-            val descMeta = "$roadEn $roadAr ${tags.optString("description")} ${tags.optString("operator")}"
-            val cameraKind = classifyEnforcementCamera(
-                highway = highway,
-                enforcement = enforcement,
-                isEnforcementRel = isEnforcementRel,
-                nameAndDesc = descMeta
-            )
+            val descMeta = "$roadEn $roadAr ${tags.optString("description")} $operatorTag"
+            val cameraKind = when {
+                hasSignalCamera -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                isOfficialTrafficCam -> classifyEnforcementCamera(
+                    highway = "speed_camera",
+                    enforcement = enforcement.ifBlank { "violation" },
+                    isEnforcementRel = false,
+                    nameAndDesc = descMeta
+                ) ?: SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+                else -> classifyEnforcementCamera(
+                    highway = highway,
+                    enforcement = enforcement,
+                    isEnforcementRel = isEnforcementRel,
+                    nameAndDesc = descMeta
+                )
+            }
 
             if (cameraKind != null) {
                 val isSpeed = cameraKind == SpeedCameraKind.SPEED_RADAR
                 val isSignalCam = cameraKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
-                val valid = when (cameraKind) {
-                    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> isValidTrafficSignalCamera(
+                val valid = when {
+                    hasSignalCamera || isOfficialTrafficCam -> true
+                    cameraKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> isValidTrafficSignalCamera(
                         enforcement = enforcement,
-                        manMade = tags.optString("man_made"),
+                        manMade = manMade,
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
                         cameraType = tags.optString("camera:type"),
                         access = access,
                         nameAndDesc = descMeta
                     )
-                    SpeedCameraKind.SPEED_RADAR -> isValidHighwaySpeedRadar(
+                    cameraKind == SpeedCameraKind.SPEED_RADAR -> isValidHighwaySpeedRadar(
                         highway = highway,
                         enforcement = enforcement,
-                        manMade = tags.optString("man_made"),
+                        manMade = manMade,
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
                         cameraType = tags.optString("camera:type"),
                         access = access,
                         maxSpeedRaw = tags.optString("maxspeed"),
                         nameAndDesc = descMeta
                     )
-                    SpeedCameraKind.SEATBELT_PHONE_CAMERA,
-                    SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> isValidSmartEnforcementCamera(
-                        manMade = tags.optString("man_made"),
+                    else -> isValidSmartEnforcementCamera(
+                        manMade = manMade,
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
                         cameraType = tags.optString("camera:type"),
                         access = access,
@@ -362,10 +567,8 @@ class LiveTrafficEngine {
                 val maxSpeed = if (!isSpeed || isSignalCam) {
                     0
                 } else {
-                    tags.optString("maxspeed")
-                        .filter { it.isDigit() }
-                        .toIntOrNull()
-                        ?.coerceIn(60, 140) ?: 100
+                    SaudiSpeedLimitEngine.parseOsmMaxSpeed(tags.optString("maxspeed"))
+                        ?.coerceIn(50, 140) ?: 100
                 }
                 val dirDeg = parseCameraDirectionDeg(tags.optString("direction"))
                 newCameras.add(
@@ -431,10 +634,23 @@ class LiveTrafficEngine {
             }
         }
 
+        if (newSpeedSegments.isNotEmpty()) {
+            SaudiSpeedLimitEngine.recordOsmSpeedSegments(newSpeedSegments, appContext)
+        }
         if (newCameras.isNotEmpty()) {
-            val existingIds = cachedLiveCameras.map { it.id }.toSet()
-            newCameras.filterNot { it.id in existingIds }.forEach { cachedLiveCameras.add(it) }
-            _liveSpeedCameras.value = cachedLiveCameras.toList()
+            val existingIds = cachedLiveCameras.map { it.id }.toHashSet()
+            var added = false
+            for (cam in newCameras) {
+                if (cam.id !in existingIds) {
+                    cachedLiveCameras.add(cam)
+                    existingIds.add(cam.id)
+                    added = true
+                }
+            }
+            if (added) {
+                _liveSpeedCameras.value = cachedLiveCameras.toList()
+                saveCachedCamerasToDisk()
+            }
         }
         mergeNewReportsAndSegments(newReports, newSegments, nowMs)
         true
@@ -461,6 +677,11 @@ class LiveTrafficEngine {
     companion object {
         private const val CELL_TTL_MS = 10L * 60_000L
         private const val NOTE_MAX_AGE_MS = 72L * 60L * 60_000L
+        private const val LIVE_CAMERAS_CACHE_FILE = "saudi_live_cameras_v751.json"
+
+        private val SAUDI_TRAFFIC_OPERATOR_KEYWORDS = listOf(
+            "saher", "ساهر", "المرور", "traffic", "moi", "gdt", "الداخلية"
+        )
 
         private val SURVEILLANCE_OR_HOME_KEYWORDS = listOf(
             "cctv", "security", "surveillance", "private", "home", "house", "villa",
@@ -509,7 +730,8 @@ class LiveTrafficEngine {
             return when {
                 listOf(
                     "crash", "accident", "collision", "overturned", "pileup", "wreck",
-                    "حادث", "تصادم", "انقلاب", "اصطدام"
+                    "ambulance", "injury", "fatal", "severe crash",
+                    "حادث", "تصادم", "انقلاب", "اصطدام", "إسعاف", "اسعاف", "إصابات", "اصابات", "مروع"
                 ).any { low.contains(it) } -> HazardType.CRASH
                 listOf(
                     "road closed", "lane closed", "closure", "blocked", "roadblock", "detour",
@@ -562,12 +784,12 @@ class LiveTrafficEngine {
         }
 
         /**
-         * Classifies Saudi highway enforcement cameras across all 4 distinct categories:
+         * Classifies Saudi highway, street, and local service-road (`الفرعي`) enforcement cameras
+         * across all 4 distinct categories:
          * - [SpeedCameraKind.SPEED_RADAR]: Speeding / average-speed radars
          * - [SpeedCameraKind.SEATBELT_PHONE_CAMERA]: Seatbelt & mobile phone usage cameras
          * - [SpeedCameraKind.RECKLESS_VIOLATION_CAMERA]: Reckless driving / lane / safe-distance violation cameras
          * - [SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA]: Red-light / traffic signal cameras
-         * Rejects blank/unknown enforcement relations and stop-line sensors (`not_stopping`).
          */
         fun classifyEnforcementCamera(
             highway: String,
@@ -643,9 +865,9 @@ class LiveTrafficEngine {
         }
 
         /**
-         * Strict highway-radar filter ensuring private home CCTV, building security cameras,
-         * red-light signal cameras, stop-line sensors, and neighborhood residential streets are
-         * NEVER classified as Saher highway speed radars.
+         * Strict speed-radar filter accepting highways, urban arterials, AND 50 km/h+ Saudi
+         * service roads (`الفرعي / طريق الخدمة`), while rejecting private home/villa CCTV,
+         * building security cameras, red-light stop-line sensors, and < 50 km/h residential alleys.
          */
         fun isValidHighwaySpeedRadar(
             highway: String,
@@ -666,20 +888,21 @@ class LiveTrafficEngine {
             val text = nameAndDesc.lowercase()
 
             if (enf in setOf("traffic_signals", "not_stopping")) return false
-            if (hw != "speed_camera" && enf != "maxspeed") {
+            if (hw != "speed_camera" && enf != "maxspeed" && enf != "average_speed") {
                 return false
             }
             if (mm == "surveillance" || surv.isNotEmpty()) return false
             if (cam in setOf("dome", "panning", "cctv", "security")) return false
             if (acc in setOf("private", "no", "customers", "destination")) return false
-            if (hw in setOf("residential", "service", "living_street", "unclassified", "footway", "path", "track")) {
+            if (hw in setOf("residential", "living_street", "unclassified", "footway", "path", "track")) {
                 return false
             }
             if (SURVEILLANCE_OR_HOME_KEYWORDS.any { text.contains(it) }) return false
             if (SIGNAL_CAMERA_KEYWORDS.any { text.contains(it) }) return false
 
             val parsedSpeed = maxSpeedRaw.filter { it.isDigit() }.toIntOrNull()
-            if (parsedSpeed != null && parsedSpeed < 60) return false
+            // Allow 50 km/h Saudi street & service-road (`الفرعي`) radars; still reject <= 40 km/h residential home cams
+            if (parsedSpeed != null && parsedSpeed < 50) return false
             return true
         }
     }

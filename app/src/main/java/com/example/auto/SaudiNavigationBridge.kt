@@ -28,7 +28,8 @@ data class CarNavigationSnapshot(
     val liveNeighborhoodPois: List<SaudiPlace> = emptyList(),
     val communityReports: List<CommunityReport> = emptyList(),
     val realisticModeEnabled: Boolean = false,
-    val defaultMapLayer: MapLayer = MapLayer.SATELLITE
+    val defaultMapLayer: MapLayer = MapLayer.SATELLITE,
+    val currentSpeedLimitKmh: Int? = null
 )
 
 object SaudiNavigationBridge {

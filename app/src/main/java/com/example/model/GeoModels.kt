@@ -336,6 +336,21 @@ data class SaudiSpeedCamera(
     val kind: SpeedCameraKind = SpeedCameraKind.SPEED_RADAR
 )
 
+enum class SpeedLimitSource {
+    OSM_LIVE_SIGN,
+    SAHER_VERIFIED,
+    SAUDI_ROAD_DATABASE,
+    ROAD_CLASS_DEFAULT
+}
+
+data class RoadSpeedLimitInfo(
+    val limitKmh: Int,
+    val roadNameAr: String = "",
+    val roadNameEn: String = "",
+    val source: SpeedLimitSource = SpeedLimitSource.SAUDI_ROAD_DATABASE,
+    val isRealVerified: Boolean = true
+)
+
 data class ProximityRoadAlert(
     val id: String,
     val type: HazardType,

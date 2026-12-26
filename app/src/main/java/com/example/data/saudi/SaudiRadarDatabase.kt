@@ -185,12 +185,23 @@ object SaudiRadarDatabase {
         seatbelt("ksa_h40_tm_sb1", "طريق السيل الكبير — الطائف مكة", "Al Sail Al Kabir Hwy — Taif–Makkah", 21.6225, 40.4210),
         reckless("ksa_h40_hd_rk1", "طريق الهدا الكر — الطائف مكة", "Al Hada Escarpment — Taif–Makkah", 21.3568, 40.2512),
 
-        // Highway 65: Riyadh <-> Qassim <-> Hail
+        // Highway 65: Riyadh <-> Qassim <-> Hail (Comprehensive 140/120 km/h Expressway Coverage)
+        speed("ksa_h65_rq_s0", "طريق الرياض القصيم السريع (65) — مخرج 5 / ملقا الشمال", "Riyadh–Qassim Hwy 65 — North Riyadh Gate", 120, 24.8725, 46.5912),
+        seatbelt("ksa_h65_rq_sb0", "طريق الرياض القصيم السريع (65) — العمارية / صلبوخ", "Riyadh–Qassim Hwy 65 — Salbukh Gantry", 24.9460, 46.5485),
         speed("ksa_h65_rq_s1", "طريق الرياض القصيم السريع (65) — بنبان", "Riyadh–Qassim Hwy 65 — Banban", 140, 25.0085, 46.5120),
+        reckless("ksa_h65_rq_rk0", "طريق الرياض القصيم السريع (65) — مخرج قوات الأمن / صلبوخ", "Riyadh–Qassim Hwy 65 — Salbukh North", 25.1320, 46.3980),
         seatbelt("ksa_h65_rq_sb1", "طريق الرياض القصيم السريع (65) — ثادق / حريملاء", "Riyadh–Qassim Hwy 65 — Huraymila", 25.2745, 46.2650),
+        speed("ksa_h65_rq_s1b", "طريق الرياض القصيم السريع (65) — رويغب / ثادق", "Riyadh–Qassim Hwy 65 — Thadiq Corridor", 140, 25.4420, 46.0815),
+        seatbelt("ksa_h65_rq_sb1b", "طريق الرياض القصيم السريع (65) — عشيرة سدير / حوطة سدير", "Riyadh–Qassim Hwy 65 — Sudair Gantry", 25.6280, 45.7840),
         reckless("ksa_h65_rq_rk1", "طريق الرياض القصيم السريع (65) — المجمعة", "Riyadh–Qassim Hwy 65 — Al Majmaah", 25.8980, 45.3620),
+        speed("ksa_h65_rq_s1c", "طريق الرياض القصيم السريع (65) — مخرج الغاط", "Riyadh–Qassim Hwy 65 — Al Ghat Exit", 140, 26.0265, 44.9610),
+        seatbelt("ksa_h65_rq_sb2", "طريق الرياض القصيم السريع (65) — مخرج الزلفي / أم سدرة", "Riyadh–Qassim Hwy 65 — Al Zulfi / Umm Sidrah", 26.1180, 44.6120),
         speed("ksa_h65_rq_s2", "طريق الرياض القصيم السريع (65) — أم سدرة / بريدة", "Riyadh–Qassim Hwy 65 — Buraydah South", 140, 26.1865, 44.3240),
+        reckless("ksa_h65_rq_rk2", "طريق الرياض القصيم السريع (65) — مخرج عنيزة", "Riyadh–Qassim Hwy 65 — Unaizah Interchange", 26.2540, 44.0920),
+        speed("ksa_qsm_s1", "الطريق الدائري الشرقي — بريدة", "Buraydah Eastern Ring Rd", 110, 26.3320, 44.0185),
         seatbelt("ksa_qsm_sb1", "طريق الملك عبدالعزيز — بريدة", "King Abdulaziz Rd — Buraydah", 26.3585, 43.9682),
+        signal("ksa_qsm_sig1", "تقاطع طريق الملك فهد وعثمان بن عفان — بريدة", "King Fahd & Othman Signal — Buraydah", 26.3642, 43.9418),
+        speed("ksa_qsm_unz_s1", "طريق الملك عبدالعزيز — عنيزة", "King Abdulaziz Rd — Unaizah", 80, 26.0915, 43.9920),
         speed("ksa_h65_qh_s1", "طريق القصيم حائل السريع — الشنان", "Qassim–Hail Hwy 65 — Al Shinan", 140, 26.9620, 42.8450),
         seatbelt("ksa_hail_sb1", "الطريق الدائري — حائل", "Hail Ring Road", 27.5218, 41.7025),
 
@@ -200,8 +211,61 @@ object SaudiRadarDatabase {
         reckless("ksa_h15_mm_rk1", "طريق الهجرة السريع (15) — اليتمة", "Hijrah Hwy 15 — Al Yutamah", 23.7640, 39.6225),
         speed("ksa_h15_mm_s2", "طريق الهجرة السريع (15) — أبيار علي المدينة", "Hijrah Hwy 15 — Madinah South Gate", 120, 24.3680, 39.5565),
 
-        // South & North Regional Highways (Abha, Khamis Mushait, Jazan, Najran, Tabuk, Yanbu)
+        // ==================== URBAN STREETS & LOCAL SERVICE ROADS (الفرعي / طريق الخدمة) ====================
+        // Riyadh Service Roads (الفرعي) & Urban Streets / Intersections
+        speed("ksa_ruh_fari_kfr1", "طريق الملك فهد الفرعي — الملقا / حطين", "King Fahd Service Rd (Al-Far'i) — Al Malqa", 50, 24.8035, 46.6215),
+        seatbelt("ksa_ruh_fari_kfr2", "طريق الملك فهد الفرعي — العقيق / كافد", "King Fahd Service Rd (Al-Far'i) — Al Aqiq / KAFD", 24.7738, 46.6358),
+        speed("ksa_ruh_fari_kfr3", "طريق الملك فهد الفرعي — العليا / برج المملكة", "King Fahd Service Rd (Al-Far'i) — Olaya", 50, 24.7145, 46.6708),
+        signal("ksa_ruh_fari_kfr4", "إشارة طريق الملك فهد الفرعي والتحلية", "King Fahd Service Rd & Tahlia Signal", 24.6962, 46.6798),
+        speed("ksa_ruh_fari_nr1", "الدائري الشمالي الفرعي — مخرج 5 / النخيل", "Northern Ring Service Rd (Al-Far'i) — Exit 5", 50, 24.7635, 46.6542),
+        seatbelt("ksa_ruh_fari_nr2", "الدائري الشمالي الفرعي — مخرج 6 / المصيف", "Northern Ring Service Rd (Al-Far'i) — Exit 6", 24.7692, 46.6815),
+        speed("ksa_ruh_fari_nr3", "الدائري الشمالي الفرعي — مخرج 7 / التعاون", "Northern Ring Service Rd (Al-Far'i) — Exit 7", 50, 24.7738, 46.7062),
+        speed("ksa_ruh_fari_er1", "الدائري الشرقي الفرعي — مخرج 10 / الحمراء", "Eastern Ring Service Rd (Al-Far'i) — Exit 10", 50, 24.7568, 46.7458),
+        reckless("ksa_ruh_fari_er2", "الدائري الشرقي الفرعي — مخرج 13 / خريص", "Eastern Ring Service Rd (Al-Far'i) — Exit 13", 24.7262, 46.7622),
+        speed("ksa_ruh_fari_khr1", "طريق خريص الفرعي — الروضة / النسيم", "Khurais Service Rd (Al-Far'i) — Al Rawdah", 50, 24.7420, 46.7935),
+        signal("ksa_ruh_st_olaya1", "شارع العليا العام — تقاطع العروبة", "Olaya St & Al Urubah Signal", 24.7168, 46.6782),
+        speed("ksa_ruh_st_olaya2", "شارع العليا العام — المروج / الصحافة", "Olaya St — Al Muruj / Al Sahafah", 80, 24.7795, 46.6525),
+        signal("ksa_ruh_st_takh1", "شارع التخصصي — تقاطع التحلية", "Al Takhasusi St & Tahlia Signal", 24.6948, 46.6682),
+        seatbelt("ksa_ruh_st_takh2", "شارع التخصصي — النخيل / المحمدية", "Al Takhasusi St — Al Nakheel", 24.7412, 46.6455),
+        speed("ksa_ruh_st_urub1", "طريق العروبة — السليمانية / أم الحمام", "Al Urubah Rd — Sulimaniyah", 80, 24.7118, 46.6912),
+        signal("ksa_ruh_st_kab1", "طريق الملك عبدالعزيز — تقاطع الإمام سعود", "King Abdulaziz & Imam Saud Signal", 24.7645, 46.6865),
+        speed("ksa_ruh_st_imam1", "طريق الإمام عبدالله بن سعود — غرناطة / الشهداء", "Imam Abdullah Bin Saud Rd — Granada", 80, 24.7845, 46.7465),
+        signal("ksa_ruh_st_yas1", "تقاطع طريق أنس بن مالك وأبو بكر الصديق", "Anas Ibn Malik & Abu Bakr Signal", 24.8258, 46.6625),
+        speed("ksa_ruh_st_narj1", "طريق أبو بكر الصديق — النرجس / العارض", "Abu Bakr Al-Siddiq Rd — Al Narjis", 80, 24.8515, 46.6548),
+        signal("ksa_ruh_st_salm1", "طريق الملك سلمان الفرعي — النرجس / الياسمين", "King Salman Service Rd (Al-Far'i) — Al Narjis", 24.8492, 46.6578),
+        speed("ksa_ruh_st_khld1", "طريق الملك خالد الفرعي — عرقة / حطين", "King Khalid Service Rd (Al-Far'i) — Hittin", 60, 24.7565, 46.5945),
+        signal("ksa_ruh_st_dir1", "شارع الأمير سطام — الدرعية", "Prince Sattam St — Diriyah", 24.7385, 46.5785),
+
+        // Jeddah Service Roads (الفرعي) & Urban Streets / Intersections
+        speed("ksa_jed_fari_mad1", "طريق المدينة الفرعي — حراء / السلامة", "Madinah Service Rd (Al-Far'i) — Al Salamah", 50, 21.5985, 39.1552),
+        seatbelt("ksa_jed_fari_mad2", "طريق المدينة الفرعي — الروضة / التحلية", "Madinah Service Rd (Al-Far'i) — Al Rawdah", 21.5582, 39.1642),
+        speed("ksa_jed_fari_har1", "طريق الحرمين الفرعي — الصفا / المروة", "Al Haramain Service Rd (Al-Far'i) — Al Safa", 50, 21.5842, 39.2125),
+        signal("ksa_jed_st_tahl1", "شارع التحلية — تقاطع طريق الأمير سلطان", "Tahlia & Prince Sultan St Signal — Jeddah", 21.5648, 39.1415),
+        speed("ksa_jed_st_sult1", "طريق الأمير سلطان — الشاطئ / المحمدية", "Prince Sultan Rd — Al Shati — Jeddah", 80, 21.6352, 39.1245),
+        signal("ksa_jed_st_sari1", "شارع صاري — تقاطع طريق الملك عبدالعزيز", "Sari St & King Abdulaziz Signal — Jeddah", 21.5768, 39.1195),
+        signal("ksa_jed_st_pal1", "شارع فلسطين — الحمراء / الشرفية", "Palestine St Signal — Jeddah", 21.5222, 39.1685),
+        speed("ksa_jed_st_hira1", "شارع حراء — النهضة / النعيم", "Hira St — Al Nahdah — Jeddah", 70, 21.6125, 39.1422),
+
+        // Makkah & Madinah Urban Streets & Service Roads (الفرعي)
+        speed("ksa_mkh_fari_r3", "الدائري الثالث الفرعي — العزيزية مكة", "3rd Ring Service Rd (Al-Far'i) — Al Aziziyah Makkah", 50, 21.4045, 39.8742),
+        signal("ksa_mkh_st_aziz1", "شارع المسجد الحرام — العزيزية مكة", "Al Aziziyah Main St Signal — Makkah", 21.4112, 39.8725),
+        speed("ksa_mkh_st_shaw1", "طريق إبراهيم الجفالي — العوالي مكة", "Al Awali Arterial — Makkah", 80, 21.3518, 39.8825),
+        speed("ksa_med_fari_r2", "الدائري الثاني الفرعي — المدينة المنورة", "2nd Ring Service Rd (Al-Far'i) — Madinah", 50, 24.4785, 39.6195),
+        signal("ksa_med_st_quba1", "طريق قباء — المدينة المنورة", "Quba Rd Signal — Madinah", 24.4485, 39.6152),
+        seatbelt("ksa_med_st_sult1", "طريق سلطانة — المدينة المنورة", "Sultana Rd — Madinah", 24.4925, 39.5895),
+
+        // Eastern Province (Dammam / Khobar / Dhahran) Service Roads (الفرعي) & Streets
+        speed("ksa_dmm_fari_kfr1", "طريق الملك فهد الفرعي — الدمام", "King Fahd Service Rd (Al-Far'i) — Dammam", 50, 26.4125, 50.0725),
+        signal("ksa_dmm_st_kab1", "تقاطع طريق الخليج العربي — الشاطئ الدمام", "Gulf Rd Signal — Al Shati Dammam", 26.4565, 50.1185),
+        speed("ksa_khb_fari_kf1", "طريق الملك فيصل الفرعي — الخبر", "King Faisal Service Rd (Al-Far'i) — Khobar", 50, 26.2985, 50.1945),
+        signal("ksa_khb_st_khl1", "شارع الأمير تركي — الكورنيش الخبر", "Prince Turki St Signal — Khobar Corniche", 26.2945, 50.2145),
+        seatbelt("ksa_dhr_st_kfupm", "طريق الملك سعود — الظهران", "King Saud Rd — Dhahran", 26.3145, 50.1485),
+
+        // South & North Regional Highways (Abha, Khamis Mushait, Jazan, Najran, Tabuk, Yanbu, Taif)
+        speed("ksa_taif_st_shaf", "طريق الشفا — الطائف", "Al Shafa Rd — Taif", 80, 21.2245, 40.3785),
+        signal("ksa_taif_st_sheh", "شارع شهار — الطائف", "Shihar St Signal — Taif", 21.2565, 40.4085),
         speed("ksa_abha_s1", "طريق الملك فهد — أبها خميس مشيط", "King Fahd Rd — Abha to Khamis Mushait", 100, 18.2545, 42.6120),
+        speed("ksa_abha_fari1", "طريق الملك فهد الفرعي — أبها / خميس مشيط", "King Fahd Service Rd (Al-Far'i) — Abha", 50, 18.2485, 42.5920),
         seatbelt("ksa_abha_sb1", "طريق الملك عبدالعزيز (الحزام الدائري) — أبها", "Abha Ring Road — Seatbelt & Phone", 18.2218, 42.5185),
         reckless("ksa_abha_rk1", "عقبة ضلع — أبها جازان", "Dila Escarpment — Abha–Jazan", 18.0842, 42.4418),
         seatbelt("ksa_jaz_sb1", "طريق الملك فهد — جازان", "King Fahd Rd — Jazan", 16.9065, 42.5682),

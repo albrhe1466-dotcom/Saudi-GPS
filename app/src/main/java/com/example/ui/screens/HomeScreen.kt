@@ -12,6 +12,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -695,6 +696,29 @@ fun HomeScreen(
                     Icon(Icons.Default.MyLocation, contentDescription = "Current GPS location")
                 }
             }
+        }
+
+        // 3b. Free-Drive Saudi Speed Limit Sign + Speedometer (visible while moving freely even without a route or internet!)
+        val freeDriveSpeed = uiState.gpsTelemetry.speedKmh
+        AnimatedVisibility(
+            visible = !hasRoutePreview && !showNearbyCarousel && uiState.selectedPlace == null &&
+                !uiState.isPickingOriginOnMap && freeDriveSpeed != null && freeDriveSpeed >= 5f,
+            enter = scaleIn(initialScale = 0.85f, animationSpec = spring(dampingRatio = 0.8f)) + fadeIn(tween(220)),
+            exit = scaleOut(targetScale = 0.85f, animationSpec = tween(160)) + fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 14.dp, bottom = 18.dp)
+        ) {
+            SaudiSpeedometerWithLimitSign(
+                speedKmh = freeDriveSpeed,
+                speedLimitKmh = uiState.currentSpeedLimit?.limitKmh,
+                distanceUnit = uiState.settings.distanceUnit,
+                isAr = isAr,
+                dialSize = 64.dp,
+                signSize = 44.dp,
+                signTag = "free_drive_speed_limit_sign",
+                dialTag = "free_drive_speed_badge"
+            )
         }
 
         // 4. Offline Nearby Saudi POIs Carousel (Malls, Hotels, Mosques, Hospitals, Fuel sorted by GPS distance)

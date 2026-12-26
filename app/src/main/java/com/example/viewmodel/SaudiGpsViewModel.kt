@@ -71,6 +71,7 @@ data class SaudiGpsUiState(
     val voiceMode: VoiceEngineMode = VoiceEngineMode.OFFLINE_GPS_ARABIC_TTS,
     val availableVoices: List<VoiceOption> = emptyList(),
     val lastVoiceError: String? = null,
+    val currentSpeedLimit: RoadSpeedLimitInfo? = null,
     val availableUpdate: AppUpdateInfo? = null,
     val statusSnackbar: String? = null
 ) {
@@ -248,6 +249,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     init {
         OfflineRouteCache.init(application)
         LocalStreetGraph.init(application)
+        SaudiSpeedLimitEngine.ensureLoadedFromDisk(application)
+        trafficEngine.bindContext(application)
         observeSettings()
         observeConnectivity()
         observeLocation()
@@ -390,7 +393,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         liveNeighborhoodPois = state.liveNeighborhoodPois.take(40),
                         communityReports = state.allRoadReports,
                         realisticModeEnabled = state.settings.realisticModeEnabled,
-                        defaultMapLayer = state.settings.defaultMapLayer
+                        defaultMapLayer = state.settings.defaultMapLayer,
+                        currentSpeedLimitKmh = state.currentSpeedLimit?.limitKmh
                     )
                 )
                 val now = System.currentTimeMillis()
@@ -541,7 +545,22 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                             )
                         }
                     }
-                    _uiState.update { state -> state.copy(gpsTelemetry = telemetry) }
+                    val freeDriveLimit = if (locInsideSaudi && loc != null && !isNavigating) {
+                        SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                            location = loc,
+                            currentStep = null,
+                            nearbyCameras = trafficEngine.allKnownSpeedCameras(),
+                            activeAlert = null
+                        )
+                    } else {
+                        currentState.currentSpeedLimit
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            gpsTelemetry = telemetry,
+                            currentSpeedLimit = freeDriveLimit
+                        )
+                    }
                     if (locInsideSaudi && loc != null) {
                         if (curCam.zoom >= 13.4) {
                             livePoiEngine.requestPoisAround(loc, currentState.settings.language, currentState.isEffectivelyOnline)
@@ -1316,8 +1335,19 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     currentLocation = pos,
                     reports = allReports,
                     maxForwardMeters = fullRouteScanMeters(curSess.activeRoute),
-                    maxLateralMeters = 45.0,
+                    maxLateralMeters = 65.0,
                     speedCameras = allCameras
+                )
+            } else null
+            val refreshedSpeedLimit = if (curSess != null && curSess.activeRoute.id == routeId) {
+                val pos = curState.navigationArrowLocation ?: curState.effectiveOriginPoint
+                SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                    location = pos,
+                    currentStep = curSess.activeRoute.steps.getOrNull(curSess.currentStepIndex),
+                    nearbyCameras = allCameras,
+                    activeAlert = refreshedAlerts?.firstOrNull {
+                        it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+                    }?.toProximityAlert() ?: curSess.activeRoadAlert
                 )
             } else null
             withContext(Dispatchers.Main) {
@@ -1358,6 +1388,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     s.copy(
                         calculatedRoutes = updatedCalc,
                         activeSession = updatedSession,
+                        currentSpeedLimit = refreshedSpeedLimit ?: s.currentSpeedLimit,
                         trafficStatus = nextTrafficStatus
                     )
                 }
@@ -1396,8 +1427,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             currentLocation = focusPoint,
             reports = reportsSnapshot,
             maxForwardMeters = fullRouteScanMeters(route),
-            maxLateralMeters = 55.0,
+            maxLateralMeters = 65.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
+        )
+        val instantSpeedLimit = SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+            location = focusPoint,
+            currentStep = route.steps.firstOrNull(),
+            nearbyCameras = trafficEngine.allKnownSpeedCameras(),
+            activeAlert = instantAlerts.firstOrNull {
+                it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+            }?.toProximityAlert()
         )
         val session = ActiveNavigationSession(
             activeRoute = route,
@@ -1413,6 +1452,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             voiceMuted = !state.settings.voiceGuidanceEnabled,
             cachedHeadingDeg = fastHeading
         )
+        _uiState.update { it.copy(currentSpeedLimit = instantSpeedLimit) }
         locationEngine.setActiveNavigationMode(true)
         locationEngine.setWalkingMode(route.transportMode == TransportMode.WALKING)
         locationEngine.updateMapMatchingContext(route.geometry, state.settings.mapMatchingEnabled)
@@ -1484,8 +1524,16 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentSnap = initialSnap,
                 reports = reportsSnapshot,
                 maxForwardMeters = fullRouteScanMeters(route),
-                maxLateralMeters = 55.0,
+                maxLateralMeters = 65.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
+            )
+            val initialSpeedLimit = SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                location = focusPoint,
+                currentStep = route.steps.firstOrNull(),
+                nearbyCameras = trafficEngine.allKnownSpeedCameras(),
+                activeAlert = initialOnRouteAlerts.firstOrNull {
+                    it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
+                }?.toProximityAlert()
             )
             withContext(Dispatchers.Main) {
                 val curSession = _uiState.value.activeSession ?: return@withContext
@@ -1496,6 +1544,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { s ->
                     val live = s.activeSession ?: return@update s
                     s.copy(
+                        currentSpeedLimit = initialSpeedLimit,
                         activeSession = live.copy(
                             activeRoadAlert = initialOnRouteAlerts.firstOrNull {
                                 it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
@@ -2007,7 +2056,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     currentSnap = rawSnap,
                     reports = reportsSnapshot,
                     maxForwardMeters = fullRouteScanMeters(route),
-                    maxLateralMeters = 55.0,
+                    maxLateralMeters = 65.0,
                     speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
                 val nearbyAlert = onRouteAlerts.firstOrNull {
@@ -2023,6 +2072,13 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         ?: rawSnap?.takeIf { it.distanceMeters <= 24.0 }?.snappedPoint
                 }
 
+                val resolvedSpeedLimit = SaudiSpeedLimitEngine.resolveCurrentSpeedLimit(
+                    location = lockedArrowPoint ?: rawPos,
+                    currentStep = route.steps.getOrNull(stepIdx),
+                    nearbyCameras = trafficEngine.allKnownSpeedCameras(),
+                    activeAlert = nearbyAlert
+                )
+
                 NavProgressSnapshot(
                     stepIdx = stepIdx,
                     remDist = remDist,
@@ -2036,7 +2092,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     snappedArrowPoint = lockedArrowPoint,
                     wrongWayTicks = nextWrongWayTicks,
                     slowTrafficTicks = nextSlowTrafficTicks,
-                    updatedTrafficSpans = liveTrafficSpans
+                    updatedTrafficSpans = liveTrafficSpans,
+                    speedLimitInfo = resolvedSpeedLimit
                 )
             }
 
@@ -2138,6 +2195,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     liveSession.activeRoute
                 }
                 s.copy(
+                    currentSpeedLimit = computed.speedLimitInfo,
                     activeSession = liveSession.copy(
                         activeRoute = updatedRoute,
                         currentStepIndex = computed.stepIdx,
@@ -2169,7 +2227,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val snappedArrowPoint: GeoPoint?,
         val wrongWayTicks: Int,
         val slowTrafficTicks: Int,
-        val updatedTrafficSpans: List<RouteTrafficSpan>
+        val updatedTrafficSpans: List<RouteTrafficSpan>,
+        val speedLimitInfo: RoadSpeedLimitInfo? = null
     )
 
     private fun completeArrivalAndCloseAfterDelay() {
@@ -3125,7 +3184,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     } else {
                         segCount - 1
                     }
-                    if (SaudiRoadGraph.isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)) {
+                    if (SaudiRoadGraph.isNarrowNeighborhoodAlley(step.roadNameEn, step.roadNameAr, step.distanceMeters)) {
                         for (i in from..to) segmentIsResidential[i] = true
                     }
                 }
@@ -3145,20 +3204,22 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 cameraDirectionDeg: Float? = null,
                 cameraKind: SpeedCameraKind? = null
             ) {
-                if (type == HazardType.SPEED_CAMERA && speedLimitKmh != null && speedLimitKmh < 60) return
+                // Allow 50 km/h+ Saudi street & local service-road (`الفرعي`) speed cameras; reject < 50 km/h
+                if (type == HazardType.SPEED_CAMERA && speedLimitKmh != null && speedLimitKmh < 50) return
                 // Fast bounding pre-check before polyline projection
                 if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 220.0) return
                 val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
                 val effectiveMaxLateral = when (type) {
-                    // Wide 8–10 lane Saudi divided highways + service shoulders need up to 55m lateral coverage
-                    HazardType.SPEED_CAMERA -> minOf(maxLateralMeters, 55.0)
+                    // Wide 8–10 lane Saudi divided highways + parallel service roads (`الفرعي`) need up to 65m lateral coverage
+                    HazardType.SPEED_CAMERA -> minOf(maxLateralMeters, 65.0)
                     // Construction & lane closures must sit strictly on the driven carriageway (never 85m behind buildings)
                     HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> minOf(maxLateralMeters, 22.0)
                     else -> if (maxLateralMeters >= 45.0) maxOf(maxLateralMeters, 85.0) else maxLateralMeters
                 }
                 if (alertSnap.distanceMeters > effectiveMaxLateral) return
 
-                // Speed/seatbelt/phone/violation radars ONLY exist on highways & major arterials — NEVER residential neighborhoods!
+                // Suppress bogus speed radars inside narrow numbered residential alleys (e.g. Street 492),
+                // while allowing real radars & enforcement cameras on highways, urban streets, AND local service roads (`الفرعي`)!
                 if (type == HazardType.SPEED_CAMERA) {
                     val segIdx = alertSnap.segmentIndex.coerceIn(0, segCount - 1)
                     if (segmentIsResidential[segIdx]) return
