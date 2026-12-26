@@ -335,6 +335,55 @@ object LocalStreetGraph {
     }
 
     /**
+     * Snaps a raw GPS position onto the nearest cached real OSM street centerline (respecting
+     * vehicle travel heading when moving) so the navigation arrow stays locked onto actual roads
+     * even during off-route transitions or offline driving — never drifting over buildings.
+     */
+    fun snapToNearestRoadPoint(
+        point: GeoPoint,
+        headingDeg: Float? = null,
+        maxMeters: Double = 32.0
+    ): GeoPoint? {
+        val index = getOrBuildIndex() ?: return null
+        if (index.allWays.isEmpty()) return null
+        val useHeading = headingDeg != null && headingDeg.isFinite()
+        var bestScore = Double.MAX_VALUE
+        var bestPoint: GeoPoint? = null
+
+        for (way in index.allWays) {
+            val pts = way.points
+            if (pts.size < 2) continue
+            for (i in 0 until pts.lastIndex) {
+                val a = pts[i]
+                val b = pts[i + 1]
+                val minLat = min(a.latitude, b.latitude) - 0.0005
+                val maxLat = max(a.latitude, b.latitude) + 0.0005
+                if (point.latitude !in minLat..maxLat) continue
+                val minLon = min(a.longitude, b.longitude) - 0.0005
+                val maxLon = max(a.longitude, b.longitude) + 0.0005
+                if (point.longitude !in minLon..maxLon) continue
+
+                val snapped = GeoMath.snapToPolyline(point, listOf(a, b)) ?: continue
+                if (snapped.distanceMeters > maxMeters) continue
+
+                var score = snapped.distanceMeters
+                if (useHeading) {
+                    val segBearing = GeoMath.bearingDegrees(a, b)
+                    val fwdDiff = abs(GeoMath.normalizeAngleDiff(segBearing, headingDeg))
+                    val revDiff = if (way.oneWay) fwdDiff else abs(GeoMath.normalizeAngleDiff((segBearing + 180f) % 360f, headingDeg))
+                    val bestAngle = min(fwdDiff, revDiff)
+                    if (bestAngle > 65f) score += 20.0
+                }
+                if (score < bestScore) {
+                    bestScore = score
+                    bestPoint = snapped.snappedPoint
+                }
+            }
+        }
+        return bestPoint
+    }
+
+    /**
      * Runs A* search over cached real OSM street centerlines & intersections.
      * Returns null when either endpoint is outside the cached real-street network (> 260m)
      * or no connected path exists.
@@ -344,7 +393,8 @@ object LocalStreetGraph {
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions,
-        driverHeadingDeg: Float? = null
+        driverHeadingDeg: Float? = null,
+        avoidPoint: GeoPoint? = null
     ): NavigationRoute? {
         val index = getOrBuildIndex() ?: return null
         if (index.allWays.isEmpty()) return null
@@ -357,7 +407,9 @@ object LocalStreetGraph {
 
         // Same way segment fast path (straight down one real street, zero roof-cutting!)
         val rawPathEdges: List<PathHop> = if (
-            originSnap.way === destSnap.way && originSnap.segIndex == destSnap.segIndex
+            avoidPoint == null &&
+            originSnap.way === destSnap.way &&
+            originSnap.segIndex == destSnap.segIndex
         ) {
             listOf(
                 PathHop(
@@ -376,7 +428,8 @@ object LocalStreetGraph {
                 virtualStartId = virtualStartId,
                 virtualEndId = virtualEndId,
                 options = options,
-                driverHeadingDeg = driverHeadingDeg
+                driverHeadingDeg = driverHeadingDeg,
+                avoidPoint = avoidPoint
             ) ?: return null
         }
 
@@ -438,7 +491,8 @@ object LocalStreetGraph {
         virtualStartId: Long,
         virtualEndId: Long,
         options: RouteOptions,
-        driverHeadingDeg: Float?
+        driverHeadingDeg: Float?,
+        avoidPoint: GeoPoint? = null
     ): List<PathHop>? {
         val goalPt = destSnap.snappedPoint
         val maxSpeedMps = when (options.transportMode) {
@@ -518,6 +572,9 @@ object LocalStreetGraph {
                 }
                 if (options.avoidHighways && (edge.highway.startsWith("motorway") || edge.highway.startsWith("trunk"))) {
                     cost *= 3.0
+                }
+                if (avoidPoint != null && GeoMath.distanceMeters(nextPt, avoidPoint) < 65.0) {
+                    cost += 2_500.0 // Strongly avoid blocked road / previous failed segment
                 }
                 // Strongly avoid dangerous mid-street sharp turns & U-turn reversals for vehicles!
                 if (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS) {

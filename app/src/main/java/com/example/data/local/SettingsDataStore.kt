@@ -6,6 +6,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.DistanceUnit
+import com.example.model.MapLayer
 import com.example.model.RoutePreference
 import com.example.model.VoiceStylePreset
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +26,7 @@ class SettingsDataStore(private val context: Context) {
         val MAP_MATCHING = booleanPreferencesKey("map_matching")
         val FORCE_OFFLINE = booleanPreferencesKey("force_offline")
         val REALISTIC_MODE = booleanPreferencesKey("realistic_mode")
+        val DEFAULT_MAP_LAYER = stringPreferencesKey("default_map_layer")
         val DEFAULT_PREFERENCE = stringPreferencesKey("default_route_preference")
         val SELECTED_VOICE_ID = stringPreferencesKey("selected_voice_id")
         val VOICE_STYLE_PRESET = stringPreferencesKey("voice_style_preset")
@@ -54,6 +56,9 @@ class SettingsDataStore(private val context: Context) {
                 mapMatchingEnabled = prefs[Keys.MAP_MATCHING] ?: true,
                 forceOfflineMode = prefs[Keys.FORCE_OFFLINE] ?: false,
                 realisticModeEnabled = prefs[Keys.REALISTIC_MODE] ?: false,
+                defaultMapLayer = runCatching {
+                    MapLayer.valueOf(prefs[Keys.DEFAULT_MAP_LAYER] ?: MapLayer.SATELLITE.name)
+                }.getOrDefault(MapLayer.SATELLITE),
                 defaultRoutePreference = runCatching {
                     RoutePreference.valueOf(prefs[Keys.DEFAULT_PREFERENCE] ?: RoutePreference.FASTEST.name)
                 }.getOrDefault(RoutePreference.FASTEST),
@@ -90,6 +95,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun updateRealisticMode(enabled: Boolean) {
         context.saudiGpsDataStore.edit { it[Keys.REALISTIC_MODE] = enabled }
+    }
+
+    suspend fun updateDefaultMapLayer(layer: MapLayer) {
+        context.saudiGpsDataStore.edit { it[Keys.DEFAULT_MAP_LAYER] = layer.name }
     }
 
     suspend fun updateDefaultPreference(pref: RoutePreference) {

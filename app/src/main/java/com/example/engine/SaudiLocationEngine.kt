@@ -469,15 +469,31 @@ class SaudiLocationEngine(private val context: Context) {
         }
         val altitude = if (location.hasAltitude()) location.altitude else null
 
-        // Tight snap radius so walking/turning onto a side street NEVER glues the arrow onto the old route!
-        val maxSnapMeters = if (isWalkingMode) 8.0 else 14.0
+        // Strict heading-aligned road map-matching: locks smoothly onto lane geometry across real
+        // urban/highway GPS drift (up to 28..42m) while immediately un-snapping if the driver turns
+        // onto a different street (> 75° divergence) so wrong turns trigger instant rerouting!
+        val maxSnapMeters = if (isWalkingMode) {
+            15.0
+        } else {
+            maxOf(28.0, minOf(accuracy.toDouble() * 1.15, 42.0))
+        }
         var matched: GeoPoint? = null
         var isMatched = false
         if (mapMatchingEnabled && activeRouteGeometry.size >= 2) {
-            val snap = GeoMath.snapToPolyline(raw, activeRouteGeometry)
+            val moveBearing = if (moving && bearing != null) bearing else null
+            val snap = GeoMath.snapToPolylineHeadingAware(raw, activeRouteGeometry, moveBearing)
             if (snap != null && snap.distanceMeters <= maxSnapMeters) {
-                matched = snap.snappedPoint
-                isMatched = true
+                val segBearing = GeoMath.bearingDegrees(
+                    activeRouteGeometry[snap.segmentIndex],
+                    activeRouteGeometry[(snap.segmentIndex + 1).coerceAtMost(activeRouteGeometry.lastIndex)]
+                )
+                val speedKmh = (speedMps ?: 0f) * 3.6f
+                val headingAligned = moveBearing == null || speedKmh < 8f ||
+                    abs(GeoMath.normalizeAngleDiff(segBearing, moveBearing)) <= 78f
+                if (headingAligned) {
+                    matched = snap.snappedPoint
+                    isMatched = true
+                }
             }
         }
 

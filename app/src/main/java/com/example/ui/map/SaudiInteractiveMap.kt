@@ -7,8 +7,12 @@ import android.os.SystemClock
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -16,12 +20,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -212,7 +220,7 @@ fun SaudiInteractiveMap(
         mutableIntStateOf(tileCacheManager.tileVersion.value)
     }
     LaunchedEffect(tileCacheManager, isNavigating) {
-        val batchDelayMs = if (isNavigating) 180L else 120L
+        val batchDelayMs = if (isNavigating) 140L else 85L
         tileCacheManager.tileVersion.collect { latest ->
             if (tileRevisionState.intValue != latest) {
                 tileRevisionState.intValue = latest
@@ -303,6 +311,7 @@ fun SaudiInteractiveMap(
     val coroutineScope = rememberCoroutineScope()
     val cameraGlideJob = remember { mutableStateOf<Job?>(null) }
     val lastLocalGestureUptimeMs = remember { mutableLongStateOf(0L) }
+    val isFingerInteracting = remember { AtomicBoolean(false) }
     val currentIsNavigating by rememberUpdatedState(isNavigating)
 
     fun applyIncomingCamera(incoming: MapCameraState) {
@@ -313,8 +322,17 @@ fun SaudiInteractiveMap(
         val targetTilt = incoming.tiltDegrees.coerceIn(0f, 65f)
         val targetBearing = ((incoming.bearing % 360f) + 360f) % 360f
 
-        // Suppress ViewModel echo from our own finger gesture so touch stays locked 1:1 with 0ms lag!
-        val isOwnGestureEcho = sinceGestureMs < 180L &&
+        // While the user's finger is actively touching/dragging the map (2D or 3D!),
+        // NEVER fight the drag with incoming ViewModel/GPS echoes! Only apply explicit tilt slider updates.
+        if (isFingerInteracting.get()) {
+            if (abs(targetTilt - renderTilt.floatValue) >= 0.5f) {
+                renderTilt.floatValue = targetTilt
+            }
+            return
+        }
+
+        // Suppress trailing ViewModel echo right after finger release so camera stays locked 1:1 with 0ms snap-back!
+        val isOwnGestureEcho = sinceGestureMs < 320L &&
             !incoming.followGps &&
             abs(targetTilt - renderTilt.floatValue) < 0.5f
         if (isOwnGestureEcho) return
@@ -400,10 +418,12 @@ fun SaudiInteractiveMap(
         val targetPt = rawArrowPt ?: return@LaunchedEffect
         val startLat = renderArrowLat.doubleValue
         val startLon = renderArrowLon.doubleValue
+        val startPt = GeoPoint(startLat, startLon)
         val startHeading = renderArrowHeading.floatValue
         val dLat = targetPt.latitude - startLat
         val dLon = targetPt.longitude - startLon
         val dHeading = GeoMath.normalizeAngleDiff(navigationArrowHeadingDeg, startHeading)
+        val routeGeom = if (currentIsNavigating) activeRoute?.geometry else null
 
         if (abs(dLat) > 0.005 || abs(dLon) > 0.005 ||
             (abs(dLat) < 1e-7 && abs(dLon) < 1e-7 && abs(dHeading) < 0.2f)
@@ -422,8 +442,13 @@ fun SaudiInteractiveMap(
                 )
             ) {
                 val t = value
-                renderArrowLat.doubleValue = startLat + dLat * t
-                renderArrowLon.doubleValue = startLon + dLon * t
+                val interp = if (!routeGeom.isNullOrEmpty()) {
+                    GeoMath.interpolateAlongPolyline(routeGeom, startPt, targetPt, t)
+                } else {
+                    GeoPoint(startLat + dLat * t, startLon + dLon * t)
+                }
+                renderArrowLat.doubleValue = interp.latitude
+                renderArrowLon.doubleValue = interp.longitude
                 renderArrowHeading.floatValue = (((startHeading + dHeading * t) % 360f) + 360f) % 360f
             }
         }
@@ -558,124 +583,182 @@ fun SaudiInteractiveMap(
                     lastCanvasSize = Size(intSize.width.toFloat(), intSize.height.toFloat())
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures { tapOffset ->
-                        val effectiveSize = if (lastCanvasSize != Size.Zero) {
-                            lastCanvasSize
-                        } else {
-                            Size(size.width.toFloat(), size.height.toFloat())
-                        }
-                        if (effectiveSize.width <= 0f || effectiveSize.height <= 0f) return@detectTapGestures
+                    // Unified real-time onTouchMove / pinch / rotate / tap controller:
+                    // Updates draw-phase camera states synchronously on EVERY move frame (down to 0.1px!)
+                    // so 3D and 2D maps pan smoothly while the finger is dragging — NEVER waiting for release!
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = firstDown.position
+                        val downTimeMs = SystemClock.uptimeMillis()
 
-                        // 1. Check if user tapped an alternative-route callout bubble
-                        val hitBubble = altBubbleTargets.firstOrNull {
-                            it.rect.contains(tapOffset.x, tapOffset.y)
-                        }
-                        if (hitBubble != null && currentOnAltTapped != null) {
-                            currentOnAltTapped?.invoke(hitBubble.routeIndex)
-                            return@detectTapGestures
-                        }
-
-                        // 2. Check if user tapped a visible Saudi Mall/Hotel/Mosque/Hospital/Fuel marker
-                        val hitPoi = poiHitTargets.minByOrNull { target ->
-                            hypot(
-                                (target.screenPos.x - tapOffset.x).toDouble(),
-                                (target.screenPos.y - tapOffset.y).toDouble()
-                            )
-                        }?.takeIf { target ->
-                            hypot(
-                                (target.screenPos.x - tapOffset.x).toDouble(),
-                                (target.screenPos.y - tapOffset.y).toDouble()
-                            ) <= 44.0
-                        }
-                        if (hitPoi != null && currentOnPoiTapped != null) {
-                            currentOnPoiTapped?.invoke(hitPoi.place)
-                            return@detectTapGestures
-                        }
-
-                        // 3. Otherwise drop a pin at exact inverse-Mercator location
-                        val projector = MapProjector(
-                            center = GeoPoint(renderCenterLat.doubleValue, renderCenterLon.doubleValue),
-                            zoom = renderZoom.floatValue.toDouble(),
-                            bearingDeg = renderBearing.floatValue,
-                            tiltDeg = renderTilt.floatValue,
-                            viewport = effectiveSize,
-                            isNavigating = currentIsNavigating,
-                            tileSizePx = hiDpiTileSizePx
-                        )
-                        val tappedGeo = projector.unproject(tapOffset)
-                        currentOnMapTapped(tappedGeo)
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTransformGestures { centroid, pan, zoom, rotation ->
-                        val effectiveSize = if (lastCanvasSize != Size.Zero) {
-                            lastCanvasSize
-                        } else {
-                            Size(size.width.toFloat(), size.height.toFloat())
-                        }
-                        if (effectiveSize.width <= 0f || effectiveSize.height <= 0f) return@detectTransformGestures
-
-                        // Ignore tiny accidental finger micro-jitter so followGps stays locked during driving!
-                        if (pan.getDistance() < 6f && abs(zoom - 1f) < 0.015f && abs(rotation) < 0.5f) {
-                            return@detectTransformGestures
-                        }
-
-                        // Cancel any ongoing programmatic glide the instant user touches the map!
+                        isFingerInteracting.set(true)
                         cameraGlideJob.value?.cancel()
-                        lastLocalGestureUptimeMs.longValue = SystemClock.uptimeMillis()
 
-                        val curLat = renderCenterLat.doubleValue
-                        val curLon = renderCenterLon.doubleValue
-                        val curZoom = renderZoom.floatValue.toDouble()
-                        val curBearing = renderBearing.floatValue
-                        val curTilt = renderTilt.floatValue
-                        val curCenter = GeoPoint(curLat, curLon)
+                        var pastSlop = false
+                        var multiTouchSeen = false
+                        var accumPan = Offset.Zero
+                        var accumZoom = 1f
+                        var accumRotation = 0f
+                        var lastTapCandidatePos = downPos
 
-                        val zoomDelta = if (zoom != 1f && zoom > 0.01f) {
-                            (ln(zoom.toDouble()) / ln(2.0)).coerceIn(-1.5, 1.5)
-                        } else {
-                            0.0
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount > 1) multiTouchSeen = true
+
+                                val pan = event.calculatePan()
+                                val zoom = if (pressedCount >= 2) event.calculateZoom() else 1f
+                                val rotation = if (pressedCount >= 2) event.calculateRotation() else 0f
+                                val centroid = event.calculateCentroid(useCurrent = true)
+
+                                if (!pastSlop) {
+                                    accumPan += pan
+                                    accumZoom *= zoom
+                                    accumRotation += rotation
+                                    val startSlopPx = if (currentIsNavigating && !multiTouchSeen) 8f else 4f
+                                    if (accumPan.getDistance() >= startSlopPx ||
+                                        abs(accumZoom - 1f) >= 0.01f ||
+                                        abs(accumRotation) >= 0.45f
+                                    ) {
+                                        pastSlop = true
+                                    }
+                                }
+
+                                if (pastSlop) {
+                                    val effectiveSize = if (lastCanvasSize != Size.Zero) {
+                                        lastCanvasSize
+                                    } else {
+                                        Size(size.width.toFloat(), size.height.toFloat())
+                                    }
+                                    val framePan = if (accumPan != Offset.Zero) {
+                                        val p = accumPan
+                                        accumPan = Offset.Zero
+                                        p
+                                    } else {
+                                        pan
+                                    }
+                                    val frameZoom = if (accumZoom != 1f) {
+                                        val z = accumZoom
+                                        accumZoom = 1f
+                                        z
+                                    } else {
+                                        zoom
+                                    }
+                                    val frameRotation = if (accumRotation != 0f) {
+                                        val r = accumRotation
+                                        accumRotation = 0f
+                                        r
+                                    } else {
+                                        rotation
+                                    }
+
+                                    val hasMeaningfulDelta = framePan.getDistance() >= 0.1f ||
+                                        abs(frameZoom - 1f) >= 0.001f ||
+                                        abs(frameRotation) >= 0.05f
+
+                                    if (hasMeaningfulDelta && effectiveSize.width > 0f && effectiveSize.height > 0f) {
+                                        lastLocalGestureUptimeMs.longValue = SystemClock.uptimeMillis()
+
+                                        val curLat = renderCenterLat.doubleValue
+                                        val curLon = renderCenterLon.doubleValue
+                                        val curZoom = renderZoom.floatValue.toDouble()
+                                        val curBearing = renderBearing.floatValue
+                                        val curTilt = renderTilt.floatValue
+
+                                        val delta = compute3DSafeTransformDelta(
+                                            currentCenter = GeoPoint(curLat, curLon),
+                                            currentZoom = curZoom,
+                                            currentBearingDeg = curBearing,
+                                            currentTiltDeg = curTilt,
+                                            viewport = effectiveSize,
+                                            isNavigating = currentIsNavigating,
+                                            tileSizePx = hiDpiTileSizePx,
+                                            centroid = if (centroid.isSpecified) centroid else lastTapCandidatePos,
+                                            pan = framePan,
+                                            zoomMultiplier = frameZoom,
+                                            rotationDeltaDeg = frameRotation
+                                        )
+
+                                        // Apply synchronously to draw-phase states for instant real-time 60-120fps 3D panning!
+                                        renderCenterLat.doubleValue = (curLat + delta.latDelta).coerceIn(14.5, 34.0)
+                                        renderCenterLon.doubleValue = (curLon + delta.lonDelta).coerceIn(32.5, 57.5)
+                                        renderZoom.floatValue = delta.nextZoom.toFloat()
+                                        renderBearing.floatValue = delta.nextBearingDeg
+
+                                        // Keep isolated ViewModel cameraState synchronized continuously during drag
+                                        currentOnCameraGesture(
+                                            delta.latDelta,
+                                            delta.lonDelta,
+                                            delta.appliedZoomDelta,
+                                            frameRotation
+                                        )
+                                    }
+
+                                    event.changes.forEach { ch ->
+                                        if (ch.positionChanged()) ch.consume()
+                                    }
+                                } else {
+                                    event.changes.firstOrNull()?.let { lastTapCandidatePos = it.position }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            isFingerInteracting.set(false)
+                            if (pastSlop) {
+                                lastLocalGestureUptimeMs.longValue = SystemClock.uptimeMillis()
+                            }
                         }
-                        val nextZoom = (curZoom + zoomDelta).coerceIn(5.0, 19.0)
-                        val appliedZoomDelta = nextZoom - curZoom
-                        val nextBearing = ((curBearing - rotation) % 360f + 360f) % 360f
 
-                        // Exact 1:1 inverse projection panning + pinch-zoom-around-finger anchor locked at 0ms!
-                        val anchor = Offset(
-                            x = centroid.x.coerceIn(effectiveSize.width * 0.12f, effectiveSize.width * 0.88f),
-                            y = centroid.y.coerceIn(effectiveSize.height * 0.24f, effectiveSize.height * 0.88f)
-                        )
-                        val projectorBefore = MapProjector(
-                            center = curCenter,
-                            zoom = curZoom,
-                            bearingDeg = curBearing,
-                            tiltDeg = curTilt,
-                            viewport = effectiveSize,
-                            isNavigating = currentIsNavigating,
-                            tileSizePx = hiDpiTileSizePx
-                        )
-                        val projectorAfter = MapProjector(
-                            center = curCenter,
-                            zoom = nextZoom,
-                            bearingDeg = nextBearing,
-                            tiltDeg = curTilt,
-                            viewport = effectiveSize,
-                            isNavigating = currentIsNavigating,
-                            tileSizePx = hiDpiTileSizePx
-                        )
-                        val beforeGeo = projectorBefore.unproject(anchor - pan)
-                        val afterGeo = projectorAfter.unproject(anchor)
-                        val latDelta = (beforeGeo.latitude - afterGeo.latitude).coerceIn(-1.2, 1.2)
-                        val lonDelta = (beforeGeo.longitude - afterGeo.longitude).coerceIn(-1.2, 1.2)
+                        // Clean single-tap handling (no drag/pinch occurred)
+                        val elapsedMs = SystemClock.uptimeMillis() - downTimeMs
+                        if (!pastSlop && !multiTouchSeen && elapsedMs < 450L) {
+                            val effectiveSize = if (lastCanvasSize != Size.Zero) {
+                                lastCanvasSize
+                            } else {
+                                Size(size.width.toFloat(), size.height.toFloat())
+                            }
+                            if (effectiveSize.width <= 0f || effectiveSize.height <= 0f) return@awaitEachGesture
+                            val tapOffset = lastTapCandidatePos
 
-                        // Apply synchronously to draw-phase states for instant 0ms finger response!
-                        renderCenterLat.doubleValue = (curLat + latDelta).coerceIn(14.5, 34.0)
-                        renderCenterLon.doubleValue = (curLon + lonDelta).coerceIn(32.5, 57.5)
-                        renderZoom.floatValue = nextZoom.toFloat()
-                        renderBearing.floatValue = nextBearing
+                            // 1. Check if user tapped an alternative-route callout bubble
+                            val hitBubble = altBubbleTargets.firstOrNull {
+                                it.rect.contains(tapOffset.x, tapOffset.y)
+                            }
+                            if (hitBubble != null && currentOnAltTapped != null) {
+                                currentOnAltTapped?.invoke(hitBubble.routeIndex)
+                                return@awaitEachGesture
+                            }
 
-                        // Keep ViewModel camera flow in sync (isolated flow -> ZERO screen recompositions!)
-                        currentOnCameraGesture(latDelta, lonDelta, appliedZoomDelta, rotation)
+                            // 2. Check if user tapped a visible Saudi Mall/Hotel/Mosque/Hospital/Fuel marker
+                            val hitPoi = poiHitTargets.minByOrNull { target ->
+                                hypot(
+                                    (target.screenPos.x - tapOffset.x).toDouble(),
+                                    (target.screenPos.y - tapOffset.y).toDouble()
+                                )
+                            }?.takeIf { target ->
+                                hypot(
+                                    (target.screenPos.x - tapOffset.x).toDouble(),
+                                    (target.screenPos.y - tapOffset.y).toDouble()
+                                ) <= 44.0
+                            }
+                            if (hitPoi != null && currentOnPoiTapped != null) {
+                                currentOnPoiTapped?.invoke(hitPoi.place)
+                                return@awaitEachGesture
+                            }
+
+                            // 3. Otherwise drop a pin at exact inverse-Mercator location
+                            val projector = MapProjector(
+                                center = GeoPoint(renderCenterLat.doubleValue, renderCenterLon.doubleValue),
+                                zoom = renderZoom.floatValue.toDouble(),
+                                bearingDeg = renderBearing.floatValue,
+                                tiltDeg = renderTilt.floatValue,
+                                viewport = effectiveSize,
+                                isNavigating = currentIsNavigating,
+                                tileSizePx = hiDpiTileSizePx
+                            )
+                            val tappedGeo = projector.unproject(tapOffset)
+                            currentOnMapTapped(tappedGeo)
+                        }
                     }
                 }
         ) {
@@ -824,6 +907,8 @@ fun SaudiInteractiveMap(
                 projector = projector,
                 reports = communityReports,
                 pulse = browseAnims.hazardPulse.value,
+                language = language,
+                labelPaint = shieldTextPaint,
                 isNavigating = isNavigating,
                 hasRoutePreview = !isNavigating && activeRoute != null,
                 onRouteAlerts = onRouteAlerts,
@@ -922,7 +1007,7 @@ private fun MapBaseTileCanvas(
 ) {
     val buffers = remember { MapDrawBuffers() }
     val bitmapPaint = remember {
-        Paint(Paint.FILTER_BITMAP_FLAG)
+        Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -953,13 +1038,14 @@ private fun MapBaseTileCanvas(
             drawOfflineDaylightBase(projector, buffers.offlineOutlinePath)
         }
 
-        // 3. Hardware-GPU Slippy Tile Pass (Zero Gray Horizon Voids + Zero Blank Beige Grids):
+        // 3. Hardware-GPU Slippy Tile Pass (Zero Gray Horizon Voids + Crisp Unblurred HD Satellite):
         //    - Coarse horizon backdrop (z-2) ALWAYS fetches online across a wide radius (6 in 3D!)
         //      so 1-4 wide tiles completely cover the far horizon all the way to the top edge!
-        //    - Foreground detail pass streams ultra-sharp imagery cleanly without stalling 60 FPS.
+        //    - Detail pass requests native HiDPI resolution (+0.72 in Satellite) with automatic
+        //      placeholder rejection & z-1 fallback so imagery stays sharp without blurring!
         val baseProvider = tileCacheManager.providerForLayer(activeLayer, language)
         val detailZ = if (activeLayer == MapLayer.SATELLITE) {
-            floor(projector.zoom + 0.35).toInt().coerceIn(5, minOf(baseProvider.maxZoom, 18))
+            floor(projector.zoom + 0.72).toInt().coerceIn(5, minOf(baseProvider.maxZoom, 18))
         } else {
             floor(projector.zoom).toInt().coerceIn(5, baseProvider.maxZoom)
         }
@@ -976,7 +1062,7 @@ private fun MapBaseTileCanvas(
                 buffers = buffers,
                 maxRadius = if (tiltDeg > 15f) 6 else 4,
                 useParentFallback = true,
-                maxNewFetches = if (tiltDeg > 15f) 6 else 3
+                maxNewFetches = if (tiltDeg > 15f) 8 else 4
             )
         }
         drawSlippyTilePassGpu(
@@ -990,7 +1076,7 @@ private fun MapBaseTileCanvas(
             buffers = buffers,
             maxRadius = if (tiltDeg > 15f) 5 else 4,
             useParentFallback = true,
-            maxNewFetches = if (isNavigating) 8 else 10
+            maxNewFetches = if (isNavigating) 10 else 14
         )
 
         // 4. Crisp Satellite Road Overlay (and Place Labels in browse mode — skip 4th pass while driving for locked 60 FPS!)
@@ -1042,6 +1128,79 @@ private fun MapBaseTileCanvas(
             )
         }
     }
+}
+
+internal data class TransformGestureDelta(
+    val latDelta: Double,
+    val lonDelta: Double,
+    val nextZoom: Double,
+    val appliedZoomDelta: Double,
+    val nextBearingDeg: Float
+)
+
+/**
+ * Pure, real-time 2D & 3D touch-move transform math:
+ * - Clamps the anchor strictly below the 3D sky horizon (`y >= 0.30 * height` when tilted)
+ *   so dragging anywhere in 3D view pans smoothly 1:1 with the finger on every move frame
+ *   without perspective blow-up or waiting for pointer lift!
+ */
+internal fun compute3DSafeTransformDelta(
+    currentCenter: GeoPoint,
+    currentZoom: Double,
+    currentBearingDeg: Float,
+    currentTiltDeg: Float,
+    viewport: Size,
+    isNavigating: Boolean,
+    tileSizePx: Double,
+    centroid: Offset,
+    pan: Offset,
+    zoomMultiplier: Float,
+    rotationDeltaDeg: Float
+): TransformGestureDelta {
+    val zoomDelta = if (zoomMultiplier != 1f && zoomMultiplier > 0.01f) {
+        (ln(zoomMultiplier.toDouble()) / ln(2.0)).coerceIn(-1.5, 1.5)
+    } else {
+        0.0
+    }
+    val nextZoom = (currentZoom + zoomDelta).coerceIn(5.0, 19.0)
+    val appliedZoomDelta = nextZoom - currentZoom
+    val nextBearing = ((currentBearingDeg - rotationDeltaDeg) % 360f + 360f) % 360f
+
+    val minAnchorY = if (currentTiltDeg > 10f) viewport.height * 0.32f else viewport.height * 0.12f
+    val maxAnchorY = viewport.height * 0.90f
+    val anchor = Offset(
+        x = centroid.x.coerceIn(viewport.width * 0.10f, viewport.width * 0.90f),
+        y = centroid.y.coerceIn(minAnchorY, maxAnchorY)
+    )
+    val projectorBefore = MapProjector(
+        center = currentCenter,
+        zoom = currentZoom,
+        bearingDeg = currentBearingDeg,
+        tiltDeg = currentTiltDeg,
+        viewport = viewport,
+        isNavigating = isNavigating,
+        tileSizePx = tileSizePx
+    )
+    val projectorAfter = MapProjector(
+        center = currentCenter,
+        zoom = nextZoom,
+        bearingDeg = nextBearing,
+        tiltDeg = currentTiltDeg,
+        viewport = viewport,
+        isNavigating = isNavigating,
+        tileSizePx = tileSizePx
+    )
+    val beforeGeo = projectorBefore.unproject(anchor - pan)
+    val afterGeo = projectorAfter.unproject(anchor)
+    val latDelta = (beforeGeo.latitude - afterGeo.latitude).coerceIn(-1.2, 1.2)
+    val lonDelta = (beforeGeo.longitude - afterGeo.longitude).coerceIn(-1.2, 1.2)
+    return TransformGestureDelta(
+        latDelta = latDelta,
+        lonDelta = lonDelta,
+        nextZoom = nextZoom,
+        appliedZoomDelta = appliedZoomDelta,
+        nextBearingDeg = nextBearing
+    )
 }
 
 /**
@@ -2825,32 +2984,119 @@ private fun DrawScope.drawWalkingDotsPolyline(
     }
 }
 
+private fun resolveAlertCameraKind(alert: RouteBoundAlert): SpeedCameraKind? {
+    if (alert.type != HazardType.SPEED_CAMERA) return null
+    alert.cameraKind?.let { return it }
+    return when {
+        alert.titleEn.contains("Seatbelt", ignoreCase = true) || alert.titleAr.contains("حزام") -> SpeedCameraKind.SEATBELT_PHONE_CAMERA
+        alert.titleEn.contains("Reckless", ignoreCase = true) || alert.titleEn.contains("Violation", ignoreCase = true) || alert.titleAr.contains("مخالفات") -> SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+        alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة") -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+        else -> SpeedCameraKind.SPEED_RADAR
+    }
+}
+
+private fun badgeColorForAlert(type: HazardType, cameraKind: SpeedCameraKind?): Color = when {
+    type == HazardType.SPEED_CAMERA -> when (cameraKind ?: SpeedCameraKind.SPEED_RADAR) {
+        SpeedCameraKind.SPEED_RADAR -> Color(0xFFE66800)              // Vivid Speed-Radar Orange
+        SpeedCameraKind.SEATBELT_PHONE_CAMERA -> Color(0xFF6A1B9A)    // Royal Purple — Seatbelt & Phone
+        SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> Color(0xFFC2185B) // Deep Magenta — Reckless / Violation
+        SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Color(0xFFD32F2F)    // Signal Crimson — Red-Light
+    }
+    type == HazardType.CRASH || type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
+    type == HazardType.CONSTRUCTION -> Color(0xFFF5A623)
+    else -> Color(0xFFD97724)
+}
+
+private fun cameraTagLabel(
+    kind: SpeedCameraKind,
+    speedLimitKmh: Int?,
+    language: AppLanguage
+): String {
+    val isAr = language == AppLanguage.ARABIC
+    return when (kind) {
+        SpeedCameraKind.SPEED_RADAR -> if (speedLimitKmh != null && speedLimitKmh in 60..140) {
+            if (isAr) "سرعة $speedLimitKmh" else "$speedLimitKmh km/h"
+        } else {
+            if (isAr) kind.shortBadgeAr else kind.shortBadgeEn
+        }
+        SpeedCameraKind.SEATBELT_PHONE_CAMERA -> if (isAr) kind.shortBadgeAr else kind.shortBadgeEn
+        SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> if (isAr) kind.shortBadgeAr else kind.shortBadgeEn
+        SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> if (isAr) kind.shortBadgeAr else kind.shortBadgeEn
+    }
+}
+
+private fun DrawScope.drawCameraTypePillTag(
+    bubbleCenter: Offset,
+    outerR: Float,
+    label: String,
+    badgeColor: Color,
+    labelPaint: Paint
+) {
+    val prevSize = labelPaint.textSize
+    labelPaint.textSize = 18.5f
+    val textW = labelPaint.measureText(label)
+    val pillW = (textW + 14f).coerceIn(48f, 126f)
+    val pillH = 24f
+    val left = bubbleCenter.x - pillW * 0.5f
+    val top = bubbleCenter.y - outerR - pillH - 3f
+
+    drawRoundRect(
+        color = Color.White,
+        topLeft = Offset(left - 1.5f, top - 1.5f),
+        size = Size(pillW + 3f, pillH + 3f),
+        cornerRadius = CornerRadius(12f, 12f)
+    )
+    drawRoundRect(
+        color = badgeColor,
+        topLeft = Offset(left, top),
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(11f, 11f)
+    )
+    drawIntoCanvas { canvas ->
+        canvas.nativeCanvas.drawText(label, bubbleCenter.x, top + pillH - 6.5f, labelPaint)
+    }
+    labelPaint.textSize = prevSize
+}
+
 private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
     projector: MapProjector,
     reports: List<CommunityReport>,
     pulse: Float,
+    language: AppLanguage = AppLanguage.ARABIC,
+    labelPaint: Paint? = null,
     isNavigating: Boolean = false,
     hasRoutePreview: Boolean = false,
     onRouteAlerts: List<RouteBoundAlert> = emptyList(),
     speedCameras: List<SaudiSpeedCamera> = SaudiAtlasData.knownSpeedCameras,
     buffers: MapDrawBuffers
 ) {
-    // Active Navigation: show ALL real on-route cameras, red-light cams & construction zones
-    // along the entire route IMMEDIATELY (even when zoomed out to inspect!) with crisp pointer pins.
+    // Active Navigation: show ALL real on-route cameras (distinctly styled & labeled by type!)
+    // & construction zones along the entire route IMMEDIATELY with crisp pointer pins.
     if (isNavigating) {
         for (alert in onRouteAlerts) {
             val p = projector.project(alert.snappedLocation)
             if (!projector.isVisible(p, 90f)) continue
-            val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
-                (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
-            drawOnRouteAlertBubble(p, alert.type, isSignalCam, buffers)
+            val camKind = resolveAlertCameraKind(alert)
+            val speedNum = if (camKind == SpeedCameraKind.SPEED_RADAR) {
+                Regex("(\\d{2,3})").find(alert.titleEn.ifBlank { alert.titleAr })?.groupValues?.getOrNull(1)?.toIntOrNull()
+            } else null
+            val tagText = camKind?.let { cameraTagLabel(it, speedNum, language) }
+            drawOnRouteAlertBubble(
+                laneCenter = p,
+                type = alert.type,
+                cameraKind = camKind,
+                tagLabel = if (projector.zoom >= 12.2) tagText else null,
+                labelPaint = labelPaint,
+                buffers = buffers
+            )
         }
         return
     }
 
-    // Route Preview & Browse Mode: show real Saher speed cameras & active roadworks even when zoomed out
+    // Route Preview & Browse Mode: show all distinct Saudi cameras (Speed, Seatbelt/Phone, Violation, Red-Light)
     val camMinZoom = if (hasRoutePreview) 9.8 else 10.6
     if (projector.zoom >= camMinZoom) {
+        val showTags = projector.zoom >= 13.0 && labelPaint != null
         for (cam in speedCameras) {
             val p = projector.project(cam.location)
             if (!projector.isVisible(p)) continue
@@ -2859,7 +3105,9 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
                 type = HazardType.SPEED_CAMERA,
                 pulse = pulse,
                 buffers = buffers,
-                isSignalCam = cam.kind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                cameraKind = cam.kind,
+                tagLabel = if (showTags) cameraTagLabel(cam.kind, cam.speedLimitKmh, language) else null,
+                labelPaint = labelPaint
             )
         }
     }
@@ -2874,24 +3122,23 @@ private fun DrawScope.drawSaudiSpeedCamerasAndHazards(
 }
 
 /**
- * Draws a crisp white-bordered pointer-pin bubble anchored directly to the route centerline:
- * - Vivid amber (#F5A623) + black stick-man worker shoveling gravel for Construction
- * - Vivid orange (#E66800) + white angled Saher radar silhouette for Speed Radar
- * - Crimson (#D32F2F) + white 3-light traffic signal for Red-Light Camera
+ * Draws a crisp white-bordered pointer-pin bubble anchored directly to the route centerline with
+ * distinct colors, custom icons, and clear type labels for every Saudi radar/camera category:
+ * - Vivid Orange (#E66800) + white angled radar silhouette -> Speeding Radar
+ * - Royal Purple (#6A1B9A) + white seatbelt & smartphone glyph -> Seatbelt & Phone Camera
+ * - Deep Magenta (#C2185B) + white warning shield/car glyph -> Reckless / Traffic Violation Camera
+ * - Signal Crimson (#D32F2F) + white 3-light traffic signal -> Red-Light Camera
+ * - Vivid Amber (#F5A623) + black stick-man worker shoveling gravel -> Construction
  */
 private fun DrawScope.drawOnRouteAlertBubble(
     laneCenter: Offset,
     type: HazardType,
-    isSignalCam: Boolean = false,
+    cameraKind: SpeedCameraKind? = null,
+    tagLabel: String? = null,
+    labelPaint: Paint? = null,
     buffers: MapDrawBuffers? = null
 ) {
-    val badgeColor = when {
-        isSignalCam -> Color(0xFFD32F2F)
-        type == HazardType.CRASH || type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
-        type == HazardType.SPEED_CAMERA -> Color(0xFFE66800)
-        type == HazardType.CONSTRUCTION -> Color(0xFFF5A623)
-        else -> Color(0xFFD97724)
-    }
+    val badgeColor = badgeColorForAlert(type, cameraKind)
     val bubbleCenter = Offset(laneCenter.x + 12f, laneCenter.y - 18f)
     val outerR = 19.5f
     val innerR = 15.8f
@@ -2922,31 +3169,22 @@ private fun DrawScope.drawOnRouteAlertBubble(
     )
     drawCircle(Color.White, radius = outerR, center = bubbleCenter)
     drawCircle(badgeColor, radius = innerR, center = bubbleCenter)
-    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.0f, isSignalCam)
+    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.0f, cameraKind)
+    if (tagLabel != null && labelPaint != null) {
+        drawCameraTypePillTag(bubbleCenter, outerR, tagLabel, badgeColor, labelPaint)
+    }
 }
 
-/**
- * Draws a crisp Google-Maps-style Map Pointer Bubble directly anchored to the road edge:
- * - White-bordered circular speech bubble with sharp bottom-left directional pointer tail
- * - Orange (#E66800) + white angled speed-radar silhouette for Speed Radar
- * - Crimson (#D32F2F) + white 3-light signal for Red-Light Camera
- * - Vivid Amber (#F5A623) + black custom stick-man roadworker shoveling gravel for Construction
- * - Crimson (#C93B2B) + white car-crash icon for Crash
- */
 private fun DrawScope.drawRoadAlertBadge(
     roadAnchor: Offset,
     type: HazardType,
     pulse: Float,
     buffers: MapDrawBuffers,
-    isSignalCam: Boolean = false
+    cameraKind: SpeedCameraKind? = null,
+    tagLabel: String? = null,
+    labelPaint: Paint? = null
 ) {
-    val badgeColor = when {
-        isSignalCam -> Color(0xFFD32F2F)
-        type == HazardType.CRASH || type == HazardType.SLOWDOWN -> Color(0xFFC93B2B) // Crimson Red
-        type == HazardType.SPEED_CAMERA -> Color(0xFFE66800) // Vivid Speed-Radar Orange
-        type == HazardType.CONSTRUCTION -> Color(0xFFF5A623) // Vivid Construction Amber
-        else -> Color(0xFFD97724)
-    }
+    val badgeColor = badgeColorForAlert(type, cameraKind)
 
     // Offset bubble up-right from the exact road anchor so the sharp pointer tail touches the road cleanly
     val bubbleCenter = Offset(roadAnchor.x + 16f, roadAnchor.y - 24f)
@@ -2986,7 +3224,10 @@ private fun DrawScope.drawRoadAlertBadge(
     drawCircle(Color.White, radius = outerR, center = bubbleCenter)
     drawCircle(badgeColor, radius = innerR, center = bubbleCenter)
 
-    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.2f, isSignalCam)
+    drawAlertGlyphInsideCircle(bubbleCenter, type, badgeColor, 9.2f, cameraKind)
+    if (tagLabel != null && labelPaint != null) {
+        drawCameraTypePillTag(bubbleCenter, outerR, tagLabel, badgeColor, labelPaint)
+    }
 }
 
 private fun DrawScope.drawAlertGlyphInsideCircle(
@@ -2994,10 +3235,10 @@ private fun DrawScope.drawAlertGlyphInsideCircle(
     type: HazardType,
     badgeColor: Color,
     s: Float,
-    isSignalCam: Boolean = false
+    cameraKind: SpeedCameraKind? = null
 ) {
     when {
-        isSignalCam -> {
+        type == HazardType.SPEED_CAMERA && cameraKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> {
             // Crisp white 3-light traffic signal silhouette for red-light cameras
             drawRoundRect(
                 color = Color.White,
@@ -3008,6 +3249,53 @@ private fun DrawScope.drawAlertGlyphInsideCircle(
             drawCircle(badgeColor, radius = s * 0.18f, center = Offset(center.x, center.y - s * 0.48f))
             drawCircle(badgeColor.copy(alpha = 0.5f), radius = s * 0.16f, center = Offset(center.x, center.y))
             drawCircle(badgeColor.copy(alpha = 0.3f), radius = s * 0.16f, center = Offset(center.x, center.y + s * 0.48f))
+        }
+        type == HazardType.SPEED_CAMERA && cameraKind == SpeedCameraKind.SEATBELT_PHONE_CAMERA -> {
+            // Distinct white diagonal seatbelt sash + smartphone glyph (Seatbelt & Phone Cam)
+            drawLine(
+                color = Color.White,
+                start = Offset(center.x - s * 0.72f, center.y - s * 0.72f),
+                end = Offset(center.x + s * 0.25f, center.y + s * 0.78f),
+                strokeWidth = 3.6f,
+                cap = StrokeCap.Round
+            )
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(center.x - s * 0.82f, center.y + s * 0.26f),
+                size = Size(s * 0.54f, s * 0.52f),
+                cornerRadius = CornerRadius(2.0f, 2.0f)
+            )
+            // Handheld smartphone silhouette upper-right
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(center.x + s * 0.18f, center.y - s * 0.84f),
+                size = Size(s * 0.66f, s * 1.08f),
+                cornerRadius = CornerRadius(2.2f, 2.2f)
+            )
+            drawRoundRect(
+                color = badgeColor,
+                topLeft = Offset(center.x + s * 0.30f, center.y - s * 0.66f),
+                size = Size(s * 0.42f, s * 0.68f),
+                cornerRadius = CornerRadius(1.0f, 1.0f)
+            )
+        }
+        type == HazardType.SPEED_CAMERA && cameraKind == SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> {
+            // Distinct white warning triangle + bold exclamation mark (Reckless / Traffic Violation Cam)
+            val tri = Path().apply {
+                moveTo(center.x, center.y - s * 0.88f)
+                lineTo(center.x + s * 0.92f, center.y + s * 0.78f)
+                lineTo(center.x - s * 0.92f, center.y + s * 0.78f)
+                close()
+            }
+            drawPath(tri, Color.White)
+            drawLine(
+                color = badgeColor,
+                start = Offset(center.x, center.y - s * 0.34f),
+                end = Offset(center.x, center.y + s * 0.22f),
+                strokeWidth = 2.6f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(badgeColor, radius = s * 0.14f, center = Offset(center.x, center.y + s * 0.52f))
         }
         type == HazardType.SPEED_CAMERA -> {
             // Angled white roadside Speed-Enforcement Radar camera silhouette

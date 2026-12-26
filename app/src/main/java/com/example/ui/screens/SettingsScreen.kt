@@ -43,6 +43,7 @@ fun SettingsScreen(
     onSelectVoiceId: (String) -> Unit = {},
     onSelectVoiceStylePreset: (VoiceStylePreset) -> Unit = {},
     onSetRealisticMode: (Boolean) -> Unit,
+    onSetDefaultMapLayer: (MapLayer) -> Unit = {},
     onSetAutoReroute: (Boolean) -> Unit,
     onSetMapMatching: (Boolean) -> Unit,
     onSetForceOffline: (Boolean) -> Unit,
@@ -99,7 +100,11 @@ fun SettingsScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (isAr) "الإعدادات وحالة الأقمار • الإصدار 6.4.1" else "Settings & GPS Diagnostics • Version 6.4.1",
+                            text = if (isAr) {
+                                "الإعدادات وحالة الأقمار • الإصدار ${com.example.BuildConfig.VERSION_NAME}"
+                            } else {
+                                "Settings & GPS Diagnostics • Version ${com.example.BuildConfig.VERSION_NAME}"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             maxLines = 1,
@@ -175,9 +180,61 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Realistic Mode (Satellite + 3D Tilt + Traffic Lanes) & Navigation Controls
+        // 2. Default Map Layer (Satellite Default) & Realistic 3D Controls
         item {
-            SettingsCard(title = if (isAr) "الوضع الواقعي وتفضيلات الملاحة" else "Realistic Mode & Navigation") {
+            SettingsCard(title = if (isAr) "طبقة الخريطة الافتراضية وتفضيلات الملاحة" else "Default Map Layer & Navigation") {
+                Text(
+                    text = if (isAr) "طبقة الخريطة الافتراضية" else "Default Map Layer",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = RoyalEmeraldDeep,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isAr) {
+                        "وضع القمر الصناعي عالي الدقة هو الافتراضي لعرض أوضح للشوارع والمباني دون تشويش"
+                    } else {
+                        "High-resolution Satellite Mode is the default layer for crisp, unblurred roads and buildings"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val layerChoices = listOf(
+                        MapLayer.SATELLITE,
+                        MapLayer.STANDARD,
+                        MapLayer.TERRAIN
+                    )
+                    for (layer in layerChoices) {
+                        val selected = uiState.settings.defaultMapLayer == layer
+                        Surface(
+                            onClick = { onSetDefaultMapLayer(layer) },
+                            color = if (selected) RoyalEmeraldGlow else CharcoalElevated,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.5.dp, if (selected) SaudiGold else CharcoalBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("setting_default_layer_${layer.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                Text(
+                                    text = if (isAr) layer.labelAr else layer.labelEn,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) RoyalEmerald else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = CharcoalBorder, modifier = Modifier.padding(vertical = 10.dp))
                 Surface(
                     color = if (uiState.settings.realisticModeEnabled) RoyalEmeraldGlow else CharcoalElevated,
                     shape = RoundedCornerShape(16.dp),
@@ -189,11 +246,11 @@ fun SettingsScreen(
                 ) {
                     Box(modifier = Modifier.padding(12.dp)) {
                         SettingToggleRow(
-                            title = if (isAr) "الوضع الواقعي" else "Realistic Mode",
+                            title = if (isAr) "الوضع الواقعي ثلاثي الأبعاد" else "Realistic 3D Mode",
                             subtitle = if (isAr) {
-                                "تفعيل صور الأقمار الصناعية عالية الدقة، المنظور ثلاثي الأبعاد، ومسارات الزحام الملونة"
+                                "إضافة المنظور ثلاثي الأبعاد المائل والمباني المجسمة فوق خريطة القمر الصناعي"
                             } else {
-                                "Switches map to HD satellite imagery, tilted 3D driving view, and Blue/Yellow/Red traffic lanes"
+                                "Adds tilted 3D driving view and extruded landmarks on top of HD Satellite imagery"
                             },
                             checked = uiState.settings.realisticModeEnabled,
                             onCheckedChange = onSetRealisticMode,

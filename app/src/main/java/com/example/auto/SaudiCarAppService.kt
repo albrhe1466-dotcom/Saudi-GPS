@@ -192,7 +192,8 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
                 val updated = _state.value.copy(
                     language = settings.language,
                     distanceUnit = settings.distanceUnit,
-                    realisticModeEnabled = settings.realisticModeEnabled
+                    realisticModeEnabled = settings.realisticModeEnabled,
+                    defaultMapLayer = settings.defaultMapLayer
                 )
                 _state.value = updated
                 mapRenderer.updateSnapshot(updated)
@@ -462,11 +463,17 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             telemetry = telemetry,
             precomputedSnap = rawSnap
         )
-        val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null) {
-            kotlin.math.abs(GeoMath.normalizeAngleDiff(forwardHeading, telemetry.gpsBearingDegrees))
+        val routeTangent = SaudiGpsViewModel.computeRouteTangentDegrees(
+            route = route,
+            currentPos = rawPos,
+            currentStepIndex = stepIdx,
+            precomputedSnap = rawSnap
+        )
+        val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null && routeTangent != null) {
+            kotlin.math.abs(GeoMath.normalizeAngleDiff(routeTangent, telemetry.gpsBearingDegrees))
         } else 0f
 
-        if (speedKmh >= 8f && headingDiff > 115f) {
+        if (speedKmh >= 8f && headingDiff > 112f) {
             wrongWayTicks++
         } else if (headingDiff < 75f) {
             wrongWayTicks = 0
@@ -516,7 +523,7 @@ class SaudiCarController(private val carContext: CarContext) : DefaultLifecycleO
             currentSnap = rawSnap,
             reports = snap.communityReports + trafficEngine.liveRoadReports.value,
             maxForwardMeters = SaudiGpsViewModel.fullRouteScanMeters(updatedRoute),
-            maxLateralMeters = 45.0,
+            maxLateralMeters = 55.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
         val topAlert = alerts.firstOrNull {

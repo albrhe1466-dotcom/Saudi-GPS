@@ -893,21 +893,43 @@ class ExampleRobolectricTest {
             com.example.model.RouteStep("Turn onto Olaya Street", "انعطف إلى شارع العليا", "Olaya Street", "شارع العليا", com.example.model.ManeuverType.TURN_LEFT, 900.0, 95.0, routeGeom[26]),
             com.example.model.RouteStep("Arrive", "وصلت", "Kingdom Centre", "برج المملكة", com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, routeGeom.last())
         )
-        val peakSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+        val clearPeakSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
             geometry = routeGeom,
             steps = routeSteps,
             activeReports = emptyList(),
             hourOfDay = 17
         )
-        assertTrue("Route should show Clear Blue open stretches", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
-        assertTrue("Route should immediately show Mild Yellow traffic stretches", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.MILD_YELLOW })
-        assertTrue("Route should immediately show Heavy Red traffic stretches on jammed corridors", peakSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        assertTrue(
+            "Clear fast arterial with zero incidents must stay 100% CLEAR_BLUE (no false yellow alerts!)",
+            clearPeakSpans.all { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE }
+        )
+
+        // Real incident reports accurately paint HEAVY_RED on the affected corridor while leaving clear stretches CLEAR_BLUE
+        val nowMs = System.currentTimeMillis()
+        val realCrash = com.example.model.CommunityReport(
+            id = 8801L,
+            type = com.example.model.HazardType.CRASH,
+            latitude = routeGeom[15].latitude,
+            longitude = routeGeom[15].longitude,
+            roadLabel = "King Fahd Rd",
+            note = "Verified collision",
+            createdAtMillis = nowMs,
+            expiresAtMillis = nowMs + 30 * 60_000L
+        )
+        val incidentSpans = com.example.data.saudi.SaudiRoadGraph.classifyTrafficSpans(
+            geometry = routeGeom,
+            steps = routeSteps,
+            activeReports = listOf(realCrash),
+            hourOfDay = 17
+        )
+        assertTrue("Verified crash report must paint HEAVY_RED", incidentSpans.any { it.condition == com.example.model.RouteLaneCondition.HEAVY_RED })
+        assertTrue("Unaffected stretches must remain CLEAR_BLUE", incidentSpans.any { it.condition == com.example.model.RouteLaneCondition.CLEAR_BLUE })
 
         // 3. OSRM per-segment speed annotations produce accurate Blue/Yellow/Red spans immediately
         val segSpeeds = DoubleArray(routeGeom.size - 1) { idx ->
             when {
                 idx in 3..7 -> 3.8   // ~13.7 km/h -> HEAVY_RED
-                idx in 12..16 -> 7.5 // ~27 km/h -> MILD_YELLOW
+                idx in 12..16 -> 5.5 // ~19.8 km/h -> MILD_YELLOW (< 23 km/h real slow traffic)
                 else -> 24.0         // ~86 km/h -> CLEAR_BLUE
             }
         }
@@ -1754,5 +1776,365 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_tab_settings").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pin_home_widget_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun `v6_5_5 satellite default, placeholder guard, realtime 3D pan, snapping, forward reroute, multi-type Saudi radars, no Google Maps, residential search, and saved vault`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Default map layer is Satellite Mode + Esri "Map data not available yet" gray placeholder detector works
+        assertEquals(
+            "Default AppSettings map layer must be SATELLITE",
+            com.example.model.MapLayer.SATELLITE,
+            com.example.model.AppSettings().defaultMapLayer
+        )
+        val grayPlaceholder = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
+        grayPlaceholder.eraseColor(android.graphics.Color.rgb(212, 210, 206))
+        assertTrue(
+            "Flat neutral-gray Esri 'Map data not available yet' tile must be detected and rejected",
+            com.example.engine.TileCacheManager.isUnavailablePlaceholderTile(grayPlaceholder, rawByteSize = 3600)
+        )
+        val realSatellite = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 256) {
+            for (x in 0 until 256) {
+                val r = ((x * 3 + y) % 180) + 40
+                val g = ((x + y * 2) % 150) + 50
+                val b = ((x * 2 + y * 3) % 120) + 30
+                realSatellite.setPixel(x, y, android.graphics.Color.rgb(r, g, b))
+            }
+        }
+        assertFalse(
+            "Rich multi-tone satellite imagery must NEVER be flagged as placeholder",
+            com.example.engine.TileCacheManager.isUnavailablePlaceholderTile(realSatellite, rawByteSize = 18_500)
+        )
+        grayPlaceholder.recycle()
+        realSatellite.recycle()
+
+        // 2. Real-time 3D panning responds smoothly to small 2px continuous move deltas without sky horizon blow-up
+        val smallDrag3D = com.example.ui.map.compute3DSafeTransformDelta(
+            currentCenter = com.example.model.GeoPoint(24.7136, 46.6753),
+            currentZoom = 16.5,
+            currentBearingDeg = 25f,
+            currentTiltDeg = 44f,
+            viewport = androidx.compose.ui.geometry.Size(1080f, 2200f),
+            isNavigating = true,
+            tileSizePx = 512.0,
+            centroid = androidx.compose.ui.geometry.Offset(540f, 300f), // near upper 3D horizon
+            pan = androidx.compose.ui.geometry.Offset(2.5f, 3.0f),
+            zoomMultiplier = 1f,
+            rotationDeltaDeg = 0f
+        )
+        assertTrue(
+            "3D continuous drag must immediately pan even for sub-6px touch moves",
+            kotlin.math.abs(smallDrag3D.latDelta) > 1e-7 || kotlin.math.abs(smallDrag3D.lonDelta) > 1e-7
+        )
+        assertTrue(
+            "3D sky-horizon anchor clamp must prevent wild coordinate explosion",
+            kotlin.math.abs(smallDrag3D.latDelta) < 0.01 && kotlin.math.abs(smallDrag3D.lonDelta) < 0.01
+        )
+
+        // 3. Heading-aware road snapping, curve polyline glide, true wrong-way tangent detection, and forward-first rerouting
+        val dividedRoad = listOf(
+            com.example.model.GeoPoint(24.7000, 46.6700), // segment 0: northbound
+            com.example.model.GeoPoint(24.7040, 46.6700),
+            com.example.model.GeoPoint(24.7040, 46.67025), // connector
+            com.example.model.GeoPoint(24.7000, 46.67025)  // segment 2: southbound (~25m east)
+        )
+        val snapNorth = com.example.model.GeoMath.snapToPolylineHeadingAware(
+            point = com.example.model.GeoPoint(24.7020, 46.67016),
+            polyline = dividedRoad,
+            headingDeg = 0f // heading due north
+        )
+        assertNotNull(snapNorth)
+        assertEquals("Northbound vehicle must snap to northbound carriageway (segment 0)", 0, snapNorth!!.segmentIndex)
+
+        val LCorner = listOf(
+            com.example.model.GeoPoint(24.7000, 46.6700),
+            com.example.model.GeoPoint(24.7020, 46.6700),
+            com.example.model.GeoPoint(24.7020, 46.6720)
+        )
+        val midCorner = com.example.model.GeoMath.interpolateAlongPolyline(
+            polyline = LCorner,
+            fromPt = LCorner[0],
+            toPt = LCorner[2],
+            fraction = 0.5f
+        )
+        val cornerSnap = com.example.model.GeoMath.snapToPolyline(midCorner, LCorner)!!
+        assertTrue(
+            "Arrow interpolation must follow the road corner instead of cutting across buildings; drift=${cornerSnap.distanceMeters}m",
+            cornerSnap.distanceMeters < 1.5
+        )
+
+        val dest = com.example.data.saudi.SaudiAtlasData.allPlaces.first()
+        val northRoute = com.example.model.NavigationRoute(
+            id = "north_ok",
+            originName = "Start",
+            destination = dest,
+            geometry = listOf(com.example.model.GeoPoint(24.7000, 46.6700), com.example.model.GeoPoint(24.7040, 46.6700)),
+            steps = listOf(
+                com.example.model.RouteStep("Head north", "شمالاً", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.DEPART, 450.0, 25.0, com.example.model.GeoPoint(24.7000, 46.6700)),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, com.example.model.GeoPoint(24.7040, 46.6700))
+            ),
+            totalDistanceMeters = 450.0,
+            totalDurationSeconds = 25.0,
+            transportMode = com.example.model.TransportMode.DRIVING,
+            preference = com.example.model.RoutePreference.FASTEST,
+            source = com.example.model.RouteSource.ONLINE_OSRM
+        )
+        val pureTangent = com.example.viewmodel.SaudiGpsViewModel.computeRouteTangentDegrees(
+            route = northRoute,
+            currentPos = com.example.model.GeoPoint(24.7010, 46.6700),
+            currentStepIndex = 0
+        )
+        assertNotNull(pureTangent)
+        val wrongWayDiff = kotlin.math.abs(com.example.model.GeoMath.normalizeAngleDiff(pureTangent!!, 180f))
+        assertTrue("Wrong-way driver heading 180° on 0° road must register ~180° divergence (was $wrongWayDiff)", wrongWayDiff > 160f)
+
+        val uturnBackRoute = northRoute.copy(
+            id = "uturn_bad",
+            geometry = listOf(com.example.model.GeoPoint(24.7000, 46.6700), com.example.model.GeoPoint(24.6960, 46.6700)),
+            steps = listOf(
+                com.example.model.RouteStep("Make a U-turn", "استدر للخلف", "King Fahd Rd", "طريق الملك فهد", com.example.model.ManeuverType.UTURN, 80.0, 10.0, com.example.model.GeoPoint(24.7000, 46.6700)),
+                com.example.model.RouteStep("Arrive", "وصلت", dest.nameEn, dest.nameAr, com.example.model.ManeuverType.ARRIVE, 0.0, 0.0, com.example.model.GeoPoint(24.6960, 46.6700))
+            )
+        )
+        assertFalse(
+            "Forward-first filter must reject immediate U-turn loop back",
+            com.example.engine.HybridRoutingEngine.isRouteForwardAndUnblocked(uturnBackRoute, driverHeadingDeg = 0f)
+        )
+        assertTrue(
+            "Forward-first filter must accept valid forward route",
+            com.example.engine.HybridRoutingEngine.isRouteForwardAndUnblocked(northRoute, driverHeadingDeg = 0f)
+        )
+        val ranked = com.example.engine.HybridRoutingEngine.sortRoutesForwardFirst(
+            routes = listOf(uturnBackRoute, northRoute),
+            driverHeadingDeg = 0f,
+            avoidPoint = com.example.model.GeoPoint(24.6980, 46.6700)
+        )
+        assertEquals("Forward unblocked route must always beat U-turn/blocked loop", "north_ok", ranked.first().id)
+
+        // 4. Comprehensive Saudi radar/camera coverage (all 4 camera kinds + distinct icons & colors + >=7 on King Fahd Rd)
+        val allCams = com.example.data.saudi.SaudiAtlasData.knownSpeedCameras
+        assertTrue("Expected comprehensive Saudi camera DB (>= 420 entries), got ${allCams.size}", allCams.size >= 420)
+        val kindsPresent = allCams.map { it.kind }.toSet()
+        assertEquals("All 4 Saudi camera/radar types must be covered", com.example.model.SpeedCameraKind.entries.toSet(), kindsPresent)
+        val iconsSet = com.example.model.SpeedCameraKind.entries.map { com.example.ui.components.iconForCameraKind(it) }.toSet()
+        val colorsSet = com.example.model.SpeedCameraKind.entries.map { com.example.ui.components.colorForCameraKind(it) }.toSet()
+        assertEquals("Each camera type must have a distinct icon", 4, iconsSet.size)
+        assertEquals("Each camera type must have a distinct color", 4, colorsSet.size)
+
+        val kingFahdStretch = listOf(
+            com.example.model.GeoPoint(24.8200, 46.6152),
+            com.example.model.GeoPoint(24.8122, 46.6184), // Al Malqa
+            com.example.model.GeoPoint(24.7948, 46.6252), // Hittin
+            com.example.model.GeoPoint(24.7815, 46.6318), // Al Aqiq
+            com.example.model.GeoPoint(24.7662, 46.6396), // KAFD & N. Ring
+            com.example.model.GeoPoint(24.7495, 46.6492), // Al Muhammadiyyah
+            com.example.model.GeoPoint(24.7348, 46.6584), // King Abdullah Exit
+            com.example.model.GeoPoint(24.7215, 46.6662), // Al Urubah / Olaya
+            com.example.model.GeoPoint(24.7112, 46.6721), // Kingdom Centre
+            com.example.model.GeoPoint(24.6938, 46.6806), // Tahlia / Faisaliyah
+            com.example.model.GeoPoint(24.6645, 46.6948), // Al Washm Tunnel
+            com.example.model.GeoPoint(24.6145, 46.7012)  // Al Suwaidi / S. Ring
+        )
+        val kingFahdRoute = northRoute.copy(id = "kfr_stretch", geometry = kingFahdStretch, totalDistanceMeters = 26_000.0)
+        val kfrCameras = com.example.viewmodel.SaudiGpsViewModel.computeOnRouteAlerts(
+            route = kingFahdRoute,
+            currentLocation = kingFahdStretch.first(),
+            reports = emptyList(),
+            maxForwardMeters = 30_000.0,
+            maxLateralMeters = 55.0,
+            speedCameras = allCams
+        )
+        assertTrue(
+            "Major Riyadh King Fahd Rd highway corridor must detect >= 7 radars/cameras (found ${kfrCameras.size})",
+            kfrCameras.size >= 7
+        )
+        val detectedKinds = kfrCameras.mapNotNull { it.cameraKind }.toSet()
+        assertTrue(
+            "Highway corridor must detect distinct Speeding, Seatbelt/Phone, and Reckless/Violation cameras; got $detectedKinds",
+            com.example.model.SpeedCameraKind.SPEED_RADAR in detectedKinds &&
+                com.example.model.SpeedCameraKind.SEATBELT_PHONE_CAMERA in detectedKinds &&
+                com.example.model.SpeedCameraKind.RECKLESS_VIOLATION_CAMERA in detectedKinds
+        )
+
+        // 5. Remove "Show on Google Maps" buttons completely
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pair_google_maps_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hud_pair_google_maps_button").assertDoesNotExist()
+        // Settings screen shows Default Map Layer chips with Satellite selected
+        composeRule.onNodeWithTag("nav_tab_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("setting_default_layer_satellite"))
+        composeRule.onNodeWithTag("setting_default_layer_satellite").assertIsDisplayed()
+
+        // 6. Saudi Residential / Home Address search (building numbers, 5-digit postal codes, SPL short codes, Arabic villas)
+        val searchEngine = com.example.engine.SaudiPlaceSearchEngine()
+        val decomposed = com.example.engine.SaudiPlaceSearchEngine.decomposeSaudiAddress("7451 Al Narjis, Riyadh 13328")
+        assertEquals("7451", decomposed.buildingNumber)
+        assertEquals("13328", decomposed.postalCode)
+        assertTrue(decomposed.strippedResidentialQuery.contains("Narjis", ignoreCase = true))
+
+        val homeEnHits = searchEngine.searchOffline("7451 Al Narjis Riyadh 13328")
+        assertTrue("English residential home address must return results offline", homeEnHits.isNotEmpty())
+        val homeArHits = searchEngine.searchOffline("فيلا ١٢ حي الملقا الرياض")
+        assertTrue("Arabic residential villa address with Arabic-Indic digits must return results", homeArHits.isNotEmpty())
+        val splHits = searchEngine.searchOffline("RRRD2929")
+        assertTrue("8-character Saudi National Short Address (SPL) must resolve offline", splHits.isNotEmpty())
+        val postalHits = searchEngine.searchOffline("13328")
+        assertTrue("5-digit Saudi postal code must resolve offline", postalHits.isNotEmpty())
+
+        // 7. Saved Locations (Hometown, Friend's House, Home) & Saved Routes survive update/DB resets via SavedDataVault
+        kotlinx.coroutines.runBlocking {
+            val db = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.local.SaudiGpsDatabase::class.java)
+                .addMigrations(
+                    com.example.data.local.SaudiGpsDatabase.MIGRATION_1_2,
+                    com.example.data.local.SaudiGpsDatabase.MIGRATION_2_3
+                )
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val hometown = com.example.data.local.SavedPlaceEntity(
+                    id = "place_hometown_655",
+                    nameEn = "Hometown (Abha)",
+                    nameAr = "الديرة (أبها)",
+                    subtitleEn = "Al Manhal, Abha",
+                    subtitleAr = "حي المنهل، أبها",
+                    regionEn = "Asir",
+                    regionAr = "عسير",
+                    categoryName = "DISTRICT",
+                    latitude = 18.2164,
+                    longitude = 42.5053,
+                    tag = "FAVORITE"
+                )
+                val friendHouse = com.example.data.local.SavedPlaceEntity(
+                    id = "place_friend_655",
+                    nameEn = "Khalid's House",
+                    nameAr = "بيت خالد",
+                    subtitleEn = "Al Malqa, Riyadh",
+                    subtitleAr = "حي الملقا، الرياض",
+                    regionEn = "Riyadh",
+                    regionAr = "الرياض",
+                    categoryName = "DISTRICT",
+                    latitude = 24.8124,
+                    longitude = 46.6097,
+                    tag = "FAVORITE"
+                )
+                val savedRoute = com.example.data.local.SavedRouteEntity.fromNavigationRoute(northRoute)
+
+                db.savedPlaceDao().upsertAll(listOf(hometown, friendHouse))
+                db.savedRouteDao().upsert(savedRoute)
+                com.example.data.local.SavedDataVault.recordPlaceUpsert(context, hometown)
+                com.example.data.local.SavedDataVault.recordPlaceUpsert(context, friendHouse)
+                com.example.data.local.SavedDataVault.recordRouteUpsert(context, savedRoute)
+
+                // Simulate app update where Room tables were accidentally emptied — Vault MUST resurrect all saved items!
+                db.savedPlaceDao().deleteById(hometown.id)
+                db.savedPlaceDao().deleteById(friendHouse.id)
+                db.savedRouteDao().deleteById(savedRoute.id)
+                assertTrue(db.savedPlaceDao().getAllSnapshot().isEmpty())
+                assertTrue(db.savedRouteDao().getAllSnapshot().isEmpty())
+
+                val restored = com.example.data.local.SavedDataVault.reconcileAndRestore(context, db)
+                assertTrue("Vault must restore missing Hometown & Friend locations", restored.restoredPlacesCount >= 2)
+                assertTrue("Vault must restore missing Saved Routes", restored.restoredRoutesCount >= 1)
+                val recoveredIds = db.savedPlaceDao().getAllSnapshot().map { it.id }.toSet()
+                assertTrue("Hometown must be recovered", hometown.id in recoveredIds)
+                assertTrue("Friend's location must be recovered", friendHouse.id in recoveredIds)
+                assertTrue(
+                    "Saved route must be recovered",
+                    db.savedRouteDao().getAllSnapshot().any { it.id == savedRoute.id }
+                )
+
+                // Explicit user deletion must stay deleted via tombstones
+                db.savedPlaceDao().deleteById(friendHouse.id)
+                com.example.data.local.SavedDataVault.recordPlaceDelete(context, friendHouse.id)
+                com.example.data.local.SavedDataVault.reconcileAndRestore(context, db)
+                assertFalse(
+                    "Explicitly deleted place must stay deleted",
+                    db.savedPlaceDao().getAllSnapshot().any { it.id == friendHouse.id }
+                )
+                // Clean up test vault entries
+                com.example.data.local.SavedDataVault.recordPlaceDelete(context, hometown.id)
+                com.example.data.local.SavedDataVault.recordRouteDelete(context, savedRoute.id)
+            } finally {
+                db.close()
+            }
+        }
+
+        // 8. Real SQLite Room v2 -> v3 migration verification (simulating existing v6.4.1 phone upgrading to v6.5.5)
+        //    Verifies MIGRATION_2_3 creates the exact same `saved_routes` schema Room expects AND preserves 100% of v2 `saved_places`!
+        val v2Helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(null) // in-memory SQLite (Windows Robolectric safe)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `saved_places` (
+                                `id` TEXT NOT NULL, `nameEn` TEXT NOT NULL, `nameAr` TEXT NOT NULL,
+                                `subtitleEn` TEXT NOT NULL, `subtitleAr` TEXT NOT NULL,
+                                `regionEn` TEXT NOT NULL, `regionAr` TEXT NOT NULL,
+                                `categoryName` TEXT NOT NULL, `latitude` REAL NOT NULL, `longitude` REAL NOT NULL,
+                                `nationalAddressCode` TEXT, `tag` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL,
+                                PRIMARY KEY(`id`)
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            "INSERT INTO saved_places VALUES ('v641_hometown', 'My Hometown', 'ديرتي', 'Abha', 'أبها', 'Asir', 'عسير', 'CITY', 18.2164, 42.5053, NULL, 'FAVORITE', 1700000001)"
+                        )
+                        db.execSQL(
+                            "INSERT INTO saved_places VALUES ('v641_friend', 'Ahmed House', 'بيت أحمد', 'Al Yasmin', 'حي الياسمين', 'Riyadh', 'الرياض', 'DISTRICT', 24.8211, 46.6412, NULL, 'FAVORITE', 1700000002)"
+                        )
+                    }
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val roomRefDb = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.local.SaudiGpsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val migratedSqlDb = v2Helper.writableDatabase
+            com.example.data.local.SaudiGpsDatabase.MIGRATION_2_3.migrate(migratedSqlDb)
+            // Verify every v6.4.1 saved place survived migration untouched
+            val survivingIds = mutableSetOf<String>()
+            migratedSqlDb.query("SELECT id FROM saved_places").use { c ->
+                while (c.moveToNext()) survivingIds.add(c.getString(0))
+            }
+            assertTrue("Existing v6.4.1 Hometown MUST survive MIGRATION_2_3!", "v641_hometown" in survivingIds)
+            assertTrue("Existing v6.4.1 Friend location MUST survive MIGRATION_2_3!", "v641_friend" in survivingIds)
+
+            // Verify MIGRATION_2_3 `saved_routes` schema matches Room's generated v3 table column-for-column
+            fun readSchema(db: androidx.sqlite.db.SupportSQLiteDatabase, table: String): List<String> {
+                val cols = mutableListOf<String>()
+                db.query("PRAGMA table_info(`$table`)").use { c ->
+                    while (c.moveToNext()) {
+                        cols.add("${c.getString(1)}|${c.getString(2)}|${c.getInt(3)}|${c.getInt(5)}")
+                    }
+                }
+                return cols.sorted()
+            }
+            assertEquals(
+                "MIGRATION_2_3 `saved_routes` schema must match Room v3 entity 1:1",
+                readSchema(roomRefDb.openHelper.writableDatabase, "saved_routes"),
+                readSchema(migratedSqlDb, "saved_routes")
+            )
+            // Also verify MIGRATION_1_2 `cached_places` schema matches Room v3 1:1
+            com.example.data.local.SaudiGpsDatabase.MIGRATION_1_2.migrate(migratedSqlDb)
+            assertEquals(
+                "MIGRATION_1_2 `cached_places` schema must match Room v3 entity 1:1",
+                readSchema(roomRefDb.openHelper.writableDatabase, "cached_places"),
+                readSchema(migratedSqlDb, "cached_places")
+            )
+        } finally {
+            v2Helper.close()
+            roomRefDb.close()
+        }
+
+        // 9. Version bump check for v6.5.5
+        assertTrue(com.example.engine.AppUpdateChecker.isUpdateAvailable(24, "6.4.1", 25, "6.5.5"))
+        assertFalse(com.example.engine.AppUpdateChecker.isUpdateAvailable(25, "6.5.5", 25, "6.5.5"))
     }
 }

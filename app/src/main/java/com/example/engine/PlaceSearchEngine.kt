@@ -1,6 +1,7 @@
 package com.example.engine
 
 import com.example.data.saudi.SaudiAtlasData
+import com.example.data.saudi.SaudiResidentialDirectory
 import com.example.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -75,22 +76,46 @@ class SaudiPlaceSearchEngine {
             }
         }
 
+        val decomposed = decomposeSaudiAddress(query)
         val norm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(query))
         val strippedNorm = stripArabicPrefixes(norm)
-        val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
+        val cleanResidentialNorm = stripArabicPrefixes(
+            normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(decomposed.strippedResidentialQuery))
+        )
+        val tokens = cleanResidentialNorm.split(' ').filter { it.length >= 2 && !it.all(Char::isDigit) }
         val rawUpper = query.trim().uppercase().replace(" ", "")
 
-        // Check Saudi National Address Short Code match first
-        val regionHint = if (GeoMath.isSaudiShortAddress(rawUpper)) {
-            GeoMath.saudiRegionHintFromShortCode(rawUpper)?.lowercase()
-        } else null
+        // Check Saudi National Address Short Code (e.g. RRRD2929) or 5-digit Postal Code (e.g. 13328) first!
+        val regionHint = decomposed.shortAddressCode?.let {
+            GeoMath.saudiRegionHintFromShortCode(it)?.lowercase()
+        }
+        val postalOrShortMatch = (decomposed.shortAddressCode ?: decomposed.postalCode)?.let {
+            SaudiResidentialDirectory.resolvePostalOrShortCode(it)
+        }
 
-        return base.mapNotNull { place ->
-            val score = scorePlaceMatch(place, norm, strippedNorm, tokens, rawUpper, regionHint)
+        val ranked = base.mapNotNull { place ->
+            val score = scorePlaceMatch(place, norm, strippedNorm, cleanResidentialNorm, tokens, rawUpper, regionHint, decomposed.postalCode)
             if (score > 0) place to score else null
         }
             .sortedByDescending { it.second }
-            .map { it.first }
+            .map { (place, _) ->
+                // When user typed a home address with building/house number, annotate the matched district cleanly
+                if (decomposed.buildingNumber != null && place.category == PlaceCategory.DISTRICT) {
+                    place.copy(
+                        id = "${place.id}_bldg_${decomposed.buildingNumber}",
+                        nameEn = "${decomposed.buildingNumber}, ${place.nameEn}",
+                        nameAr = "${decomposed.buildingNumber}، حي ${place.nameAr}"
+                    )
+                } else {
+                    place
+                }
+            }
+
+        return if (postalOrShortMatch != null && ranked.none { it.nationalAddressCode == postalOrShortMatch.nationalAddressCode }) {
+            listOf(postalOrShortMatch) + ranked
+        } else {
+            ranked
+        }
     }
 
     suspend fun searchCombined(
@@ -107,10 +132,15 @@ class SaudiPlaceSearchEngine {
             return@withContext offlineMatches
         }
 
+        val decomposed = decomposeSaudiAddress(trimmed)
         // Apply Saudi phonetic cleanup (e.g., "Roshin front" -> "roshn front") & explicit city bias!
         val phoneticQuery = applyOnlinePhoneticFixes(trimmed)
-        val effectiveBias = detectExplicitCityCenter(phoneticQuery) ?: biasLocation
+        val effectiveBias = detectExplicitCityCenter(phoneticQuery)
+            ?: decomposed.postalCode?.let { SaudiResidentialDirectory.resolvePostalOrShortCode(it)?.location }
+            ?: decomposed.shortAddressCode?.let { SaudiResidentialDirectory.resolvePostalOrShortCode(it)?.location }
+            ?: biasLocation
 
+        // TIER 1: Exact full address / POI query across ArcGIS Saudi + Photon KSA + Nominatim SA
         val (arcgisMatches, photonMatches, nominatimMatches) = coroutineScope {
             val arcgisDeferred = async {
                 runCatching {
@@ -138,7 +168,6 @@ class SaudiPlaceSearchEngine {
                     if (primary.isNotEmpty()) {
                         primary
                     } else {
-                        // Retry with cleaned/normalized query (removes "حي"/"شارع" prefixes) or original query
                         val stripped = stripArabicPrefixes(GeoMath.normalizeSaudiQuery(phoneticQuery))
                         val retry1 = if (stripped.isNotBlank() && stripped != phoneticQuery) {
                             queryNominatimSaudi(stripped, language)
@@ -156,43 +185,99 @@ class SaudiPlaceSearchEngine {
             Triple(arcgisDeferred.await(), photonDeferred.await(), nomDeferred.await())
         }
 
+        // TIER 2 (Saudi Residential / Home Address Fallback — solves empty search when house/villa number isn't in OSM!):
+        // Strips building/villa/unit numbers & queries exact residential street + district + postal code in Saudi Arabia!
+        val tier1Pool = arcgisMatches + photonMatches + nominatimMatches
+        val tier2Pool: List<SaudiPlace> = if (
+            tier1Pool.size < 2 &&
+            (decomposed.buildingNumber != null ||
+                decomposed.postalCode != null ||
+                decomposed.shortAddressCode != null ||
+                decomposed.strippedResidentialQuery != trimmed)
+        ) {
+            val cleanRes = applyOnlinePhoneticFixes(decomposed.strippedResidentialQuery)
+            val tailRes = decomposed.districtOrCityTail?.let { applyOnlinePhoneticFixes(it) }
+            coroutineScope {
+                val resArcgis = async {
+                    if (cleanRes.length >= 2) {
+                        runCatching { queryArcGisSaudi(cleanRes, language, effectiveBias) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val resNom = async {
+                    val byStreet = if (cleanRes.length >= 2) {
+                        runCatching { queryNominatimSaudi(cleanRes, language) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    if (byStreet.isNotEmpty()) {
+                        byStreet
+                    } else if (!tailRes.isNullOrBlank() && tailRes.length >= 2) {
+                        runCatching { queryNominatimSaudi(tailRes, language) }.getOrDefault(emptyList())
+                    } else if (decomposed.postalCode != null) {
+                        runCatching { queryNominatimByPostalSaudi(decomposed.postalCode, language) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                }
+                val resPhoton = async {
+                    if (cleanRes.length >= 2) {
+                        runCatching { queryPhotonSaudi(cleanRes, language, effectiveBias) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val rawTier2 = resArcgis.await() + resNom.await() + resPhoton.await()
+                rawTier2.map { hit ->
+                    if (decomposed.buildingNumber != null && !hit.nameEn.contains(decomposed.buildingNumber)) {
+                        hit.copy(
+                            nameEn = "${decomposed.buildingNumber} ${hit.nameEn}",
+                            nameAr = "${decomposed.buildingNumber} ${hit.nameAr}"
+                        )
+                    } else {
+                        hit
+                    }
+                }
+            }
+        } else {
+            emptyList()
+        }
+
         val norm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(trimmed))
         val strippedNorm = stripArabicPrefixes(norm)
-        val tokens = strippedNorm.split(' ').filter { it.length >= 2 }
+        val cleanResidentialNorm = stripArabicPrefixes(
+            normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(decomposed.strippedResidentialQuery))
+        )
+        val tokens = cleanResidentialNorm.split(' ').filter { it.length >= 2 && !it.all(Char::isDigit) }
         val rawUpper = trimmed.uppercase().replace(" ", "")
-        val regionHint = if (GeoMath.isSaudiShortAddress(rawUpper)) {
-            GeoMath.saudiRegionHintFromShortCode(rawUpper)?.lowercase()
-        } else null
+        val regionHint = decomposed.shortAddressCode?.let {
+            GeoMath.saudiRegionHintFromShortCode(it)?.lowercase()
+        }
         val looksLikeAddress = looksLikeTypedAddress(trimmed)
 
         val scored = LinkedHashMap<String, Pair<SaudiPlace, Int>>()
 
         // Score offline candidates fairly alongside online hits so partial offline matches NEVER hide exact online destinations/addresses!
         for (place in offlineMatches.take(15)) {
-            val baseScore = scorePlaceMatch(place, norm, strippedNorm, tokens, rawUpper, regionHint)
-            // If user typed a full street address with building number, let online exact address hits outrank generic city matches
-            val adjusted = if (looksLikeAddress && baseScore < 90) baseScore - 25 else baseScore
+            val baseScore = scorePlaceMatch(place, norm, strippedNorm, cleanResidentialNorm, tokens, rawUpper, regionHint, decomposed.postalCode)
+            // If user typed a full street address with building number, let online exact street/house hits outrank generic district centroids
+            val adjusted = if (looksLikeAddress && baseScore < 95 && tier1Pool.isNotEmpty()) baseScore - 20 else baseScore
             scored[place.id] = place to adjusted
         }
 
-        val onlinePool = arcgisMatches + photonMatches + nominatimMatches
+        val onlinePool = tier1Pool + tier2Pool
         for ((index, item) in onlinePool.withIndex()) {
             if (!GeoMath.isInsideSaudiArabia(item.location)) continue
             if (categoryFilter != null && item.category != categoryFilter) continue
             val isDuplicate = scored.values.any { (existing, _) ->
-                GeoMath.distanceMeters(existing.location, item.location) < 220.0 &&
+                GeoMath.distanceMeters(existing.location, item.location) < 180.0 &&
                     (existing.nameEn.equals(item.nameEn, ignoreCase = true) ||
                         existing.nameAr.equals(item.nameAr, ignoreCase = true))
             }
             if (!isDuplicate) {
-                val matchScore = scorePlaceMatch(item, norm, strippedNorm, tokens, rawUpper, regionHint)
+                val matchScore = scorePlaceMatch(item, norm, strippedNorm, cleanResidentialNorm, tokens, rawUpper, regionHint, decomposed.postalCode)
                 // Boost exact online geocoded addresses & top-ranked provider results
                 val providerBoost = when {
-                    looksLikeAddress && index < 5 -> 96
+                    looksLikeAddress && index < 6 -> 98
                     item.id.startsWith("arcgis_") && index < 3 -> maxOf(matchScore, 84)
                     item.id.startsWith("photon_") && index < 3 -> maxOf(matchScore, 82)
                     item.id.startsWith("osm_") && index < 3 -> maxOf(matchScore, 82)
-                    else -> maxOf(matchScore, 55)
+                    else -> maxOf(matchScore, 58)
                 }
                 scored[item.id] = item to maxOf(matchScore, providerBoost)
             }
@@ -245,9 +330,12 @@ class SaudiPlaceSearchEngine {
 
                 val attrs = cand.optJSONObject("attributes")
                 val addrType = attrs?.optString("Addr_type").orEmpty()
-                val isAddressHit = addrType in setOf("PointAddress", "StreetAddress", "StreetInt", "StreetName", "Postal", "Subaddress")
-                // Filter out noisy low-confidence random shop matches (like "Frost" for "Riyadh Front")
-                if (candScore < 72.0 && !isAddressHit && i > 0) continue
+                val isAddressHit = addrType in setOf(
+                    "PointAddress", "StreetAddress", "StreetInt", "StreetName",
+                    "Postal", "Subaddress", "Locality", "Neighborhood", "StreetMidBlock"
+                )
+                // Accept residential street/address hits down to score 55 while filtering unrelated low-score POIs
+                if (candScore < (if (isAddressHit) 55.0 else 72.0) && i > 0) continue
 
                 val address = attrs?.optString("Match_addr").orEmpty().trim()
                     .ifBlank { cand.optString("address").trim() }
@@ -365,6 +453,17 @@ class SaudiPlaceSearchEngine {
         }
     }
 
+    private fun queryNominatimByPostalSaudi(postalCode: String, language: AppLanguage): List<SaudiPlace> {
+        val langHeader = if (language == AppLanguage.ARABIC) "ar,en" else "en,ar"
+        val url = "https://nominatim.openstreetmap.org/search?postalcode=$postalCode&countrycodes=sa&format=json&limit=8&addressdetails=1"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "SaudiGPS/6.5.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("Accept-Language", langHeader)
+            .build()
+        return parseNominatimResponse(req)
+    }
+
     private fun queryNominatimSaudi(query: String, language: AppLanguage): List<SaudiPlace> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val langHeader = if (language == AppLanguage.ARABIC) "ar,en" else "en,ar"
@@ -372,10 +471,14 @@ class SaudiPlaceSearchEngine {
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "SaudiGPS/6.0.1 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+            .header("User-Agent", "SaudiGPS/6.5.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
             .header("Accept-Language", langHeader)
             .build()
 
+        return parseNominatimResponse(req)
+    }
+
+    private fun parseNominatimResponse(req: Request): List<SaudiPlace> {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
@@ -405,8 +508,8 @@ class SaudiPlaceSearchEngine {
                         id = "osm_${obj.optLong("place_id", i.toLong())}",
                         nameEn = SaudiLanguagePurifier.toPureEnglish(name),
                         nameAr = SaudiLanguagePurifier.toPureArabic(name),
-                        subtitleEn = SaudiLanguagePurifier.toPureEnglish(displayName).take(72),
-                        subtitleAr = SaudiLanguagePurifier.toPureArabic(displayName).take(72),
+                        subtitleEn = SaudiLanguagePurifier.toPureEnglish(displayName).take(84),
+                        subtitleAr = SaudiLanguagePurifier.toPureArabic(displayName).take(84),
                         regionEn = SaudiLanguagePurifier.toPureEnglish(city),
                         regionAr = SaudiLanguagePurifier.toPureArabic(city),
                         category = category,
@@ -554,9 +657,11 @@ class SaudiPlaceSearchEngine {
         place: SaudiPlace,
         norm: String,
         strippedNorm: String,
+        cleanResidentialNorm: String,
         tokens: List<String>,
         rawUpper: String,
-        regionHint: String?
+        regionHint: String?,
+        postalCode: String? = null
     ): Int {
         val enNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.nameEn))
         val arNorm = normalizeSaudiPhonetics(GeoMath.normalizeSaudiQuery(place.nameAr))
@@ -572,15 +677,22 @@ class SaudiPlaceSearchEngine {
         val fullBag = "$nameAndAliasBag $subEnNorm $subArNorm $regEnNorm $regArNorm"
         val allTokensInName = tokens.size >= 2 && tokens.all { tok -> nameAndAliasBag.contains(tok) }
         val allTokensMatch = tokens.size >= 2 && tokens.all { tok -> fullBag.contains(tok) }
+        val matchedTokensCount = tokens.count { tok -> nameAndAliasBag.contains(tok) }
 
         return when {
-            natCode.isNotEmpty() && natCode == rawUpper -> 130
+            natCode.isNotEmpty() && (natCode == rawUpper || (postalCode != null && natCode == postalCode)) -> 130
             enNorm == norm || arNorm == norm || arStripped == strippedNorm || aliasNorms.any { it == norm } -> 115
+            cleanResidentialNorm.length >= 2 && (enNorm == cleanResidentialNorm || arStripped == cleanResidentialNorm) -> 108
             enNorm.startsWith(norm) || arNorm.startsWith(norm) || arStripped.startsWith(strippedNorm) -> 98
             allTokensInName -> 94
             enNorm.contains(norm) || arNorm.contains(norm) || (strippedNorm.length >= 2 && arStripped.contains(strippedNorm)) -> 84
+            cleanResidentialNorm.length >= 2 && (enNorm.contains(cleanResidentialNorm) || arStripped.contains(cleanResidentialNorm)) -> 82
             aliasNorms.any { it.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(it).contains(strippedNorm)) } -> 80
-            allTokensMatch -> 74
+            allTokensMatch -> 76
+            // Residential address fallback: when user typed "7451 Al Olaya St, Al Narjis, Riyadh" and the
+            // district name matches one of the address tokens cleanly (boost districts over cities!)
+            tokens.isNotEmpty() && matchedTokensCount >= 1 && place.category == PlaceCategory.DISTRICT &&
+                tokens.any { tok -> tok.length >= 3 && (enNorm.contains(tok) || arStripped.contains(tok)) } -> 68 + matchedTokensCount * 6
             natCode.contains(rawUpper) && rawUpper.length >= 3 -> 64
             subEnNorm.contains(norm) || subArNorm.contains(norm) || (strippedNorm.length >= 2 && stripArabicPrefixes(subArNorm).contains(strippedNorm)) -> 52
             regEnNorm.contains(norm) || regArNorm.contains(norm) -> 38
@@ -589,7 +701,74 @@ class SaudiPlaceSearchEngine {
         }
     }
 
+    data class DecomposedSaudiAddress(
+        val shortAddressCode: String? = null,
+        val postalCode: String? = null,
+        val buildingNumber: String? = null,
+        val strippedResidentialQuery: String,
+        val districtOrCityTail: String? = null
+    )
+
     companion object {
+        private val SPL_SHORT_CODE_REGEX = Regex("\\b([A-Za-z]{4})\\s?(\\d{4})\\b")
+        private val SAUDI_POSTAL_REGEX = Regex("\\b([1-7]\\d{4})\\b")
+        private val BUILDING_NUMBER_REGEX = Regex("(?:^|[\\s,،-])(\\d{3,5})(?:-\\d{4})?(?:\\b|$)")
+        private val ADDRESS_NOISE_WORDS = Regex(
+            "(?i)\\b(villa|house|home|building|bldg|apt|apartment|flat|floor|unit|suite|no\\.?|number|dist\\.?|district|saudi arabia|ksa)\\b|" +
+                "(منزل|بيت|فيلا|شقة|شقه|مبنى|مبني|عمارة|عماره|دور|رقم|العنوان الوطني|المملكة العربية السعودية|السعودية)"
+        )
+
+        /**
+         * Decomposes any Saudi residential/home address (SPL Short Code `RRRD2929`, 5-digit postal code `13328`,
+         * building/villa numbers `7451` or `فيلا 12`, Arabic/English street + district + city) so geocoding
+         * can try exact house lookup first and gracefully fall back to exact street + district + postal code!
+         */
+        internal fun decomposeSaudiAddress(raw: String): DecomposedSaudiAddress {
+            // Convert Arabic-Indic digits (٠-٩) to Western digits (0-9) so Arabic home numbers parse cleanly!
+            val normalizedDigits = raw.map { ch ->
+                if (ch in '\u0660'..'\u0669') ('0' + (ch - '\u0660')) else ch
+            }.joinToString("").trim()
+
+            val shortCode = SPL_SHORT_CODE_REGEX.find(normalizedDigits)?.let { m ->
+                "${m.groupValues[1].uppercase()}${m.groupValues[2]}"
+            }
+            val postalCode = SAUDI_POSTAL_REGEX.find(normalizedDigits)?.groupValues?.getOrNull(1)
+
+            // Detect building/house/villa number distinct from the 5-digit postal code
+            val buildingNum = BUILDING_NUMBER_REGEX.findAll(normalizedDigits)
+                .map { it.groupValues[1] }
+                .firstOrNull { num -> num != postalCode && (shortCode == null || !shortCode.endsWith(num)) }
+
+            var stripped = normalizedDigits
+            if (shortCode != null) {
+                stripped = stripped.replace(SPL_SHORT_CODE_REGEX, " ")
+            }
+            if (buildingNum != null) {
+                stripped = stripped.replace(Regex("(?<![\\d])$buildingNum(?:-\\d{4})?(?![\\d])"), " ")
+            }
+            stripped = stripped
+                .replace(ADDRESS_NOISE_WORDS, " ")
+                .replace(Regex("[,،]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            val commaParts = normalizedDigits.split(',', '،')
+                .map { it.replace(ADDRESS_NOISE_WORDS, " ").replace(Regex("\\b\\d{3,5}\\b"), " ").trim() }
+                .filter { it.length >= 2 }
+            val districtTail = if (commaParts.size >= 2) {
+                commaParts.takeLast(2).joinToString(" ")
+            } else {
+                null
+            }
+
+            return DecomposedSaudiAddress(
+                shortAddressCode = shortCode,
+                postalCode = postalCode,
+                buildingNumber = buildingNum,
+                strippedResidentialQuery = stripped.ifBlank { normalizedDigits },
+                districtOrCityTail = districtTail
+            )
+        }
         internal fun normalizeSaudiPhonetics(text: String): String {
             return text
                 .replace("roshin", "roshn")

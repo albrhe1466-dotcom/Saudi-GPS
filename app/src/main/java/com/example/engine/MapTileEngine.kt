@@ -90,13 +90,24 @@ object OsmEnglishStreetTileProvider : MapTileProvider {
 object EsriSatelliteTileProvider : MapTileProvider {
     override val id = "esri_satellite"
     override val attribution = "Satellite Imagery © Esri, Maxar, Earthstar Geographics"
-    override val maxZoom = 19
+    override val maxZoom = 18
     override val isOpaque = true
+
+    // Esri World Imagery Clarity delivers sharper, unblurred Maxar imagery across Saudi Arabia
+    // with automatic World_Imagery + EOX Sentinel-2 cloudless failovers if any tile is missing.
     override fun tileUrl(z: Int, x: Int, y: Int): String =
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+        "https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
 
     override fun fallbackTileUrl(z: Int, x: Int, y: Int): String =
-        "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+
+    override fun fallbackTileUrls(z: Int, x: Int, y: Int): List<String> = buildList {
+        add("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x")
+        add("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x")
+        if (z <= 13) {
+            add("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2021_3857/default/GoogleMapsCompatible/$z/$y/$x.jpg")
+        }
+    }
 }
 
 /**
@@ -162,33 +173,35 @@ class TileCacheManager(context: Context) {
     private val bundledSaudiPack = OfflineSaudiTilePackReader(appContext)
 
     private val dispatcher = Dispatcher().apply {
-        maxRequests = 14
-        maxRequestsPerHost = 6
+        maxRequests = 24
+        maxRequestsPerHost = 10
     }
 
     private val client = OkHttpClient.Builder()
         .dispatcher(dispatcher)
-        .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "SaudiGPS/6.0.0 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
-                .header("Accept", "image/png,image/webp,image/jpeg,image/*;q=0.9,*/*;q=0.5")
+                .header("User-Agent", "SaudiGPS/6.5.5 (Android; https://github.com/albrhe1466-dotcom/Saudi-GPS)")
+                .header("Accept", "image/jpeg,image/png,image/webp,image/*;q=0.9,*/*;q=0.5")
                 .build()
             chain.proceed(req)
         }
         .build()
 
-    // 96 MB RAM cache for instant crisp HD satellite (ARGB_8888) and street tiles (RGB_565)
-    private val memoryCache = object : LruCache<String, Bitmap>(96 * 1024) {
+    // 128 MB RAM cache for instant crisp unblurred HD satellite (ARGB_8888) and street tiles (RGB_565)
+    private val memoryCache = object : LruCache<String, Bitmap>(128 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val failedRecent = ConcurrentHashMap<String, Long>()
+    private val unavailableHighZoomTiles = ConcurrentHashMap<String, Long>()
     private val warmedBackdropCells = ConcurrentHashMap.newKeySet<String>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(5))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(8))
 
     private val _tileLoadedEvents = MutableSharedFlow<String>(extraBufferCapacity = 256)
     val tileLoadedEvents: SharedFlow<String> = _tileLoadedEvents.asSharedFlow()
@@ -388,19 +401,32 @@ class TileCacheManager(context: Context) {
     ) {
         val key = tileKey(provider.id, z, x, y)
         if (memoryCache.get(key) != null) return
-        if (allowNetwork && inFlight.size >= 24) return
+
+        // If Esri/satellite had no imagery at this high zoom ("Map data not available yet"),
+        // immediately request the crisp z-1 parent tile instead of retrying a placeholder tile!
+        val unavailAt = unavailableHighZoomTiles[key]
+        if (unavailAt != null && System.currentTimeMillis() - unavailAt < 600_000L) {
+            if (allowNetwork && z > 6) {
+                enqueueFetch(provider, z - 1, x shr 1, y shr 1, allowNetwork = true)
+            }
+            return
+        }
+
+        if (allowNetwork && inFlight.size >= 42) return
         if (inFlight.putIfAbsent(key, true) != null) return
 
         val lastFail = failedRecent[key]
-        if (lastFail != null && System.currentTimeMillis() - lastFail < 4_000L && allowNetwork) {
+        if (lastFail != null && System.currentTimeMillis() - lastFail < 3_500L && allowNetwork) {
             inFlight.remove(key)
             return
         }
 
         scope.launch {
             try {
+                val isSatellite = provider.id == EsriSatelliteTileProvider.id
                 val decodeOpts = BitmapFactory.Options().apply {
-                    inPreferredConfig = if (!provider.isOpaque || provider.id == EsriSatelliteTileProvider.id) {
+                    inScaled = false
+                    inPreferredConfig = if (!provider.isOpaque || isSatellite) {
                         Bitmap.Config.ARGB_8888
                     } else {
                         Bitmap.Config.RGB_565
@@ -410,9 +436,15 @@ class TileCacheManager(context: Context) {
                 if (diskFile.exists() && diskFile.length() > 100L) {
                     val bmp = BitmapFactory.decodeFile(diskFile.absolutePath, decodeOpts)
                     if (bmp != null) {
-                        memoryCache.put(key, bmp)
-                        notifyTileLoaded(key)
-                        return@launch
+                        if (isSatellite && isUnavailablePlaceholderTile(bmp, diskFile.length().toInt())) {
+                            // Purge stale cached "Map data not available yet" placeholder tile from older app versions!
+                            runCatching { diskFile.delete() }
+                            bmp.recycle()
+                        } else {
+                            memoryCache.put(key, bmp)
+                            notifyTileLoaded(key)
+                            return@launch
+                        }
                     }
                 }
                 if (!allowNetwork) {
@@ -428,21 +460,27 @@ class TileCacheManager(context: Context) {
                 val candidateUrls = listOf(provider.tileUrl(z, x, y)) + provider.fallbackTileUrls(z, x, y)
                 var loadedBmp: Bitmap? = null
                 var loadedBytes: ByteArray? = null
+                var sawPlaceholder = false
                 for ((idx, url) in candidateUrls.withIndex()) {
                     val fetched = runCatching { downloadBytes(url) }.getOrNull() ?: continue
                     if (fetched.size <= 300) continue
                     // Skip suspicious tiny error/placeholder PNGs on opaque street providers if a CDN failover remains
-                    if (provider.isOpaque && idx < candidateUrls.lastIndex && fetched.size < 1800) continue
-                    val decoded = BitmapFactory.decodeByteArray(fetched, 0, fetched.size, decodeOpts)
-                    if (decoded != null) {
-                        loadedBmp = decoded
-                        loadedBytes = fetched
-                        break
+                    if (provider.isOpaque && !isSatellite && idx < candidateUrls.lastIndex && fetched.size < 1800) continue
+                    val decoded = BitmapFactory.decodeByteArray(fetched, 0, fetched.size, decodeOpts) ?: continue
+                    // Reject Esri's gray "Map data not available yet" placeholder tile so it NEVER appears on screen!
+                    if (isSatellite && isUnavailablePlaceholderTile(decoded, fetched.size)) {
+                        sawPlaceholder = true
+                        decoded.recycle()
+                        continue
                     }
+                    loadedBmp = decoded
+                    loadedBytes = fetched
+                    break
                 }
                 if (loadedBmp != null && loadedBytes != null) {
                     memoryCache.put(key, loadedBmp)
                     failedRecent.remove(key)
+                    unavailableHighZoomTiles.remove(key)
                     notifyTileLoaded(key)
                     // Write to disk without blocking canvas refresh
                     runCatching {
@@ -450,20 +488,90 @@ class TileCacheManager(context: Context) {
                         FileOutputStream(diskFile).use { it.write(loadedBytes) }
                     }
                 } else {
-                    if (provider.id == OsmStandardStreetTileProvider.id) {
-                        val bundled = bundledSaudiPack.readTile(z, x, y)
-                        if (bundled != null) {
-                            memoryCache.put(key, bundled)
-                            notifyTileLoaded(key)
+                    if (sawPlaceholder) {
+                        unavailableHighZoomTiles[key] = System.currentTimeMillis()
+                        // Immediately warm crisp parent zoom tiles (z-1 and z-2) so high-res ancestor fills seamlessly!
+                        if (z > 6) {
+                            enqueueFetch(provider, z - 1, x shr 1, y shr 1, allowNetwork = true)
                         }
+                        if (z > 7) {
+                            enqueueFetch(provider, z - 2, x shr 2, y shr 2, allowNetwork = true)
+                        }
+                    } else {
+                        if (provider.id == OsmStandardStreetTileProvider.id) {
+                            val bundled = bundledSaudiPack.readTile(z, x, y)
+                            if (bundled != null) {
+                                memoryCache.put(key, bundled)
+                                notifyTileLoaded(key)
+                            }
+                        }
+                        failedRecent[key] = System.currentTimeMillis()
                     }
-                    failedRecent[key] = System.currentTimeMillis()
                 }
             } catch (_: Exception) {
                 failedRecent[key] = System.currentTimeMillis()
             } finally {
                 inFlight.remove(key)
             }
+        }
+    }
+
+    companion object {
+        /**
+         * Detects Esri ArcGIS "Map data not available yet" placeholder tiles (returned with HTTP 200
+         * as a flat neutral-gray PNG/JPG watermark instead of HTTP 404 at unsupported high zoom levels).
+         * Samples a deterministic 12x12 pixel grid (< 0.05ms):
+         * - Real Saudi satellite imagery (desert sand, roads, roofs, sea, greenery) has warm/cool chroma
+         *   or wide luminance variation.
+         * - Esri's unavailable placeholder has >= 72% flat neutral-gray background (`#BEBDBE`..`#EBEBEB`,
+         *   `max(R,G,B)-min(R,G,B) <= 9`) and < 3% chromatic pixels.
+         */
+        internal fun isUnavailablePlaceholderTile(bitmap: Bitmap, rawByteSize: Int = -1): Boolean {
+            if (rawByteSize in 1..450) return true
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w < 16 || h < 16) return true
+
+            val grid = 12
+            var totalSamples = 0
+            var flatGraySamples = 0
+            var chromaticSamples = 0
+            var minLuma = 255
+            var maxLuma = 0
+
+            for (gy in 0 until grid) {
+                val py = ((gy + 0.5) * h / grid).toInt().coerceIn(0, h - 1)
+                for (gx in 0 until grid) {
+                    val px = ((gx + 0.5) * w / grid).toInt().coerceIn(0, w - 1)
+                    val color = bitmap.getPixel(px, py)
+                    val r = (color shr 16) and 0xFF
+                    val g = (color shr 8) and 0xFF
+                    val b = color and 0xFF
+                    val maxC = maxOf(r, g, b)
+                    val minC = minOf(r, g, b)
+                    val chroma = maxC - minC
+                    val luma = (r * 30 + g * 59 + b * 11) / 100
+                    if (luma < minLuma) minLuma = luma
+                    if (luma > maxLuma) maxLuma = luma
+
+                    if (chroma <= 9 && luma in 188..242) {
+                        flatGraySamples++
+                    }
+                    if (chroma > 15) {
+                        chromaticSamples++
+                    }
+                    totalSamples++
+                }
+            }
+            if (totalSamples == 0) return true
+            val grayRatio = flatGraySamples.toFloat() / totalSamples.toFloat()
+            val chromaRatio = chromaticSamples.toFloat() / totalSamples.toFloat()
+
+            // Classic Esri "Map data not available yet" tile: uniform light-gray canvas + gray text, zero color
+            if (grayRatio >= 0.72f && chromaRatio < 0.03f) return true
+            // Solid single-color blank error tile (e.g. completely white/gray/black CDN error image)
+            if ((maxLuma - minLuma) <= 4 && chromaRatio == 0f) return true
+            return false
         }
     }
 

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.saudigps.krmxqv"
     minSdk = 24
     targetSdk = 37
-    versionCode = 24
-    versionName = "6.4.1"
+    versionCode = 25
+    versionName = "6.5.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

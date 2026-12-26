@@ -1,8 +1,8 @@
 {
-  "versionCode": 24,
-  "versionName": "6.4.1",
+  "versionCode": 25,
+  "versionName": "6.5.5",
   "downloadUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/",
   "apkUrl": "https://albrhe1466-dotcom.github.io/Saudi-GPS/saudi-gps.apk",
-  "notesAr": "تحديث جديد v6.4.1 — حدّث التطبيق الآن! تمت إضافة أيقونة رجل أعمال الطرق المرسومة (بدون إيموجي)، وزر تجريبي ثالث لصوت أعمال الطرق في الإعدادات، وإظهار دبابيس جميع الكاميرات والرادارات وأعمال الطرق الحقيقية على كامل المسار فور بدء الملاحة بدون أصوات عند البدء.",
-  "notesEn": "New Saudi GPS v6.4.1 — Please update now! Added our custom vector stick-man roadwork icon (zero emojis), a 3rd Construction chime demo button in Settings, and instant silent full-route pins for all real cameras, radars, and construction zones as soon as navigation starts."
+  "notesAr": "تحديث جديد v6.5.5 — القمر الصناعي عالي الدقة أصبح الطبقة الافتراضية دون رسالة عدم توفر البيانات، تحريك فوري وسلس للخريطة ثلاثية الأبعاد أثناء سحب الإصبع، تثبيت دقيق للسهم على الطرق وإعادة توجيه فورية للأمام عند المنعطف الخاطئ، قاعدة بيانات شاملة لرادارات السرعة وكاميرات الحزام والجوال والمخالفات بأيقونات مميزة، إزالة الزحام الأصفر الوهمي وزر خرائط جوجل، تحسين البحث عن عناوين المنازل السعودية، وحماية كاملة لمواقعك ومساراتك المحفوظة عند التحديث.",
+  "notesEn": "New Saudi GPS v6.5.5 — Crisp HD Satellite Mode is now the default layer with zero 'Map data not available yet' errors, real-time 3D panning while dragging, strict road-snapped navigation arrow & instant forward dynamic re-routing, expanded Saudi radar database with distinct labeled icons (Speed, Seatbelt & Phone, Reckless/Violation, Red-Light), eliminated false yellow traffic alerts, removed Google Maps offload buttons, upgraded Saudi home/residential address search, and automatic triple-layer backup preserving all saved locations & routes across updates."
 }

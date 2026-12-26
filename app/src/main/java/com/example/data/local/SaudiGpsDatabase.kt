@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.*
 import kotlinx.coroutines.flow.Flow
 
@@ -49,6 +51,77 @@ data class SavedPlaceEntity(
                 nationalAddressCode = place.nationalAddressCode,
                 tag = tag
             )
+    }
+}
+
+@Entity(tableName = "saved_routes")
+data class SavedRouteEntity(
+    @PrimaryKey val id: String,
+    val titleEn: String,
+    val titleAr: String,
+    val originName: String,
+    val originLat: Double,
+    val originLon: Double,
+    val destinationId: String,
+    val destinationNameEn: String,
+    val destinationNameAr: String,
+    val destinationSubtitleEn: String,
+    val destinationSubtitleAr: String,
+    val destinationRegionEn: String,
+    val destinationRegionAr: String,
+    val destinationLat: Double,
+    val destinationLon: Double,
+    val transportModeName: String = TransportMode.DRIVING.name,
+    val preferenceName: String = RoutePreference.FASTEST.name,
+    val totalDistanceMeters: Double = 0.0,
+    val totalDurationSeconds: Double = 0.0,
+    val savedAtMillis: Long = System.currentTimeMillis()
+) {
+    fun toDestinationPlace(): SaudiPlace = SaudiPlace(
+        id = destinationId,
+        nameEn = destinationNameEn,
+        nameAr = destinationNameAr,
+        subtitleEn = destinationSubtitleEn,
+        subtitleAr = destinationSubtitleAr,
+        regionEn = destinationRegionEn,
+        regionAr = destinationRegionAr,
+        category = PlaceCategory.DISTRICT,
+        location = GeoPoint(destinationLat, destinationLon)
+    )
+
+    fun transportMode(): TransportMode =
+        runCatching { TransportMode.valueOf(transportModeName) }.getOrDefault(TransportMode.DRIVING)
+
+    fun routePreference(): RoutePreference =
+        runCatching { RoutePreference.valueOf(preferenceName) }.getOrDefault(RoutePreference.FASTEST)
+
+    companion object {
+        fun fromNavigationRoute(route: NavigationRoute): SavedRouteEntity {
+            val origin = route.geometry.firstOrNull() ?: route.destination.location
+            val stableId = "sroute_${route.destination.id}_${route.transportMode.id}"
+            return SavedRouteEntity(
+                id = stableId,
+                titleEn = "${route.originName} -> ${route.destination.nameEn}",
+                titleAr = "${route.originName} ← ${route.destination.nameAr}",
+                originName = route.originName,
+                originLat = origin.latitude,
+                originLon = origin.longitude,
+                destinationId = route.destination.id,
+                destinationNameEn = route.destination.nameEn,
+                destinationNameAr = route.destination.nameAr,
+                destinationSubtitleEn = route.destination.subtitleEn,
+                destinationSubtitleAr = route.destination.subtitleAr,
+                destinationRegionEn = route.destination.regionEn,
+                destinationRegionAr = route.destination.regionAr,
+                destinationLat = route.destination.location.latitude,
+                destinationLon = route.destination.location.longitude,
+                transportModeName = route.transportMode.name,
+                preferenceName = route.preference.name,
+                totalDistanceMeters = route.totalDistanceMeters,
+                totalDurationSeconds = route.totalDurationSeconds,
+                savedAtMillis = System.currentTimeMillis()
+            )
+        }
     }
 }
 
@@ -148,14 +221,38 @@ interface SavedPlaceDao {
     @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
     fun observeAll(): Flow<List<SavedPlaceEntity>>
 
+    @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
+    suspend fun getAllSnapshot(): List<SavedPlaceEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(place: SavedPlaceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(places: List<SavedPlaceEntity>)
 
     @Query("DELETE FROM saved_places WHERE id = :id")
     suspend fun deleteById(id: String)
 
     @Query("UPDATE saved_places SET nameEn = :newName, nameAr = :newName WHERE id = :id")
     suspend fun renameById(id: String, newName: String)
+}
+
+@Dao
+interface SavedRouteDao {
+    @Query("SELECT * FROM saved_routes ORDER BY savedAtMillis DESC")
+    fun observeAll(): Flow<List<SavedRouteEntity>>
+
+    @Query("SELECT * FROM saved_routes ORDER BY savedAtMillis DESC")
+    suspend fun getAllSnapshot(): List<SavedRouteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(route: SavedRouteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(routes: List<SavedRouteEntity>)
+
+    @Query("DELETE FROM saved_routes WHERE id = :id")
+    suspend fun deleteById(id: String)
 }
 
 @Dao
@@ -212,16 +309,18 @@ interface CachedPlaceDao {
 @Database(
     entities = [
         SavedPlaceEntity::class,
+        SavedRouteEntity::class,
         OfflineRegionEntity::class,
         CommunityReportEntity::class,
         RecentSearchEntity::class,
         CachedPlaceEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SaudiGpsDatabase : RoomDatabase() {
     abstract fun savedPlaceDao(): SavedPlaceDao
+    abstract fun savedRouteDao(): SavedRouteDao
     abstract fun offlineRegionDao(): OfflineRegionDao
     abstract fun communityReportDao(): CommunityReportDao
     abstract fun recentSearchDao(): RecentSearchDao
@@ -233,6 +332,69 @@ abstract class SaudiGpsDatabase : RoomDatabase() {
 
         @Volatile
         private var INSTANCE_DB_PATH: String? = null
+
+        /**
+         * Lossless v1 -> v2 migration: adds `cached_places` without ever touching `saved_places`!
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_places` (
+                        `id` TEXT NOT NULL,
+                        `nameEn` TEXT NOT NULL,
+                        `nameAr` TEXT NOT NULL,
+                        `subtitleEn` TEXT NOT NULL,
+                        `subtitleAr` TEXT NOT NULL,
+                        `regionEn` TEXT NOT NULL,
+                        `regionAr` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `latitude` REAL NOT NULL,
+                        `longitude` REAL NOT NULL,
+                        `nationalAddressCode` TEXT,
+                        `cachedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        /**
+         * Lossless v2 -> v3 migration: adds durable `saved_routes` table while preserving 100% of
+         * user's saved places (Home, Work, Hometown, Friends' locations, Favorites) across updates!
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_routes` (
+                        `id` TEXT NOT NULL,
+                        `titleEn` TEXT NOT NULL,
+                        `titleAr` TEXT NOT NULL,
+                        `originName` TEXT NOT NULL,
+                        `originLat` REAL NOT NULL,
+                        `originLon` REAL NOT NULL,
+                        `destinationId` TEXT NOT NULL,
+                        `destinationNameEn` TEXT NOT NULL,
+                        `destinationNameAr` TEXT NOT NULL,
+                        `destinationSubtitleEn` TEXT NOT NULL,
+                        `destinationSubtitleAr` TEXT NOT NULL,
+                        `destinationRegionEn` TEXT NOT NULL,
+                        `destinationRegionAr` TEXT NOT NULL,
+                        `destinationLat` REAL NOT NULL,
+                        `destinationLon` REAL NOT NULL,
+                        `transportModeName` TEXT NOT NULL,
+                        `preferenceName` TEXT NOT NULL,
+                        `totalDistanceMeters` REAL NOT NULL,
+                        `totalDurationSeconds` REAL NOT NULL,
+                        `savedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: android.content.Context): SaudiGpsDatabase {
             val appCtx = context.applicationContext
@@ -256,10 +418,15 @@ abstract class SaudiGpsDatabase : RoomDatabase() {
                             "saudi_gps_offline.db"
                         )
                     }
-                    builder.fallbackToDestructiveMigration(dropAllTables = true).build().also {
-                        INSTANCE = it
-                        INSTANCE_DB_PATH = targetPath
-                    }
+                    // NEVER call fallbackToDestructiveMigration(dropAllTables = true)!
+                    // Explicit lossless migrations guarantee saved locations & routes survive every update.
+                    builder
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                        .build()
+                        .also {
+                            INSTANCE = it
+                            INSTANCE_DB_PATH = targetPath
+                        }
                 }
             }
         }

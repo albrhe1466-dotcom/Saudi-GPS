@@ -34,12 +34,28 @@ object OfflineRouteCache {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun init(context: Context) {
-        val file = File(context.applicationContext.filesDir, CACHE_FILE_NAME)
+        val dir = context.applicationContext.filesDir
+        val file = File(dir, CACHE_FILE_NAME)
         synchronized(lock) {
             cacheFile = file
         }
         ioScope.launch {
             loadFromDisk(file)
+            // Migrate any legacy offline_route_cache*.json files from earlier app versions without losing saved routes!
+            val legacyFiles = dir.listFiles { _, name ->
+                name.startsWith("offline_route_cache") && name.endsWith(".json") && name != CACHE_FILE_NAME
+            }.orEmpty()
+            var migratedAny = false
+            for (legacy in legacyFiles) {
+                val beforeSize = synchronized(lock) { cachedRoutes.size }
+                loadFromDisk(legacy, appendOnly = true)
+                val afterSize = synchronized(lock) { cachedRoutes.size }
+                if (afterSize > beforeSize) migratedAny = true
+            }
+            if (migratedAny) {
+                val snap = synchronized(lock) { cachedRoutes.toList() }
+                persistToDisk(file, snap)
+            }
         }
     }
 
@@ -132,7 +148,8 @@ object OfflineRouteCache {
         destination: SaudiPlace,
         options: RouteOptions,
         activeRouteHint: NavigationRoute? = null,
-        driverHeadingDeg: Float? = null
+        driverHeadingDeg: Float? = null,
+        avoidPoint: GeoPoint? = null
     ): List<NavigationRoute>? {
         val candidates = mutableListOf<NavigationRoute>()
         if (activeRouteHint != null &&
@@ -140,7 +157,11 @@ object OfflineRouteCache {
             (activeRouteHint.source == RouteSource.ONLINE_OSRM || activeRouteHint.source == RouteSource.CACHED_ROUTE) &&
             GeoMath.distanceMeters(activeRouteHint.destination.location, destination.location) <= 120.0
         ) {
-            candidates.add(activeRouteHint)
+            // If avoiding a blocked road on the active route, do not force the driver straight back into it!
+            val passesBlocked = avoidPoint != null && (GeoMath.snapToPolyline(avoidPoint, activeRouteHint.geometry)?.distanceMeters ?: Double.MAX_VALUE) < 35.0
+            if (!passesBlocked) {
+                candidates.add(activeRouteHint)
+            }
         }
 
         synchronized(lock) {
@@ -150,7 +171,10 @@ object OfflineRouteCache {
                     !(options.transportMode == TransportMode.DRIVING && route.transportMode == TransportMode.BUS)
                 ) continue
                 if (GeoMath.distanceMeters(route.destination.location, destination.location) <= 90.0) {
-                    candidates.add(route)
+                    val passesBlocked = avoidPoint != null && (GeoMath.snapToPolyline(avoidPoint, route.geometry)?.distanceMeters ?: Double.MAX_VALUE) < 35.0
+                    if (!passesBlocked) {
+                        candidates.add(route)
+                    }
                 }
             }
         }
@@ -181,8 +205,16 @@ object OfflineRouteCache {
         val geom = candidate.geometry
         if (geom.size < 2) return null
 
-        val snap = GeoMath.snapToPolyline(origin, geom) ?: return null
+        val snap = GeoMath.snapToPolylineHeadingAware(origin, geom, driverHeadingDeg) ?: return null
         if (snap.distanceMeters > 2_500.0) return null
+
+        // If the driver is moving opposite to the cached corridor on that same road, do NOT point them backwards!
+        if (snap.distanceMeters <= 38.0 && driverHeadingDeg != null && driverHeadingDeg.isFinite() && snap.segmentIndex < geom.lastIndex) {
+            val segBearing = GeoMath.bearingDegrees(geom[snap.segmentIndex], geom[snap.segmentIndex + 1])
+            if (abs(GeoMath.normalizeAngleDiff(segBearing, driverHeadingDeg)) > 115f) {
+                return null
+            }
+        }
 
         val tailGeometry: MutableList<GeoPoint>
         val newSteps = mutableListOf<RouteStep>()
@@ -417,7 +449,7 @@ object OfflineRouteCache {
         }
     }
 
-    private fun loadFromDisk(file: File) {
+    private fun loadFromDisk(file: File, appendOnly: Boolean = false) {
         if (!file.exists() || file.length() <= 2L) return
         runCatching {
             val arr = JSONArray(file.readText())
@@ -483,8 +515,18 @@ object OfflineRouteCache {
             }
             if (loaded.isNotEmpty()) {
                 synchronized(lock) {
-                    cachedRoutes.clear()
-                    loaded.take(MAX_CACHED_ROUTES).forEach { cachedRoutes.addLast(it) }
+                    if (!appendOnly) {
+                        cachedRoutes.clear()
+                    }
+                    for (r in loaded) {
+                        if (cachedRoutes.size >= MAX_CACHED_ROUTES) break
+                        val alreadyHas = cachedRoutes.any { existing ->
+                            existing.transportMode == r.transportMode &&
+                                GeoMath.distanceMeters(existing.destination.location, r.destination.location) < 60.0 &&
+                                GeoMath.distanceMeters(existing.geometry.first(), r.geometry.first()) < 60.0
+                        }
+                        if (!alreadyHas) cachedRoutes.addLast(r)
+                    }
                 }
             }
         }

@@ -209,7 +209,8 @@ data class RouteBoundAlert(
     val titleAr: String,
     val titleEn: String,
     val subtitleAr: String,
-    val subtitleEn: String
+    val subtitleEn: String,
+    val cameraKind: SpeedCameraKind? = null
 ) {
     fun toProximityAlert(): ProximityRoadAlert = ProximityRoadAlert(
         id = id,
@@ -219,7 +220,8 @@ data class RouteBoundAlert(
         titleEn = titleEn,
         subtitleAr = subtitleAr,
         subtitleEn = subtitleEn,
-        location = snappedLocation
+        location = snappedLocation,
+        cameraKind = cameraKind
     )
 }
 
@@ -292,9 +294,36 @@ enum class HazardType(
     LANE_CLOSURE("lane_closure", "Lane closure", "إغلاق مسار", 360)
 }
 
-enum class SpeedCameraKind {
-    SPEED_RADAR,
-    TRAFFIC_SIGNAL_CAMERA
+enum class SpeedCameraKind(
+    val labelEn: String,
+    val labelAr: String,
+    val shortBadgeEn: String,
+    val shortBadgeAr: String
+) {
+    SPEED_RADAR(
+        labelEn = "Speed Radar",
+        labelAr = "رادار سرعة",
+        shortBadgeEn = "SPEED",
+        shortBadgeAr = "سرعة"
+    ),
+    SEATBELT_PHONE_CAMERA(
+        labelEn = "Seatbelt & Phone Cam",
+        labelAr = "كاميرا حزام وجوال",
+        shortBadgeEn = "BELT/PHONE",
+        shortBadgeAr = "حزام/جوال"
+    ),
+    RECKLESS_VIOLATION_CAMERA(
+        labelEn = "Traffic Violation Cam",
+        labelAr = "كاميرا مخالفات وتهور",
+        shortBadgeEn = "VIOLATION",
+        shortBadgeAr = "مخالفات"
+    ),
+    TRAFFIC_SIGNAL_CAMERA(
+        labelEn = "Red-Light Camera",
+        labelAr = "كاميرا إشارة مرورية",
+        shortBadgeEn = "SIGNAL",
+        shortBadgeAr = "إشارة"
+    )
 }
 
 data class SaudiSpeedCamera(
@@ -315,7 +344,8 @@ data class ProximityRoadAlert(
     val titleEn: String,
     val subtitleAr: String,
     val subtitleEn: String,
-    val location: GeoPoint
+    val location: GeoPoint,
+    val cameraKind: SpeedCameraKind? = null
 )
 
 data class CommunityReport(
@@ -443,6 +473,7 @@ data class AppSettings(
     val mapMatchingEnabled: Boolean = true,
     val forceOfflineMode: Boolean = false,
     val realisticModeEnabled: Boolean = false,
+    val defaultMapLayer: MapLayer = MapLayer.SATELLITE,
     val defaultRoutePreference: RoutePreference = RoutePreference.FASTEST,
     val selectedVoiceId: String = "",
     val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.GOOGLE_ARABIC_MALE

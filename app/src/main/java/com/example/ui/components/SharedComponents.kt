@@ -158,6 +158,103 @@ val ConstructionWorkerStickManIcon: ImageVector by lazy {
     }.build()
 }
 
+/**
+ * Custom vector icon for Saudi Seatbelt & Mobile Phone enforcement cameras
+ * (diagonal seatbelt strap + handheld smartphone silhouette — zero emojis!).
+ */
+val SeatbeltPhoneCameraIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SeatbeltPhoneCamera",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Diagonal seatbelt sash across driver torso
+        path(fill = SolidColor(Color.White)) {
+            moveTo(4.2f, 4.0f)
+            lineTo(7.4f, 4.0f)
+            lineTo(15.4f, 19.5f)
+            lineTo(12.2f, 19.5f)
+            close()
+        }
+        // Seatbelt buckle square
+        path(fill = SolidColor(Color.White)) {
+            moveTo(5.2f, 15.0f)
+            lineTo(9.8f, 15.0f)
+            lineTo(9.8f, 19.2f)
+            lineTo(5.2f, 19.2f)
+            close()
+        }
+        // Compact smartphone silhouette on upper-right side
+        path(fill = SolidColor(Color.White)) {
+            moveTo(14.5f, 3.8f)
+            lineTo(19.8f, 3.8f)
+            lineTo(19.8f, 13.6f)
+            lineTo(14.5f, 13.6f)
+            close()
+        }
+        path(fill = SolidColor(Color(0xFF6A1B9A))) {
+            moveTo(15.6f, 5.2f)
+            lineTo(18.7f, 5.2f)
+            lineTo(18.7f, 11.4f)
+            lineTo(15.6f, 11.4f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Custom vector icon for Saudi Reckless Driving / Lane-Violation enforcement cameras
+ * (warning diamond + exclamation shield — zero emojis!).
+ */
+val RecklessViolationCameraIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RecklessViolationCamera",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Bold warning triangle
+        path(fill = SolidColor(Color.White)) {
+            moveTo(12.0f, 3.0f)
+            lineTo(21.5f, 19.8f)
+            lineTo(2.5f, 19.8f)
+            close()
+        }
+        // Inner exclamation bar + dot
+        path(fill = SolidColor(Color(0xFFC2185B))) {
+            moveTo(11.0f, 8.6f)
+            lineTo(13.0f, 8.6f)
+            lineTo(12.7f, 14.3f)
+            lineTo(11.3f, 14.3f)
+            close()
+        }
+        path(fill = SolidColor(Color(0xFFC2185B))) {
+            moveTo(11.0f, 15.8f)
+            lineTo(13.0f, 15.8f)
+            lineTo(13.0f, 17.8f)
+            lineTo(11.0f, 17.8f)
+            close()
+        }
+    }.build()
+}
+
+fun iconForCameraKind(kind: SpeedCameraKind): ImageVector = when (kind) {
+    SpeedCameraKind.SPEED_RADAR -> Icons.Default.Radar
+    SpeedCameraKind.SEATBELT_PHONE_CAMERA -> SeatbeltPhoneCameraIcon
+    SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> RecklessViolationCameraIcon
+    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Icons.Default.Traffic
+}
+
+fun colorForCameraKind(kind: SpeedCameraKind): Color = when (kind) {
+    SpeedCameraKind.SPEED_RADAR -> Color(0xFFE66800)             // Vivid Orange — Speeding Radar
+    SpeedCameraKind.SEATBELT_PHONE_CAMERA -> Color(0xFF6A1B9A)   // Royal Purple — Seatbelt & Phone
+    SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> Color(0xFFC2185B) // Deep Magenta — Reckless / Violation
+    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Color(0xFFD32F2F)   // Signal Crimson — Red-Light
+}
+
 fun iconForHazard(type: HazardType): ImageVector = when (type) {
     HazardType.SPEED_CAMERA -> Icons.Default.Radar
     HazardType.CRASH -> Icons.Default.CarCrash

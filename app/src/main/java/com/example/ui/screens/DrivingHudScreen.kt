@@ -31,10 +31,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.TileCacheManager
-import com.example.engine.openInGoogleMapsNavigation
 import com.example.model.*
 import com.example.ui.components.CommunityReportSheet
+import com.example.ui.components.colorForCameraKind
 import com.example.ui.components.colorForHazard
+import com.example.ui.components.iconForCameraKind
 import com.example.ui.components.iconForHazard
 import com.example.ui.components.iconForManeuver
 import com.example.ui.map.SaudiInteractiveMap
@@ -371,20 +372,25 @@ fun InlineDrivingHud(
                 exit = slideOutVertically(tween(180)) { -it } + scaleOut(targetScale = 0.90f, animationSpec = tween(160)) + fadeOut(tween(160))
             ) {
                 session.activeRoadAlert?.let { alert ->
-                    val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
-                        (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+                    val camKind: SpeedCameraKind? = if (alert.type == HazardType.SPEED_CAMERA) {
+                        alert.cameraKind ?: when {
+                            alert.titleEn.contains("Seatbelt", ignoreCase = true) || alert.titleAr.contains("حزام") -> SpeedCameraKind.SEATBELT_PHONE_CAMERA
+                            alert.titleEn.contains("Reckless", ignoreCase = true) || alert.titleEn.contains("Violation", ignoreCase = true) || alert.titleAr.contains("مخالفات") -> SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+                            alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة") -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                            else -> SpeedCameraKind.SPEED_RADAR
+                        }
+                    } else null
                     val isConstruction = alert.type == HazardType.CONSTRUCTION
                     val badgeColor = when {
-                        isSignalCam -> Color(0xFFD32F2F)
-                        alert.type == HazardType.SPEED_CAMERA -> Color(0xFFE66800)
+                        camKind != null -> colorForCameraKind(camKind)
                         isConstruction -> Color(0xFFF5A623)
                         alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color(0xFFC93B2B)
                         else -> colorForHazard(alert.type)
                     }
                     val iconTint = if (isConstruction) Color(0xFF1A1A1A) else NavWhite
+                    val alertIcon = if (camKind != null) iconForCameraKind(camKind) else iconForHazard(alert.type)
                     val shortTitle = when {
-                        isSignalCam -> if (isAr) "كاميرا إشارة" else "Red-Light Cam"
-                        alert.type == HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+                        camKind != null -> if (isAr) camKind.labelAr else camKind.labelEn
                         alert.type == HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
                         alert.type == HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
                         alert.type == HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
@@ -415,8 +421,8 @@ fun InlineDrivingHud(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = iconForHazard(alert.type),
-                                            contentDescription = alert.type.labelEn,
+                                            imageVector = alertIcon,
+                                            contentDescription = shortTitle,
                                             tint = iconTint,
                                             modifier = Modifier.size(21.dp)
                                         )
@@ -907,29 +913,6 @@ fun InlineDrivingHud(
                                         }
                                     }
                                 }
-                            }
-                            val hudContext = LocalContext.current
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    openInGoogleMapsNavigation(
-                                        context = hudContext,
-                                        destination = session.activeRoute.destination,
-                                        mode = session.activeRoute.transportMode
-                                    )
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth().height(42.dp).testTag("hud_pair_google_maps_button")
-                            ) {
-                                Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isAr) "خرائط جوجل (الحوادث والرادارات)" else "Google Maps (Crashes & Radars)",
-                                    color = RoyalEmeraldDeep,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
                             }
                         }
                     }

@@ -459,10 +459,10 @@ object SaudiAtlasData {
             SaudiPlace("cem_al_mualla", "Al-Mu'alla Cemetery", "مقبرة المعلاة", "Al Hajun • Makkah", "الحجون • مكة المكرمة", "Makkah", "مكة المكرمة", PlaceCategory.CEMETERY, GeoPoint(21.4342, 39.8300), aliases = listOf("mualla", "المعلاة", "مقبرة")),
             SaudiPlace("cem_jeddah_faisaliyah", "Al Faisaliyah Cemetery", "مقبرة الفيصلية", "Al Faisaliyah • Jeddah", "حي الفيصلية • جدة", "Makkah", "مكة المكرمة", PlaceCategory.CEMETERY, GeoPoint(21.5594, 39.1765), aliases = listOf("jeddah cemetery", "مقبرة الفيصلية", "مقبرة")),
             SaudiPlace("cem_dammam", "Dammam Cemetery", "مقبرة الدمام", "Al Mazruiyah • Dammam", "الدمام • المنطقة الشرقية", "Eastern Province", "المنطقة الشرقية", PlaceCategory.CEMETERY, GeoPoint(26.4258, 50.1072), aliases = listOf("dammam cemetery", "مقبرة الدمام", "مقبرة"))
-        )
+        ) + SaudiResidentialDirectory.residentialDistricts
 
     val knownSpeedCameras: List<SaudiSpeedCamera>
-        get() = SaudiProvincesGazetteer.knownSpeedCameras
+        get() = SaudiRadarDatabase.allSaudiCameras
 
     /**
      * All interactive custom-vector POI pinpoint categories rendered directly on the map.

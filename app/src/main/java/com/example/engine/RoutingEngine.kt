@@ -32,7 +32,8 @@ interface RoutingProvider {
         options: RouteOptions,
         allowOnline: Boolean,
         activeRouteHint: NavigationRoute? = null,
-        driverHeadingDeg: Float? = null
+        driverHeadingDeg: Float? = null,
+        avoidPoint: GeoPoint? = null
     ): List<NavigationRoute>
 }
 
@@ -56,8 +57,8 @@ class HybridRoutingEngine : RoutingProvider {
         .build()
 
     private val fastRerouteClient = OkHttpClient.Builder()
-        .connectTimeout(2_400, TimeUnit.MILLISECONDS)
-        .readTimeout(2_800, TimeUnit.MILLISECONDS)
+        .connectTimeout(3_600, TimeUnit.MILLISECONDS)
+        .readTimeout(4_800, TimeUnit.MILLISECONDS)
         .build()
 
     override suspend fun calculateRoutes(
@@ -67,7 +68,8 @@ class HybridRoutingEngine : RoutingProvider {
         options: RouteOptions,
         allowOnline: Boolean,
         activeRouteHint: NavigationRoute?,
-        driverHeadingDeg: Float?
+        driverHeadingDeg: Float?,
+        avoidPoint: GeoPoint?
     ): List<NavigationRoute> = withContext(Dispatchers.IO) {
         // 1. Dedicated 6-line Riyadh Metro & Multimodal Saudi Rail Transit Router (with real street-routed walk & bus legs!)
         if (options.transportMode == TransportMode.TRANSIT) {
@@ -84,11 +86,14 @@ class HybridRoutingEngine : RoutingProvider {
             }
         }
 
-        // 3. Online true profile-separated routing (concurrent racing OSRM servers; <= 2.8s cap on live reroutes!)
+        // 3. Online true profile-separated routing:
+        //    Races heading-constrained OSRM + FOSSGIS + Valhalla concurrently (<= 5.2s on live reroutes!)
+        //    so slow mobile links stay on REAL road geometry instead of bailing to synthetic lines,
+        //    and NEVER races unconstrained U-turn URLs against forward-locked requests!
         if (allowOnline) {
             val isReroute = activeRouteHint != null
             val onlineRoutes = if (isReroute) {
-                withTimeoutOrNull(2_800L) {
+                withTimeoutOrNull(5_200L) {
                     runCatching {
                         fetchProfileAwareOnlineRoutes(
                             origin = origin,
@@ -96,7 +101,8 @@ class HybridRoutingEngine : RoutingProvider {
                             destination = destination,
                             options = options,
                             driverHeadingDeg = driverHeadingDeg,
-                            isReroute = true
+                            isReroute = true,
+                            avoidPoint = avoidPoint
                         )
                     }.getOrNull()
                 }
@@ -108,7 +114,8 @@ class HybridRoutingEngine : RoutingProvider {
                         destination = destination,
                         options = options,
                         driverHeadingDeg = driverHeadingDeg,
-                        isReroute = false
+                        isReroute = false,
+                        avoidPoint = avoidPoint
                     )
                 }.getOrNull()
             }
@@ -116,7 +123,7 @@ class HybridRoutingEngine : RoutingProvider {
                 OfflineRouteCache.recordOnlineRoutes(onlineRoutes)
                 onlineRoutes.forEach { LocalStreetGraph.ingestOnlineRoute(it) }
                 LocalStreetGraph.warmAlongRoute(onlineRoutes.first().geometry, isOnline = true)
-                return@withContext sortRoutesForwardFirst(onlineRoutes, driverHeadingDeg)
+                return@withContext sortRoutesForwardFirst(onlineRoutes, driverHeadingDeg, avoidPoint)
             }
         }
 
@@ -126,7 +133,8 @@ class HybridRoutingEngine : RoutingProvider {
             originName = originName,
             destination = destination,
             options = options,
-            driverHeadingDeg = driverHeadingDeg
+            driverHeadingDeg = driverHeadingDeg,
+            avoidPoint = avoidPoint
         )
         if (realStreetOffline != null) {
             return@withContext listOf(calibrateRouteDurationAndTraffic(realStreetOffline))
@@ -139,7 +147,8 @@ class HybridRoutingEngine : RoutingProvider {
             destination = destination,
             options = options,
             activeRouteHint = activeRouteHint,
-            driverHeadingDeg = driverHeadingDeg
+            driverHeadingDeg = driverHeadingDeg,
+            avoidPoint = avoidPoint
         )
         if (!cachedCorridor.isNullOrEmpty()) {
             return@withContext cachedCorridor.map { calibrateRouteDurationAndTraffic(it) }
@@ -161,7 +170,8 @@ class HybridRoutingEngine : RoutingProvider {
         destination: SaudiPlace,
         options: RouteOptions,
         driverHeadingDeg: Float? = null,
-        isReroute: Boolean = false
+        isReroute: Boolean = false,
+        avoidPoint: GeoPoint? = null
     ): List<NavigationRoute> {
         val excludeParams = buildList {
             if (options.avoidTolls && (options.transportMode == TransportMode.DRIVING || options.transportMode == TransportMode.BUS)) {
@@ -180,7 +190,7 @@ class HybridRoutingEngine : RoutingProvider {
         } else {
             ""
         }
-        val baseQuery = "?overview=full&geometries=geojson&steps=true&alternatives=true$annotationsParam$excludeQuery"
+        val baseQuery = "?overview=full&geometries=geojson&steps=true&alternatives=3$annotationsParam$excludeQuery"
 
         val baseUrls = when (options.transportMode) {
             TransportMode.WALKING -> listOf(
@@ -203,72 +213,127 @@ class HybridRoutingEngine : RoutingProvider {
             )
         }
 
-        // Build concurrent candidate URLs (heading-constrained + 1 unconstrained fallback if bearingsParam is active)
-        val raceUrls = buildList {
-            for (u in baseUrls) {
-                if (bearingsParam.isNotEmpty()) {
-                    add(u + bearingsParam)
-                } else {
-                    add(u)
-                }
-            }
-            if (bearingsParam.isNotEmpty() && baseUrls.isNotEmpty()) {
-                add(baseUrls.first())
-            }
+        val httpClient = if (isReroute) fastRerouteClient else client
+
+        // STAGE 1 (Forward-Locked Race — NEVER mixes unconstrained U-turn URLs into the same race!):
+        // Races heading-constrained OSRM + FOSSGIS + Valhalla (with exclude_locations when avoiding a blocked road!)
+        val headingUrls = if (bearingsParam.isNotEmpty()) {
+            baseUrls.map { it + bearingsParam }
+        } else {
+            baseUrls
         }
 
-        val httpClient = if (isReroute) fastRerouteClient else client
-        val racedRoutes = raceOsrmUrls(
-            urls = raceUrls,
+        // If avoiding a specific blocked road point, give Valhalla priority in the concurrent race because
+        // Valhalla natively supports `exclude_locations` + strict heading + high U-turn penalty!
+        val stage1Routes = raceOnlineProviders(
+            osrmUrls = headingUrls,
+            includeValhalla = true,
             httpClient = httpClient,
             origin = origin,
             originName = originName,
             destination = destination,
-            options = options
+            options = options,
+            driverHeadingDeg = driverHeadingDeg,
+            avoidPoint = avoidPoint,
+            requireForward = isReroute && driverHeadingDeg != null
         )
-        if (racedRoutes.isNotEmpty()) return racedRoutes
+        if (stage1Routes.isNotEmpty()) return stage1Routes
 
-        // Fast keyless Valhalla street-accurate fallback (initial routing only so live reroutes stay <= 2.8s!)
-        if (!isReroute) {
-            val valhallaRoutes = runCatching {
-                fetchValhallaOnlineRoute(origin, originName, destination, options, driverHeadingDeg)
-            }.getOrNull()
-            if (!valhallaRoutes.isNullOrEmpty()) return valhallaRoutes
+        // STAGE 2 (Graceful Unconstrained Fallback ONLY when all heading-locked endpoints fail — e.g. dead-end street):
+        if (bearingsParam.isNotEmpty()) {
+            val fallbackRoutes = raceOnlineProviders(
+                osrmUrls = baseUrls,
+                includeValhalla = true,
+                httpClient = httpClient,
+                origin = origin,
+                originName = originName,
+                destination = destination,
+                options = options,
+                driverHeadingDeg = null,
+                avoidPoint = avoidPoint,
+                requireForward = false
+            )
+            if (fallbackRoutes.isNotEmpty()) return fallbackRoutes
         }
 
         return emptyList()
     }
 
-    private suspend fun raceOsrmUrls(
-        urls: List<String>,
+    private suspend fun raceOnlineProviders(
+        osrmUrls: List<String>,
+        includeValhalla: Boolean,
         httpClient: OkHttpClient,
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
-        options: RouteOptions
+        options: RouteOptions,
+        driverHeadingDeg: Float?,
+        avoidPoint: GeoPoint?,
+        requireForward: Boolean
     ): List<NavigationRoute> = coroutineScope {
-        if (urls.isEmpty()) return@coroutineScope emptyList()
+        val totalRacers = osrmUrls.size + if (includeValhalla) 1 else 0
+        if (totalRacers == 0) return@coroutineScope emptyList()
+
         val winner = CompletableDeferred<List<NavigationRoute>>()
-        val remaining = AtomicInteger(urls.size)
-        val jobs = urls.map { url ->
-            async(Dispatchers.IO) {
-                val routes = runCatching {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "SaudiGPS/6.4.1 (Android)")
-                        .build()
-                    httpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use emptyList()
-                        val body = resp.body?.string() ?: return@use emptyList()
-                        parseOsrmJson(body, origin, originName, destination, options)
-                    }
-                }.getOrDefault(emptyList())
-                if (routes.isNotEmpty()) {
-                    winner.complete(routes)
-                } else if (remaining.decrementAndGet() == 0) {
-                    winner.complete(emptyList())
+        val remaining = AtomicInteger(totalRacers)
+        val fallbackBag = java.util.Collections.synchronizedList(mutableListOf<NavigationRoute>())
+
+        fun submitResult(raw: List<NavigationRoute>) {
+            val sorted = sortRoutesForwardFirst(raw, driverHeadingDeg, avoidPoint)
+            if (sorted.isNotEmpty()) {
+                val topIsAcceptable = if (requireForward) {
+                    isRouteForwardAndUnblocked(sorted.first(), driverHeadingDeg, avoidPoint)
+                } else {
+                    true
+                }
+                if (topIsAcceptable) {
+                    winner.complete(sorted)
+                } else {
+                    fallbackBag.addAll(sorted)
                 }
             }
+            if (remaining.decrementAndGet() == 0 && !winner.isCompleted) {
+                val bestFallback = sortRoutesForwardFirst(fallbackBag.toList(), driverHeadingDeg, avoidPoint)
+                winner.complete(bestFallback)
+            }
+        }
+
+        val jobs = mutableListOf<kotlinx.coroutines.Job>()
+        for (url in osrmUrls) {
+            jobs.add(
+                async(Dispatchers.IO) {
+                    val routes = runCatching {
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "SaudiGPS/6.5.5 (Android)")
+                            .build()
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use emptyList()
+                            val body = resp.body?.string() ?: return@use emptyList()
+                            parseOsrmJson(body, origin, originName, destination, options)
+                        }
+                    }.getOrDefault(emptyList())
+                    submitResult(routes)
+                }
+            )
+        }
+        if (includeValhalla) {
+            jobs.add(
+                async(Dispatchers.IO) {
+                    val routes = runCatching {
+                        fetchValhallaOnlineRoute(
+                            origin = origin,
+                            originName = originName,
+                            destination = destination,
+                            options = options,
+                            driverHeadingDeg = driverHeadingDeg,
+                            avoidPoint = avoidPoint,
+                            httpClient = httpClient
+                        )
+                    }.getOrDefault(emptyList())
+                    submitResult(routes)
+                }
+            )
         }
         val best = winner.await()
         jobs.forEach { it.cancel() }
@@ -277,14 +342,17 @@ class HybridRoutingEngine : RoutingProvider {
 
     /**
      * Keyless Valhalla (`valhalla1.openstreetmap.de/route`) street-accurate router with exact
-     * polyline6 decoding, heading constraints for divided roads, and bilingual turn maneuver extraction.
+     * polyline6 decoding, heading constraints for divided roads, blocked-road `exclude_locations`,
+     * and high U-turn avoidance penalties so reroutes go forward smoothly like Google Maps.
      */
     private fun fetchValhallaOnlineRoute(
         origin: GeoPoint,
         originName: String,
         destination: SaudiPlace,
         options: RouteOptions,
-        driverHeadingDeg: Float? = null
+        driverHeadingDeg: Float? = null,
+        avoidPoint: GeoPoint? = null,
+        httpClient: OkHttpClient = client
     ): List<NavigationRoute> {
         val costing = when (options.transportMode) {
             TransportMode.WALKING -> "pedestrian"
@@ -295,47 +363,48 @@ class HybridRoutingEngine : RoutingProvider {
             ((driverHeadingDeg.roundToInt() % 360) + 360) % 360
         } else null
 
-        val attempts = if (headingInt != null) listOf(headingInt, null) else listOf(null)
-        for (h in attempts) {
-            val payload = JSONObject().apply {
-                put("locations", org.json.JSONArray().apply {
-                    val originObj = JSONObject().put("lat", origin.latitude).put("lon", origin.longitude)
-                    if (h != null) {
-                        originObj.put("heading", h).put("heading_tolerance", 45)
-                    }
-                    put(originObj)
-                    put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
+        val payload = JSONObject().apply {
+            put("locations", org.json.JSONArray().apply {
+                val originObj = JSONObject().put("lat", origin.latitude).put("lon", origin.longitude)
+                if (headingInt != null) {
+                    originObj.put("heading", headingInt).put("heading_tolerance", 50)
+                }
+                put(originObj)
+                put(JSONObject().put("lat", destination.location.latitude).put("lon", destination.location.longitude))
+            })
+            if (avoidPoint != null) {
+                put("exclude_locations", org.json.JSONArray().apply {
+                    put(JSONObject().put("lat", avoidPoint.latitude).put("lon", avoidPoint.longitude))
                 })
-                put("costing", costing)
-                put("directions_options", JSONObject().put("units", "kilometers"))
-                if (costing == "auto") {
-                    val autoOpts = JSONObject().apply {
-                        put("maneuver_penalty", 15)
-                        put("uturn_penalty", 200)
-                        put("use_tracks", 0.0)
-                        put("ignore_oneways", false)
-                        put("ignore_restrictions", false)
-                        if (options.avoidHighways) put("use_highways", 0.1)
-                        if (options.avoidTolls) put("use_tolls", 0.0)
-                    }
-                    put("costing_options", JSONObject().put("auto", autoOpts))
-                }
             }
-            val req = Request.Builder()
-                .url("https://valhalla1.openstreetmap.de/route")
-                .header("User-Agent", "SaudiGPS/6.0.9 (Android)")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            val parsed = runCatching {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use emptyList()
-                    val body = resp.body?.string() ?: return@use emptyList()
-                    parseValhallaJson(body, origin, originName, destination, options)
+            put("costing", costing)
+            put("alternates", 2)
+            put("directions_options", JSONObject().put("units", "kilometers"))
+            if (costing == "auto") {
+                val autoOpts = JSONObject().apply {
+                    put("maneuver_penalty", 18)
+                    put("uturn_penalty", 500)
+                    put("use_tracks", 0.0)
+                    put("ignore_oneways", false)
+                    put("ignore_restrictions", false)
+                    if (options.avoidHighways) put("use_highways", 0.1)
+                    if (options.avoidTolls) put("use_tolls", 0.0)
                 }
-            }.getOrDefault(emptyList())
-            if (parsed.isNotEmpty()) return parsed
+                put("costing_options", JSONObject().put("auto", autoOpts))
+            }
         }
-        return emptyList()
+        val req = Request.Builder()
+            .url("https://valhalla1.openstreetmap.de/route")
+            .header("User-Agent", "SaudiGPS/6.5.5 (Android)")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val body = resp.body?.string() ?: return@use emptyList()
+                parseValhallaJson(body, origin, originName, destination, options)
+            }
+        }.getOrDefault(emptyList())
     }
 
     internal fun parseValhallaJson(
@@ -464,23 +533,73 @@ class HybridRoutingEngine : RoutingProvider {
             return "&bearings=$normalized,45;"
         }
 
-        internal fun sortRoutesForwardFirst(
-            routes: List<NavigationRoute>,
-            driverHeadingDeg: Float?
-        ): List<NavigationRoute> {
-            if (routes.size <= 1 || driverHeadingDeg == null || !driverHeadingDeg.isFinite()) return routes
-            return routes.sortedBy { route ->
-                val geom = route.geometry
-                if (geom.size < 2) return@sortedBy 1
+        internal fun isRouteForwardAndUnblocked(
+            route: NavigationRoute,
+            driverHeadingDeg: Float?,
+            avoidPoint: GeoPoint? = null
+        ): Boolean {
+            val geom = route.geometry
+            if (geom.size < 2) return false
+            if (avoidPoint != null) {
+                val snap = GeoMath.snapToPolyline(avoidPoint, geom)
+                if (snap != null && snap.distanceMeters < 35.0) return false
+            }
+            if (driverHeadingDeg != null && driverHeadingDeg.isFinite()) {
                 var target = geom[1]
                 for (i in 1 until geom.size) {
-                    if (GeoMath.distanceMeters(geom[0], geom[i]) >= 60.0) {
+                    if (GeoMath.distanceMeters(geom[0], geom[i]) >= 65.0) {
                         target = geom[i]
                         break
                     }
                 }
-                val diff = abs(GeoMath.normalizeAngleDiff(GeoMath.bearingDegrees(geom[0], target), driverHeadingDeg))
-                if (diff <= 95f) 0 else 1
+                val initDiff = abs(GeoMath.normalizeAngleDiff(GeoMath.bearingDegrees(geom[0], target), driverHeadingDeg))
+                if (initDiff > 102f) return false
+                val firstAction = route.steps.firstOrNull { it.maneuver != ManeuverType.DEPART && it.maneuver != ManeuverType.ARRIVE }
+                if (firstAction?.maneuver == ManeuverType.UTURN &&
+                    (route.steps.firstOrNull()?.distanceMeters ?: 999.0) < 180.0
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        internal fun sortRoutesForwardFirst(
+            routes: List<NavigationRoute>,
+            driverHeadingDeg: Float?,
+            avoidPoint: GeoPoint? = null
+        ): List<NavigationRoute> {
+            if (routes.size <= 1) return routes
+            if ((driverHeadingDeg == null || !driverHeadingDeg.isFinite()) && avoidPoint == null) return routes
+            return routes.sortedBy { route ->
+                val geom = route.geometry
+                if (geom.size < 2) return@sortedBy 10_000.0
+                var penalty = 0.0
+                if (avoidPoint != null) {
+                    val snap = GeoMath.snapToPolyline(avoidPoint, geom)
+                    if (snap != null && snap.distanceMeters < 35.0) {
+                        penalty += 5_000.0
+                    }
+                }
+                if (driverHeadingDeg != null && driverHeadingDeg.isFinite()) {
+                    var target = geom[1]
+                    for (i in 1 until geom.size) {
+                        if (GeoMath.distanceMeters(geom[0], geom[i]) >= 65.0) {
+                            target = geom[i]
+                            break
+                        }
+                    }
+                    val diff = abs(GeoMath.normalizeAngleDiff(GeoMath.bearingDegrees(geom[0], target), driverHeadingDeg))
+                    if (diff > 102f) penalty += 2_000.0 + diff
+                    else if (diff > 70f) penalty += 400.0
+                    val firstAction = route.steps.firstOrNull { it.maneuver != ManeuverType.DEPART && it.maneuver != ManeuverType.ARRIVE }
+                    if (firstAction?.maneuver == ManeuverType.UTURN &&
+                        (route.steps.firstOrNull()?.distanceMeters ?: 999.0) < 220.0
+                    ) {
+                        penalty += 1_500.0
+                    }
+                }
+                penalty + route.totalDurationSeconds * 0.05
             }
         }
 

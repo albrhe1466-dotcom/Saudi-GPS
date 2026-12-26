@@ -439,6 +439,7 @@ fun SaudiGpsRootApp(
                                 onToggleVoiceMute = viewModel::toggleNavigationVoiceMute,
                                 onPreviewStep = viewModel::previewNextManeuverStep,
                                 onToggleSavePlace = viewModel::toggleSavePlace,
+                                onSaveRoute = viewModel::saveRoute,
                                 onRenameSavedPlace = viewModel::renameSavedPlace,
                                 onSelectLayer = viewModel::selectMapLayer,
                                 onToggle3D = viewModel::toggle3DBuildings,
@@ -479,6 +480,8 @@ fun SaudiGpsRootApp(
                                 onShowOnMap = { viewModel.focusOnPlace(it, zoom = 15.2, switchToMap = true) },
                                 onRenameSavedPlace = viewModel::renameSavedPlace,
                                 onDeleteSavedPlace = viewModel::deleteSavedPlace,
+                                onStartSavedRoute = viewModel::startSavedRoute,
+                                onDeleteSavedRoute = viewModel::deleteSavedRoute,
                                 onDownloadRegion = viewModel::downloadOfflineRegion,
                                 onDeleteRegion = viewModel::deleteOfflineRegion
                             )
@@ -494,6 +497,7 @@ fun SaudiGpsRootApp(
                                 onSelectVoiceId = { viewModel.setSelectedVoiceId(it) },
                                 onSelectVoiceStylePreset = { viewModel.setVoiceStylePreset(it) },
                                 onSetRealisticMode = viewModel::setRealisticMode,
+                                onSetDefaultMapLayer = viewModel::setDefaultMapLayer,
                                 onSetAutoReroute = viewModel::setAutoReroute,
                                 onSetMapMatching = viewModel::setMapMatching,
                                 onSetForceOffline = viewModel::setForceOffline,
@@ -553,8 +557,28 @@ fun SaudiGpsRootApp(
                                     textAlign = TextAlign.Center
                                 )
                             }
+                            Surface(
+                                color = RoyalEmeraldGlow,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (isAr) {
+                                        "جميع مواقعك ومساراتك المحفوظة محمية تلقائياً — ثبّت التحديث مباشرة فوق التطبيق دون حذفه"
+                                    } else {
+                                        "Your saved places & routes are auto-backed up — install directly over the app without uninstalling"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
                             Button(
                                 onClick = {
+                                    viewModel.backupSavedDataNow()
                                     runCatching {
                                         val openIntent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.downloadUrl))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

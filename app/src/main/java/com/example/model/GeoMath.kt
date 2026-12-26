@@ -116,6 +116,136 @@ object GeoMath {
         return SnapResult(bestPoint, bestDist, bestIdx)
     }
 
+    /**
+     * Heading-aware & monotone road-network polyline snapper:
+     * - Strongly favors segments aligned with the vehicle's live travel bearing (`headingDeg`)
+     *   so divided Saudi highways and overpasses NEVER cross-snap onto opposite lanes or side roads.
+     * - Gently discourages backward jumps behind [lastSegmentIndex] around interchanges/loops.
+     * - Returns exact true perpendicular distance to the selected lane segment.
+     */
+    fun snapToPolylineHeadingAware(
+        point: GeoPoint,
+        polyline: List<GeoPoint>,
+        headingDeg: Float?,
+        lastSegmentIndex: Int? = null
+    ): SnapResult? {
+        if (polyline.size < 2) return null
+        val useHeading = headingDeg != null && headingDeg.isFinite()
+        var bestScore = Double.MAX_VALUE
+        var bestTrueDist = Double.MAX_VALUE
+        var bestPoint = polyline.first()
+        var bestIdx = 0
+
+        val cosLat = cos(Math.toRadians(point.latitude))
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            val ax = a.longitude * cosLat
+            val ay = a.latitude
+            val bx = b.longitude * cosLat
+            val by = b.latitude
+            val px = point.longitude * cosLat
+            val py = point.latitude
+
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq < 1e-12) 0.0 else (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+            val proj = GeoPoint(
+                latitude = a.latitude + t * (b.latitude - a.latitude),
+                longitude = a.longitude + t * (b.longitude - a.longitude)
+            )
+            val d = distanceMeters(point, proj)
+
+            var penalty = 0.0
+            if (useHeading && lenSq >= 1e-12) {
+                val segBearing = bearingDegrees(a, b)
+                val angleDiff = abs(normalizeAngleDiff(segBearing, headingDeg))
+                penalty += when {
+                    angleDiff > 105f -> 42.0
+                    angleDiff > 65f -> 18.0
+                    angleDiff > 35f -> 5.0
+                    else -> 0.0
+                }
+            }
+            if (lastSegmentIndex != null && i < lastSegmentIndex - 3) {
+                penalty += 14.0
+            }
+
+            val score = d + penalty
+            if (score < bestScore) {
+                bestScore = score
+                bestTrueDist = d
+                bestPoint = proj
+                bestIdx = i
+            }
+        }
+        return SnapResult(bestPoint, bestTrueDist, bestIdx)
+    }
+
+    /**
+     * Smoothly interpolates a position strictly ALONG a road polyline between two snapped points
+     * so the 3D navigation arrow glides around curves and turns instead of cutting across buildings!
+     */
+    fun interpolateAlongPolyline(
+        polyline: List<GeoPoint>,
+        fromPt: GeoPoint,
+        toPt: GeoPoint,
+        fraction: Float
+    ): GeoPoint {
+        val f = fraction.coerceIn(0f, 1f).toDouble()
+        if (f <= 0.0) return fromPt
+        if (f >= 1.0) return toPt
+        if (polyline.size < 2) {
+            return GeoPoint(
+                fromPt.latitude + (toPt.latitude - fromPt.latitude) * f,
+                fromPt.longitude + (toPt.longitude - fromPt.longitude) * f
+            )
+        }
+        val fromSnap = snapToPolyline(fromPt, polyline)
+        val toSnap = snapToPolyline(toPt, polyline)
+        if (fromSnap == null || toSnap == null ||
+            fromSnap.distanceMeters > 45.0 || toSnap.distanceMeters > 45.0 ||
+            toSnap.segmentIndex < fromSnap.segmentIndex
+        ) {
+            return GeoPoint(
+                fromPt.latitude + (toPt.latitude - fromPt.latitude) * f,
+                fromPt.longitude + (toPt.longitude - fromPt.longitude) * f
+            )
+        }
+        if (fromSnap.segmentIndex == toSnap.segmentIndex) {
+            return GeoPoint(
+                fromSnap.snappedPoint.latitude + (toSnap.snappedPoint.latitude - fromSnap.snappedPoint.latitude) * f,
+                fromSnap.snappedPoint.longitude + (toSnap.snappedPoint.longitude - fromSnap.snappedPoint.longitude) * f
+            )
+        }
+
+        // Build exact sub-chain along the road vertices from fromSnap -> toSnap
+        val chain = ArrayList<GeoPoint>((toSnap.segmentIndex - fromSnap.segmentIndex) + 3)
+        chain.add(fromSnap.snappedPoint)
+        for (i in (fromSnap.segmentIndex + 1)..toSnap.segmentIndex) {
+            chain.add(polyline[i])
+        }
+        chain.add(toSnap.snappedPoint)
+
+        val totalLen = polylineLengthMeters(chain)
+        if (totalLen < 0.5) return toSnap.snappedPoint
+        val targetDist = totalLen * f
+        var accum = 0.0
+        for (i in 0 until chain.lastIndex) {
+            val segLen = distanceMeters(chain[i], chain[i + 1])
+            if (accum + segLen >= targetDist && segLen > 1e-4) {
+                val localT = ((targetDist - accum) / segLen).coerceIn(0.0, 1.0)
+                return GeoPoint(
+                    chain[i].latitude + (chain[i + 1].latitude - chain[i].latitude) * localT,
+                    chain[i].longitude + (chain[i + 1].longitude - chain[i].longitude) * localT
+                )
+            }
+            accum += segLen
+        }
+        return toSnap.snappedPoint
+    }
+
     fun polylineLengthMeters(points: List<GeoPoint>): Double {
         if (points.size < 2) return 0.0
         var sum = 0.0

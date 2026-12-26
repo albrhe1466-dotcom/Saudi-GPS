@@ -37,12 +37,12 @@ data class SaudiGpsUiState(
     val camera: MapCameraState = MapCameraState(),
     val isCameraFollowingGps: Boolean = true,
     val is3DMode: Boolean = false,
-    val activeLayer: MapLayer = MapLayer.STANDARD,
+    val activeLayer: MapLayer = MapLayer.SATELLITE,
     val show3DBuildings: Boolean = false,
     val showTrafficOverlay: Boolean = false,
     val showTransitOverlay: Boolean = false,
     val showSatelliteLabels: Boolean = true,
-    val realLifeMode: RealLifeMode = RealLifeMode.REALISTIC_3D,
+    val realLifeMode: RealLifeMode = RealLifeMode.SATELLITE_REALITY,
     val customStartPoint: SaudiPlace? = null,
     val isPickingOriginOnMap: Boolean = false,
     val activePoiCategoryFilter: PlaceCategory? = null,
@@ -60,6 +60,7 @@ data class SaudiGpsUiState(
     val isSearching: Boolean = false,
     val trafficStatus: TrafficStatus = TrafficStatus.Idle,
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
+    val savedRoutes: List<SavedRouteEntity> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val communityReports: List<CommunityReport> = emptyList(),
     val liveRoadReports: List<CommunityReport> = emptyList(),
@@ -134,13 +135,18 @@ data class SaudiGpsUiState(
 
     /**
      * Exact position for the glossy 3D Moving Navigation Arrow during active guidance.
+     * Strictly prioritizes the road-snapped lane coordinate ([ActiveNavigationSession.snappedArrowPoint])
+     * so the navigation arrow stays locked onto actual road geometry and never drifts onto buildings!
      */
     val navigationArrowLocation: GeoPoint?
         get() {
             val session = activeSession ?: return gpsTelemetry.displayLocation
-            val liveGps = gpsTelemetry.displayLocation
-            if (liveGps != null && GeoMath.isInsideSaudiArabia(liveGps) && customStartPoint == null) {
-                return liveGps
+            if (customStartPoint == null) {
+                session.snappedArrowPoint?.let { return it }
+                val liveGps = gpsTelemetry.displayLocation
+                if (liveGps != null && GeoMath.isInsideSaudiArabia(liveGps)) {
+                    return liveGps
+                }
             }
             val route = session.activeRoute
             return route.steps.getOrNull(session.currentStepIndex)?.location
@@ -221,6 +227,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     private val announcedRadarIds = mutableSetOf<String>()
 
     private var lastAppliedRealisticMode: Boolean? = null
+    private var lastAppliedDefaultMapLayer: MapLayer? = null
 
     private inline fun updateCamera(transform: (MapCameraState) -> MapCameraState): MapCameraState {
         val next = transform(_cameraState.value)
@@ -268,6 +275,12 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 isOnline = online
             )
             if (update != null && update.versionCode > dismissedUpdateVersionCode) {
+                // Immediately flush a fresh triple-mirror vault backup before showing any update news!
+                SavedDataVault.syncFullSnapshot(
+                    context = getApplication(),
+                    places = _uiState.value.savedPlaces,
+                    routes = _uiState.value.savedRoutes
+                )
                 _uiState.update { it.copy(availableUpdate = update) }
             }
         }
@@ -376,7 +389,8 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         savedPlaces = state.savedPlaces.map { it.toDomain() },
                         liveNeighborhoodPois = state.liveNeighborhoodPois.take(40),
                         communityReports = state.allRoadReports,
-                        realisticModeEnabled = state.settings.realisticModeEnabled
+                        realisticModeEnabled = state.settings.realisticModeEnabled,
+                        defaultMapLayer = state.settings.defaultMapLayer
                     )
                 )
                 val now = System.currentTimeMillis()
@@ -417,12 +431,19 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     stylePreset = settings.voiceStylePreset
                 )
                 val realisticChanged = lastAppliedRealisticMode != settings.realisticModeEnabled
+                val defaultLayerChanged = lastAppliedDefaultMapLayer != settings.defaultMapLayer
                 lastAppliedRealisticMode = settings.realisticModeEnabled
+                lastAppliedDefaultMapLayer = settings.defaultMapLayer
                 _uiState.update { state ->
                     val nextLayer = when {
                         realisticChanged && settings.realisticModeEnabled -> MapLayer.SATELLITE
-                        realisticChanged && !settings.realisticModeEnabled && state.activeLayer == MapLayer.SATELLITE ->
-                            if (state.activeSession != null) MapLayer.NAVIGATION else MapLayer.STANDARD
+                        realisticChanged && !settings.realisticModeEnabled ->
+                            if (state.activeSession != null && settings.defaultMapLayer != MapLayer.SATELLITE) {
+                                MapLayer.NAVIGATION
+                            } else {
+                                settings.defaultMapLayer
+                            }
+                        defaultLayerChanged && !settings.realisticModeEnabled -> settings.defaultMapLayer
                         else -> state.activeLayer
                     }
                     val next3D = when {
@@ -569,9 +590,21 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun observeDatabase() {
+        // First reconcile & resurrect any saved places (Home, Work, Hometown, Friends) or saved routes
+        // from our triple-mirror SavedDataVault so NOTHING is ever lost across app updates!
+        viewModelScope.launch {
+            runCatching {
+                SavedDataVault.reconcileAndRestore(getApplication(), database)
+            }
+        }
         viewModelScope.launch {
             database.savedPlaceDao().observeAll().collect { saved ->
                 _uiState.update { it.copy(savedPlaces = saved) }
+            }
+        }
+        viewModelScope.launch {
+            database.savedRouteDao().observeAll().collect { routes ->
+                _uiState.update { it.copy(savedRoutes = routes) }
             }
         }
         viewModelScope.launch {
@@ -651,7 +684,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { s ->
             val updatedLayer = if (section == MainSection.REAL_LIFE && s.realLifeMode == RealLifeMode.SATELLITE_REALITY) {
                 MapLayer.SATELLITE
-            } else if (section == MainSection.MAP && s.activeLayer == MapLayer.SATELLITE && s.activeSession != null) {
+            } else if (section == MainSection.MAP && s.activeLayer == MapLayer.SATELLITE && s.activeSession != null &&
+                !s.settings.realisticModeEnabled && s.settings.defaultMapLayer != MapLayer.SATELLITE
+            ) {
                 MapLayer.NAVIGATION
             } else {
                 s.activeLayer
@@ -673,7 +708,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val next = updateCamera { cam ->
             val newLat = (cam.center.latitude + panLatDelta).coerceIn(14.5, 34.0)
             val newLon = (cam.center.longitude + panLonDelta).coerceIn(32.5, 57.5)
-            val newZoom = (cam.zoom + zoomDelta).coerceIn(5.0, 18.0)
+            val newZoom = (cam.zoom + zoomDelta).coerceIn(5.0, 19.0)
             val newBearing = (cam.bearing - rotationDelta + 360f) % 360f
             cam.copy(
                 center = GeoPoint(newLat, newLon),
@@ -692,7 +727,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val isNav = _uiState.value.activeSession != null
         updateCamera {
             it.copy(
-                zoom = (it.zoom + delta).coerceIn(5.0, 18.0),
+                zoom = (it.zoom + delta).coerceIn(5.0, 19.0),
                 followGps = if (isNav) false else it.followGps
             )
         }
@@ -1214,7 +1249,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 }
                 // Pre-warm route corridor tiles + scan full corridor for live OSM roadworks/closures!
                 if (primary != null) {
-                    val targetLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
+                    val targetLayer = if (state.settings.realisticModeEnabled ||
+                        state.activeLayer == MapLayer.SATELLITE ||
+                        state.settings.defaultMapLayer == MapLayer.SATELLITE
+                    ) {
+                        MapLayer.SATELLITE
+                    } else {
+                        MapLayer.NAVIGATION
+                    }
                     tileCacheManager.prefetchRouteCorridor(
                         points = primary.geometry,
                         layer = targetLayer,
@@ -1354,7 +1396,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             currentLocation = focusPoint,
             reports = reportsSnapshot,
             maxForwardMeters = fullRouteScanMeters(route),
-            maxLateralMeters = 45.0,
+            maxLateralMeters = 55.0,
             speedCameras = trafficEngine.allKnownSpeedCameras()
         )
         val session = ActiveNavigationSession(
@@ -1381,7 +1423,14 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         recentPeakHighwaySpeedKmh = 0f
         liveClearHorizonSegIdx = -1
 
-        val navLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
+        val navLayer = if (state.settings.realisticModeEnabled ||
+            state.activeLayer == MapLayer.SATELLITE ||
+            state.settings.defaultMapLayer == MapLayer.SATELLITE
+        ) {
+            MapLayer.SATELLITE
+        } else {
+            MapLayer.NAVIGATION
+        }
         val startZoom = if (route.transportMode == TransportMode.WALKING) 17.8 else 17.4
 
         arrivalCloseJob?.cancel()
@@ -1435,7 +1484,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 currentSnap = initialSnap,
                 reports = reportsSnapshot,
                 maxForwardMeters = fullRouteScanMeters(route),
-                maxLateralMeters = 45.0,
+                maxLateralMeters = 55.0,
                 speedCameras = trafficEngine.allKnownSpeedCameras()
             )
             withContext(Dispatchers.Main) {
@@ -1509,7 +1558,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 activeSession = null,
                 selectedPlacePhotos = emptyList(),
-                activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD,
+                activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else it.settings.defaultMapLayer,
                 show3DBuildings = it.settings.realisticModeEnabled
             )
         }
@@ -1833,7 +1882,13 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val isWalking = route.transportMode == TransportMode.WALKING
             val computed = withContext(Dispatchers.Default) {
                 val distToDest = GeoMath.distanceMeters(rawPos, route.destination.location)
-                val rawSnap = GeoMath.snapToPolyline(rawPos, route.geometry)
+                val moveHeading = if (telemetry.isMoving) telemetry.gpsBearingDegrees else null
+                val rawSnap = GeoMath.snapToPolylineHeadingAware(
+                    point = rawPos,
+                    polyline = route.geometry,
+                    headingDeg = moveHeading,
+                    lastSegmentIndex = session.snappedSegmentIndex
+                )
 
                 var remDist = 0.0
                 if (rawSnap != null && rawSnap.segmentIndex < route.geometry.lastIndex) {
@@ -1868,12 +1923,20 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     telemetry = telemetry,
                     precomputedSnap = rawSnap
                 )
+                // Compare GPS course strictly against the PURE road tangent (never blended with gpsCourse!)
+                // so wrong-way driving (180°) and wrong-turn forks (60°–100°) trigger instant dynamic rerouting!
+                val routeTangent = computeRouteTangentDegrees(
+                    route = route,
+                    currentPos = rawPos,
+                    currentStepIndex = stepIdx,
+                    precomputedSnap = rawSnap
+                )
                 val speedKmh = telemetry.speedKmh ?: 0f
-                val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null) {
-                    kotlin.math.abs(GeoMath.normalizeAngleDiff(forwardHeading, telemetry.gpsBearingDegrees))
+                val headingDiff = if (telemetry.isMoving && telemetry.gpsBearingDegrees != null && routeTangent != null) {
+                    kotlin.math.abs(GeoMath.normalizeAngleDiff(routeTangent, telemetry.gpsBearingDegrees))
                 } else 0f
                 val nextWrongWayTicks = when {
-                    !isWalking && speedKmh >= 8f && headingDiff > 115f -> consecutiveWrongWayTicks + 1
+                    !isWalking && speedKmh >= 8f && headingDiff > 112f -> consecutiveWrongWayTicks + 1
                     headingDiff < 75f -> 0
                     else -> consecutiveWrongWayTicks
                 }
@@ -1890,7 +1953,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 val isMajorCorridor = curStep != null &&
                     !SaudiRoadGraph.isLocalResidentialRoad(curStep.roadNameEn, curStep.roadNameAr, curStep.distanceMeters)
                 val nextSlowTrafficTicks = when {
-                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..24f ->
+                    !isWalking && route.transportMode == TransportMode.DRIVING && speedKmh in 0.5f..20f ->
                         consecutiveTrafficSlowTicks + 1
                     speedKmh >= 28f -> 0
                     else -> consecutiveTrafficSlowTicks
@@ -1923,7 +1986,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     curStep != null &&
                     recentPeakHighwaySpeedKmh >= 55f &&
                     speedKmh in 0.1f..9.5f &&
-                    nextSlowTrafficTicks >= 8 &&
+                    nextSlowTrafficTicks >= 10 &&
                     distToStep > 300.0
                 ) {
                     ProximityRoadAlert(
@@ -1944,12 +2007,22 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     currentSnap = rawSnap,
                     reports = reportsSnapshot,
                     maxForwardMeters = fullRouteScanMeters(route),
-                    maxLateralMeters = 45.0,
+                    maxLateralMeters = 55.0,
                     speedCameras = trafficEngine.allKnownSpeedCameras()
                 )
                 val nearbyAlert = onRouteAlerts.firstOrNull {
                     it.forwardDistanceMeters <= alertTriggerRadiusMeters(it.type)
                 }?.toProximityAlert() ?: suddenHaltAlert
+
+                // Strict road-snapping for the navigation arrow: lock onto active route lane geometry when on-route,
+                // or snap onto the nearest real OSM street centerline during off-route transitions (never buildings!)
+                val maxArrowLockMeters = if (isWalking) 18.0 else 42.0
+                val lockedArrowPoint = when {
+                    !offRoute && rawSnap != null && rawSnap.distanceMeters <= maxArrowLockMeters -> rawSnap.snappedPoint
+                    else -> LocalStreetGraph.snapToNearestRoadPoint(rawPos, moveHeading, maxMeters = 32.0)
+                        ?: rawSnap?.takeIf { it.distanceMeters <= 24.0 }?.snappedPoint
+                }
+
                 NavProgressSnapshot(
                     stepIdx = stepIdx,
                     remDist = remDist,
@@ -1960,7 +2033,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     nearbyAlert = nearbyAlert,
                     onRouteAlerts = onRouteAlerts,
                     snappedSegmentIndex = rawSnap?.segmentIndex ?: 0,
-                    snappedArrowPoint = if (rawSnap != null && rawSnap.distanceMeters <= 22.0) rawSnap.snappedPoint else null,
+                    snappedArrowPoint = lockedArrowPoint,
                     wrongWayTicks = nextWrongWayTicks,
                     slowTrafficTicks = nextSlowTrafficTicks,
                     updatedTrafficSpans = liveTrafficSpans
@@ -2125,7 +2198,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     calculatedRoutes = emptyList(),
                     destinationPlace = null,
                     selectedPlace = null,
-                    activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD,
+                    activeLayer = if (it.settings.realisticModeEnabled) MapLayer.SATELLITE else it.settings.defaultMapLayer,
                     show3DBuildings = it.settings.realisticModeEnabled
                 )
             }
@@ -2171,6 +2244,17 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            // When manually avoiding a blocked road / crash ahead, pinpoint the blocked stretch
+            // ~120m ahead on the current route so the router computes a genuine forward detour!
+            val avoidBlockedPoint: GeoPoint? = if (isManual || preferAlternateIfAvailable) {
+                pickAheadAvoidPoint(session.activeRoute, from, lookAheadMeters = 120.0)
+            } else {
+                null
+            }
+            val liveDriverHeading = state.gpsTelemetry.gpsBearingDegrees?.takeIf { state.gpsTelemetry.isMoving }
+                ?: state.gpsTelemetry.gpsBearingDegrees
+                ?: state.navigationArrowHeadingDeg
+
             val newRoutes = try {
                 routingEngine.calculateRoutes(
                     origin = from,
@@ -2178,8 +2262,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     destination = destination,
                     options = state.routeOptions,
                     allowOnline = state.isEffectivelyOnline,
-                    activeRouteHint = session.activeRoute,
-                    driverHeadingDeg = state.gpsTelemetry.gpsBearingDegrees ?: state.navigationArrowHeadingDeg
+                    activeRouteHint = if (avoidBlockedPoint != null) null else session.activeRoute,
+                    driverHeadingDeg = liveDriverHeading,
+                    avoidPoint = avoidBlockedPoint
                 )
             } catch (ce: CancellationException) {
                 _uiState.update { s -> s.copy(activeSession = s.activeSession?.copy(isRerouting = false)) }
@@ -2193,17 +2278,19 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             if (newRoutes.isNotEmpty()) {
                 val reportsSnapshot = _uiState.value.communityReports + trafficEngine.liveRoadReports.value
                 val enrichedRoutes = newRoutes.map { enrichRouteWithLiveTraffic(it, reportsSnapshot) }
-                val chosenIdx = if (preferAlternateIfAvailable && enrichedRoutes.size > 1 && state.selectedRouteIndex == 0) {
+                val chosenIdx = if (preferAlternateIfAvailable && enrichedRoutes.size > 1 && state.selectedRouteIndex == 0 && avoidBlockedPoint == null) {
                     1
                 } else {
                     0
                 }
                 val chosen = enrichedRoutes[chosenIdx]
+                val initialSnap = GeoMath.snapToPolylineHeadingAware(from, chosen.geometry, liveDriverHeading)
                 val newHeading = computeRouteForwardHeading(
                     route = chosen,
                     currentPos = from,
                     currentStepIndex = 0,
-                    telemetry = state.gpsTelemetry
+                    telemetry = state.gpsTelemetry,
+                    precomputedSnap = initialSnap
                 )
                 locationEngine.updateMapMatchingContext(chosen.geometry, state.settings.mapMatchingEnabled)
                 _uiState.update { s ->
@@ -2221,7 +2308,9 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                             isRerouting = false,
                             isOffRoute = false,
                             hasArrived = false,
-                            cachedHeadingDeg = newHeading
+                            cachedHeadingDeg = newHeading,
+                            snappedSegmentIndex = initialSnap?.segmentIndex ?: 0,
+                            snappedArrowPoint = initialSnap?.snappedPoint ?: chosen.geometry.firstOrNull()
                         )
                     )
                 }
@@ -2352,8 +2441,11 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
             val exists = _uiState.value.savedPlaces.any { it.id == place.id }
             if (exists) {
                 database.savedPlaceDao().deleteById(place.id)
+                SavedDataVault.recordPlaceDelete(getApplication(), place.id)
             } else {
-                database.savedPlaceDao().upsert(SavedPlaceEntity.fromDomain(place, tag))
+                val entity = SavedPlaceEntity.fromDomain(place, tag)
+                database.savedPlaceDao().upsert(entity)
+                SavedDataVault.recordPlaceUpsert(getApplication(), entity)
             }
         }
     }
@@ -2393,10 +2485,69 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         )
         viewModelScope.launch {
             database.savedPlaceDao().upsert(entity)
+            SavedDataVault.recordPlaceUpsert(getApplication(), entity)
             LocalStreetGraph.warmAreaAround(location, _uiState.value.isEffectivelyOnline)
             showSnackbar(
-                if (isAr) "تم حفظ الموقع: $trimmed" else "Saved location: $trimmed"
+                if (isAr) "تم حفظ الموقع وحمايته من الحذف عند التحديث: $trimmed"
+                else "Saved & update-protected: $trimmed"
             )
+        }
+    }
+
+    /**
+     * Persists a planned/active route into durable Room + triple-mirror SavedDataVault so
+     * saved routes NEVER vanish across updates.
+     */
+    fun saveRoute(route: NavigationRoute) {
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        val entity = SavedRouteEntity.fromNavigationRoute(route)
+        viewModelScope.launch {
+            database.savedRouteDao().upsert(entity)
+            SavedDataVault.recordRouteUpsert(getApplication(), entity)
+            OfflineRouteCache.recordOnlineRoutes(listOf(route))
+            showSnackbar(
+                if (isAr) "تم حفظ المسار وحمايته تلقائياً عند التحديث"
+                else "Route saved & protected across updates"
+            )
+        }
+    }
+
+    fun deleteSavedRoute(id: String) {
+        viewModelScope.launch {
+            database.savedRouteDao().deleteById(id)
+            SavedDataVault.recordRouteDelete(getApplication(), id)
+        }
+    }
+
+    fun startSavedRoute(savedRoute: SavedRouteEntity) {
+        val destination = savedRoute.toDestinationPlace()
+        _uiState.update {
+            it.copy(
+                routeOptions = it.routeOptions.copy(
+                    transportMode = savedRoute.transportMode(),
+                    preference = savedRoute.routePreference()
+                )
+            )
+        }
+        startRouteToSavedPlace(
+            SavedPlaceEntity.fromDomain(destination, tag = "FAVORITE")
+        )
+    }
+
+    /**
+     * Immediately flushes all saved locations & saved routes to all 3 vault mirrors (called right
+     * before launching an APK update from the Update Available / News dialog).
+     */
+    fun backupSavedDataNow() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            runCatching {
+                SavedDataVault.syncFullSnapshot(
+                    context = getApplication(),
+                    places = state.savedPlaces,
+                    routes = state.savedRoutes
+                )
+            }
         }
     }
 
@@ -2458,7 +2609,10 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteSavedPlace(id: String) {
-        viewModelScope.launch { database.savedPlaceDao().deleteById(id) }
+        viewModelScope.launch {
+            database.savedPlaceDao().deleteById(id)
+            SavedDataVault.recordPlaceDelete(getApplication(), id)
+        }
     }
 
     fun renameSavedPlace(id: String, newName: String) {
@@ -2467,6 +2621,7 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
         viewModelScope.launch {
             database.savedPlaceDao().renameById(id, trimmed)
+            SavedDataVault.recordPlaceRename(getApplication(), id, trimmed)
             _uiState.update { state ->
                 val updatedSelected = state.selectedPlace?.let {
                     if (it.id == id) it.copy(nameEn = trimmed, nameAr = trimmed) else it
@@ -2591,16 +2746,33 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
 
     fun setRealisticMode(enabled: Boolean) {
         val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        val fallbackLayer = _uiState.value.settings.defaultMapLayer
         viewModelScope.launch {
             settingsStore.updateRealisticMode(enabled)
         }
         showSnackbar(
             if (enabled) {
-                if (isAr) "تم تفعيل الوضع الواقعي (أقمار صناعية ومنظور ثلاثي الأبعاد ومسارات المرور)"
-                else "Realistic Mode enabled (Satellite + 3D + Traffic lanes)"
+                if (isAr) "تم تفعيل الوضع الواقعي ثلاثي الأبعاد فوق القمر الصناعي"
+                else "Realistic 3D Mode enabled over Satellite imagery"
             } else {
-                if (isAr) "تم العودة إلى الخريطة القياسية" else "Returned to standard map view"
+                if (isAr) "تم العودة إلى طبقة ${fallbackLayer.labelAr}" else "Returned to ${fallbackLayer.labelEn} map view"
             }
+        )
+    }
+
+    fun setDefaultMapLayer(layer: MapLayer) {
+        val isAr = _uiState.value.settings.language == AppLanguage.ARABIC
+        viewModelScope.launch {
+            settingsStore.updateDefaultMapLayer(layer)
+        }
+        _uiState.update { state ->
+            state.copy(
+                activeLayer = if (state.settings.realisticModeEnabled) MapLayer.SATELLITE else layer
+            )
+        }
+        showSnackbar(
+            if (isAr) "تم تعيين طبقة ${layer.labelAr} كخريطة افتراضية"
+            else "Default map layer set to ${layer.labelEn}"
         )
     }
 
@@ -2794,24 +2966,19 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
         }
 
         /**
-         * Computes the true straight-ahead heading-up camera & arrow bearing (in degrees 0..360)
-         * along the active route — matching Google Maps behavior:
-         * - Looks 35..120 m ahead along the snapped route geometry so curves and turns align smoothly.
-         * - When driving >= 5 km/h with valid GPS course-over-ground, blends gently toward road tangent
-         *   when within 35° to remove GPS jitter while faithfully rotating around left/right turns.
-         * - When stationary (< 5 km/h), ALWAYS locks straight-ahead along the upcoming road tangent
-         *   (never lets noisy stationary phone magnetometer spin the map sideways).
+         * Returns the pure forward tangent bearing (in degrees 0..360) of the active route polyline
+         * at the driver's snapped position — NEVER blended with GPS course — so off-route / wrong-way
+         * checks accurately measure true angular divergence from the planned road!
          */
-        internal fun computeRouteForwardHeading(
+        internal fun computeRouteTangentDegrees(
             route: NavigationRoute,
             currentPos: GeoPoint,
             currentStepIndex: Int,
-            telemetry: GpsTelemetry,
             precomputedSnap: GeoMath.SnapResult? = null
-        ): Float {
+        ): Float? {
             val geom = route.geometry
             val snap = precomputedSnap ?: if (geom.size >= 2) GeoMath.snapToPolyline(currentPos, geom) else null
-            val routeTangent: Float? = if (snap != null) {
+            return if (snap != null) {
                 val startPt = snap.snappedPoint
                 var lookAheadPt: GeoPoint? = null
                 var accum = 0.0
@@ -2840,7 +3007,50 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                     null
                 }
             }
+        }
 
+        /**
+         * Finds a point [lookAheadMeters] ahead on [route] from [from] so manual/blocked-road
+         * reroutes can pass it as an exclusion target and route around the obstacle forward!
+         */
+        internal fun pickAheadAvoidPoint(
+            route: NavigationRoute,
+            from: GeoPoint,
+            lookAheadMeters: Double = 120.0
+        ): GeoPoint? {
+            val geom = route.geometry
+            if (geom.size < 2) return null
+            val snap = GeoMath.snapToPolyline(from, geom) ?: return null
+            var accum = 0.0
+            var prev = snap.snappedPoint
+            for (i in (snap.segmentIndex + 1) until geom.size) {
+                val pt = geom[i]
+                accum += GeoMath.distanceMeters(prev, pt)
+                prev = pt
+                if (accum >= lookAheadMeters) {
+                    return if (GeoMath.distanceMeters(pt, route.destination.location) > 150.0) pt else null
+                }
+            }
+            return null
+        }
+
+        /**
+         * Computes the true straight-ahead heading-up camera & arrow bearing (in degrees 0..360)
+         * along the active route — matching Google Maps behavior:
+         * - Looks 35..120 m ahead along the snapped route geometry so curves and turns align smoothly.
+         * - When driving >= 5 km/h with valid GPS course-over-ground, blends gently toward road tangent
+         *   when within 35° to remove GPS jitter while faithfully rotating around left/right turns.
+         * - When stationary (< 5 km/h), ALWAYS locks straight-ahead along the upcoming road tangent
+         *   (never lets noisy stationary phone magnetometer spin the map sideways).
+         */
+        internal fun computeRouteForwardHeading(
+            route: NavigationRoute,
+            currentPos: GeoPoint,
+            currentStepIndex: Int,
+            telemetry: GpsTelemetry,
+            precomputedSnap: GeoMath.SnapResult? = null
+        ): Float {
+            val routeTangent = computeRouteTangentDegrees(route, currentPos, currentStepIndex, precomputedSnap)
             val gpsCourse = telemetry.gpsBearingDegrees
             val speedKmh = telemetry.speedKmh ?: 0f
             if (telemetry.isMoving && speedKmh >= 5f && gpsCourse != null) {
@@ -2932,22 +3142,23 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 subtitleAr: String,
                 subtitleEn: String,
                 speedLimitKmh: Int? = null,
-                cameraDirectionDeg: Float? = null
+                cameraDirectionDeg: Float? = null,
+                cameraKind: SpeedCameraKind? = null
             ) {
                 if (type == HazardType.SPEED_CAMERA && speedLimitKmh != null && speedLimitKmh < 60) return
                 // Fast bounding pre-check before polyline projection
                 if (GeoMath.distanceMeters(currentLocation, rawLocation) > maxForwardMeters + 220.0) return
                 val alertSnap = GeoMath.snapToPolyline(rawLocation, geom) ?: return
                 val effectiveMaxLateral = when (type) {
-                    // Wide 6-lane Saudi divided highways need 38m tolerance to catch roadside Saher poles
-                    HazardType.SPEED_CAMERA -> minOf(maxLateralMeters, 38.0)
+                    // Wide 8–10 lane Saudi divided highways + service shoulders need up to 55m lateral coverage
+                    HazardType.SPEED_CAMERA -> minOf(maxLateralMeters, 55.0)
                     // Construction & lane closures must sit strictly on the driven carriageway (never 85m behind buildings)
                     HazardType.CONSTRUCTION, HazardType.LANE_CLOSURE -> minOf(maxLateralMeters, 22.0)
                     else -> if (maxLateralMeters >= 45.0) maxOf(maxLateralMeters, 85.0) else maxLateralMeters
                 }
                 if (alertSnap.distanceMeters > effectiveMaxLateral) return
 
-                // Speed/seatbelt/phone radars ONLY exist on highways & major arterials — NEVER residential neighborhoods!
+                // Speed/seatbelt/phone/violation radars ONLY exist on highways & major arterials — NEVER residential neighborhoods!
                 if (type == HazardType.SPEED_CAMERA) {
                     val segIdx = alertSnap.segmentIndex.coerceIn(0, segCount - 1)
                     if (segmentIsResidential[segIdx]) return
@@ -2977,23 +3188,46 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                         titleAr = titleAr,
                         titleEn = titleEn,
                         subtitleAr = subtitleAr,
-                        subtitleEn = subtitleEn
+                        subtitleEn = subtitleEn,
+                        cameraKind = cameraKind
                     )
                 )
             }
 
             for (cam in speedCameras) {
-                val isSignalCam = cam.kind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                val (titleAr, titleEn, limitCheck) = when (cam.kind) {
+                    SpeedCameraKind.SPEED_RADAR -> Triple(
+                        "رادار سرعة (ساهر) • ${cam.speedLimitKmh} كم/س",
+                        "Speed Radar (Saher) • ${cam.speedLimitKmh} km/h",
+                        cam.speedLimitKmh
+                    )
+                    SpeedCameraKind.SEATBELT_PHONE_CAMERA -> Triple(
+                        "كاميرا حزام وجوال (المرور)",
+                        "Seatbelt & Phone Camera",
+                        null
+                    )
+                    SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> Triple(
+                        "كاميرا مخالفات وتهور (ساهر)",
+                        "Reckless / Violation Camera",
+                        null
+                    )
+                    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Triple(
+                        "كاميرا إشارة مرورية (ساهر)",
+                        "Red-Light Camera (Saher)",
+                        null
+                    )
+                }
                 evaluateCandidate(
                     id = cam.id,
                     type = HazardType.SPEED_CAMERA,
                     rawLocation = cam.location,
-                    titleAr = if (isSignalCam) "كاميرا إشارة مرورية (ساهر)" else "رادار سرعة (ساهر) • ${cam.speedLimitKmh} كم/س",
-                    titleEn = if (isSignalCam) "Red-Light Camera (Saher)" else "Speed Radar (Saher) • ${cam.speedLimitKmh} km/h",
+                    titleAr = titleAr,
+                    titleEn = titleEn,
                     subtitleAr = cam.roadAr,
                     subtitleEn = cam.roadEn,
-                    speedLimitKmh = if (isSignalCam) null else cam.speedLimitKmh,
-                    cameraDirectionDeg = cam.directionDeg
+                    speedLimitKmh = limitCheck,
+                    cameraDirectionDeg = cam.directionDeg,
+                    cameraKind = cam.kind
                 )
             }
 
@@ -3011,14 +3245,17 @@ class SaudiGpsViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            // Sort by distance ahead and deduplicate multi-node camera clusters within 85m on the same gantry
+            // Sort by distance ahead and deduplicate same-kind camera clusters within 85m on the same gantry
+            // (different camera kinds, e.g., Speed Radar + Seatbelt/Phone Cam, remain distinctly visible!)
             val sorted = results.sortedBy { it.forwardDistanceMeters }
             val deduped = ArrayList<RouteBoundAlert>(sorted.size)
-            var lastCamDist = -1000.0
+            val lastDistByKind = HashMap<SpeedCameraKind, Double>()
             for (alert in sorted) {
                 if (alert.type == HazardType.SPEED_CAMERA) {
-                    if (alert.forwardDistanceMeters - lastCamDist < 85.0) continue
-                    lastCamDist = alert.forwardDistanceMeters
+                    val kind = alert.cameraKind ?: SpeedCameraKind.SPEED_RADAR
+                    val prevDist = lastDistByKind[kind] ?: -1000.0
+                    if (alert.forwardDistanceMeters - prevDist < 85.0) continue
+                    lastDistByKind[kind] = alert.forwardDistanceMeters
                 }
                 deduped.add(alert)
             }

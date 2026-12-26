@@ -99,7 +99,7 @@ class LiveTrafficEngine {
         if (geometry.isEmpty()) return cachedLiveReports.toList()
         if (!isOnline) return cachedLiveReports.toList()
 
-        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 8_000.0, maxCells = 6)
+        val checkpoints = sampleCorridorCheckpoints(geometry, spacingMeters = 7_500.0, maxCells = 12)
         for (pt in checkpoints) {
             refreshRouteCorridorHazards(pt, isOnline = true)
         }
@@ -166,15 +166,15 @@ class LiveTrafficEngine {
             val west = center.longitude - delta
             val north = center.latitude + delta
             val east = center.longitude + delta
-            val query = "[out:json][timeout:8];(" +
+            val query = "[out:json][timeout:9];(" +
                 "node[\"highway\"=\"speed_camera\"]($south,$west,$north,$east);" +
-                "node[\"enforcement\"~\"^(maxspeed|traffic_signals)$\"]($south,$west,$north,$east);" +
-                "relation[\"type\"=\"enforcement\"][\"enforcement\"~\"^(maxspeed|traffic_signals)$\"]($south,$west,$north,$east);" +
+                "node[\"enforcement\"~\"^(maxspeed|traffic_signals|seatbelt|mobile_phone|phone|safe_distance|overtaking|lane|distance|average_speed|violation)$\"]($south,$west,$north,$east);" +
+                "relation[\"type\"=\"enforcement\"][\"enforcement\"~\"^(maxspeed|traffic_signals|seatbelt|mobile_phone|phone|safe_distance|overtaking|lane|distance|average_speed|violation)$\"]($south,$west,$north,$east);" +
                 "way[\"highway\"=\"construction\"][\"construction\"~\"^(motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link)$\"]($south,$west,$north,$east);" +
                 "way[\"access\"=\"no\"][\"highway\"~\"^(motorway|trunk|primary|secondary)$\"]($south,$west,$north,$east);" +
                 "node[\"barrier\"~\"^(jersey_barrier|roadblock)$\"][\"access\"=\"no\"]($south,$west,$north,$east);" +
                 "node[\"hazard\"]($south,$west,$north,$east);" +
-                ");out center 180;"
+                ");out center 220;"
             val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return@withContext
 
             val endpoints = listOf(
@@ -327,9 +327,10 @@ class LiveTrafficEngine {
             )
 
             if (cameraKind != null) {
+                val isSpeed = cameraKind == SpeedCameraKind.SPEED_RADAR
                 val isSignalCam = cameraKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
-                val valid = if (isSignalCam) {
-                    isValidTrafficSignalCamera(
+                val valid = when (cameraKind) {
+                    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> isValidTrafficSignalCamera(
                         enforcement = enforcement,
                         manMade = tags.optString("man_made"),
                         surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
@@ -337,8 +338,7 @@ class LiveTrafficEngine {
                         access = access,
                         nameAndDesc = descMeta
                     )
-                } else {
-                    isValidHighwaySpeedRadar(
+                    SpeedCameraKind.SPEED_RADAR -> isValidHighwaySpeedRadar(
                         highway = highway,
                         enforcement = enforcement,
                         manMade = tags.optString("man_made"),
@@ -348,10 +348,18 @@ class LiveTrafficEngine {
                         maxSpeedRaw = tags.optString("maxspeed"),
                         nameAndDesc = descMeta
                     )
+                    SpeedCameraKind.SEATBELT_PHONE_CAMERA,
+                    SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> isValidSmartEnforcementCamera(
+                        manMade = tags.optString("man_made"),
+                        surveillance = tags.optString("surveillance").ifBlank { tags.optString("surveillance:type") },
+                        cameraType = tags.optString("camera:type"),
+                        access = access,
+                        nameAndDesc = descMeta
+                    )
                 }
                 if (!valid) continue
 
-                val maxSpeed = if (isSignalCam) {
+                val maxSpeed = if (!isSpeed || isSignalCam) {
                     0
                 } else {
                     tags.optString("maxspeed")
@@ -529,6 +537,16 @@ class LiveTrafficEngine {
             "إشارة", "اشارة", "قطع إشارة", "قطع اشارة"
         )
 
+        private val SEATBELT_PHONE_KEYWORDS = listOf(
+            "seatbelt", "seat belt", "seat_belt", "mobile", "phone", "handheld",
+            "حزام", "جوال", "هاتف", "الحزام والجوال"
+        )
+
+        private val RECKLESS_VIOLATION_KEYWORDS = listOf(
+            "reckless", "overtaking", "safe_distance", "tailgating", "shoulder", "lane violation",
+            "مخالفات", "تهور", "مسار الطوارئ", "كتف الطريق", "عدم ترك مسافة", "تجاوز خاطئ"
+        )
+
         /**
          * Rejects unnamed desert plots, side-building construction, and residential/service alleys.
          * Only named active major-road construction zones may produce a roadworks warning.
@@ -544,8 +562,12 @@ class LiveTrafficEngine {
         }
 
         /**
-         * Distinguishes highway Saher speed radars from red-light/traffic-signal cameras,
-         * and rejects blank/unknown enforcement relations or stop-line sensors (`not_stopping`).
+         * Classifies Saudi highway enforcement cameras across all 4 distinct categories:
+         * - [SpeedCameraKind.SPEED_RADAR]: Speeding / average-speed radars
+         * - [SpeedCameraKind.SEATBELT_PHONE_CAMERA]: Seatbelt & mobile phone usage cameras
+         * - [SpeedCameraKind.RECKLESS_VIOLATION_CAMERA]: Reckless driving / lane / safe-distance violation cameras
+         * - [SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA]: Red-light / traffic signal cameras
+         * Rejects blank/unknown enforcement relations and stop-line sensors (`not_stopping`).
          */
         fun classifyEnforcementCamera(
             highway: String,
@@ -557,16 +579,42 @@ class LiveTrafficEngine {
             val enf = enforcement.lowercase(Locale.US).trim()
             val text = nameAndDesc.lowercase(Locale.US)
             if (enf == "not_stopping") return null
+            if (enf in setOf("seatbelt", "mobile_phone", "phone")) {
+                return SpeedCameraKind.SEATBELT_PHONE_CAMERA
+            }
+            if (enf in setOf("safe_distance", "overtaking", "lane", "distance", "violation")) {
+                return SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+            }
             if (enf == "traffic_signals") return SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
-            if (isEnforcementRel && enf != "maxspeed") return null
-            if (hw == "speed_camera" || enf == "maxspeed") {
-                return if (SIGNAL_CAMERA_KEYWORDS.any { text.contains(it) }) {
-                    SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
-                } else {
-                    SpeedCameraKind.SPEED_RADAR
+            if (isEnforcementRel && enf !in setOf("maxspeed", "average_speed")) return null
+            if (hw == "speed_camera" || enf == "maxspeed" || enf == "average_speed") {
+                return when {
+                    SEATBELT_PHONE_KEYWORDS.any { text.contains(it) } -> SpeedCameraKind.SEATBELT_PHONE_CAMERA
+                    RECKLESS_VIOLATION_KEYWORDS.any { text.contains(it) } -> SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+                    SIGNAL_CAMERA_KEYWORDS.any { text.contains(it) } -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                    else -> SpeedCameraKind.SPEED_RADAR
                 }
             }
             return null
+        }
+
+        fun isValidSmartEnforcementCamera(
+            manMade: String = "",
+            surveillance: String = "",
+            cameraType: String = "",
+            access: String = "",
+            nameAndDesc: String = ""
+        ): Boolean {
+            val mm = manMade.lowercase(Locale.US).trim()
+            val surv = surveillance.lowercase(Locale.US).trim()
+            val cam = cameraType.lowercase(Locale.US).trim()
+            val acc = access.lowercase(Locale.US).trim()
+            val text = nameAndDesc.lowercase(Locale.US)
+            if (mm == "surveillance" || surv.isNotEmpty()) return false
+            if (cam in setOf("dome", "panning", "cctv", "security")) return false
+            if (acc in setOf("private", "no", "customers", "destination")) return false
+            if (SURVEILLANCE_OR_HOME_KEYWORDS.any { text.contains(it) }) return false
+            return true
         }
 
         /**

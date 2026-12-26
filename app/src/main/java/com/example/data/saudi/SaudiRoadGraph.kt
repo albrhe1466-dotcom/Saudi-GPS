@@ -786,54 +786,9 @@ object SaudiRoadGraph {
         )
     }
 
-    private data class SaudiTrafficHotspot(
-        val center: GeoPoint,
-        val radiusMeters: Double,
-        val peakCondition: RouteLaneCondition,
-        val activeCondition: RouteLaneCondition
-    )
-
     private val NUMBERED_STREET_EN = Regex("""\b(street|st\.?)\s+\d+\b""", RegexOption.IGNORE_CASE)
     private val NUMBERED_ROUTE_EN = Regex("""\b(route|road|rd\.?)\s+\d+\b""", RegexOption.IGNORE_CASE)
     private val NUMBERED_ROUTE_AR = Regex("""طريق\s+\d+""")
-
-    /**
-     * Major known Saudi arterial bottlenecks & interchanges (Riyadh, Jeddah, Dammam/Khobar,
-     * Makkah, Madinah) so driving routes show realistic full-route Blue/Yellow/Red traffic
-     * immediately on navigation start and when zoomed out — even offline or on static OSM routers.
-     */
-    private val knownTrafficHotspots: List<SaudiTrafficHotspot> = listOf(
-        // Riyadh core arterials & ring interchanges
-        SaudiTrafficHotspot(GeoPoint(24.7118, 46.6744), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // King Fahd / Olaya / Kingdom Centre
-        SaudiTrafficHotspot(GeoPoint(24.7652, 46.6415), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // King Fahd / KAFD / Northern Ring
-        SaudiTrafficHotspot(GeoPoint(24.7250, 46.7620), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Khurais Rd / Eastern Ring Exit 13
-        SaudiTrafficHotspot(GeoPoint(24.6915, 46.7225), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Khurais Gulf Bridge / Olaya-Makkah Rd
-        SaudiTrafficHotspot(GeoPoint(24.7745, 46.6800), 800.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Northern Ring Exit 5-6 (King Abdulaziz / Abu Bakr)
-        SaudiTrafficHotspot(GeoPoint(24.7820, 46.6875), 750.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Northern Ring Exit 7 (Othman Ibn Affan)
-        SaudiTrafficHotspot(GeoPoint(24.7695, 46.7275), 850.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Eastern Ring Exit 9
-        SaudiTrafficHotspot(GeoPoint(24.6340, 46.7162), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Al Batha Downtown
-        SaudiTrafficHotspot(GeoPoint(24.6978, 46.6854), 700.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Tahlia / Olaya commercial hub
-        SaudiTrafficHotspot(GeoPoint(24.7365, 46.6695), 700.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Abdullah Rd / Olaya
-        SaudiTrafficHotspot(GeoPoint(24.7560, 46.6525), 700.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Imam Saud / King Fahd
-        SaudiTrafficHotspot(GeoPoint(24.7735, 46.7010), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Imam Saud / Uthman
-        SaudiTrafficHotspot(GeoPoint(24.8125, 46.6600), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Al Thumamah / Al Yasmin
-        SaudiTrafficHotspot(GeoPoint(24.8255, 46.6675), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Anas Ibn Malik / Al Narjis
-        SaudiTrafficHotspot(GeoPoint(24.8350, 46.6635), 650.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Salman Rd / Al Narjis
-        SaudiTrafficHotspot(GeoPoint(24.5900, 46.7100), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Southern Ring Rd
-        SaudiTrafficHotspot(GeoPoint(24.6750, 46.5780), 750.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Western Ring Rd
-        // Jeddah core arterials & Haramain Expressway interchanges
-        SaudiTrafficHotspot(GeoPoint(21.5433, 39.1728), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Madinah Rd / Palestine-Tahlia
-        SaudiTrafficHotspot(GeoPoint(21.5820, 39.1560), 850.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Madinah Rd / Hira
-        SaudiTrafficHotspot(GeoPoint(21.5570, 39.2090), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Al-Haramain Expwy / Bani Malik
-        SaudiTrafficHotspot(GeoPoint(21.5169, 39.1925), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // King Abdulaziz / Al-Balad
-        // Dammam / Khobar / Dhahran
-        SaudiTrafficHotspot(GeoPoint(26.4207, 50.0888), 900.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Dammam King Fahd Rd
-        SaudiTrafficHotspot(GeoPoint(26.2794, 50.2083), 850.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Al-Khobar King Fahd / Corniche
-        SaudiTrafficHotspot(GeoPoint(26.3070, 50.1450), 800.0, RouteLaneCondition.MILD_YELLOW, RouteLaneCondition.MILD_YELLOW), // Dhahran–Khobar Interchange
-        // Makkah & Madinah Haram approaches
-        SaudiTrafficHotspot(GeoPoint(21.4225, 39.8262), 1100.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW), // Makkah Haram Ring
-        SaudiTrafficHotspot(GeoPoint(24.4672, 39.6111), 950.0, RouteLaneCondition.HEAVY_RED, RouteLaneCondition.MILD_YELLOW)   // Madinah Haram Ring
-    )
 
     internal fun isLocalResidentialRoad(
         roadNameEn: String,
@@ -892,6 +847,7 @@ object SaudiRoadGraph {
         steps: List<RouteStep>,
         activeReports: List<CommunityReport>,
         segmentSpeedsMps: DoubleArray? = null,
+        @Suppress("UNUSED_PARAMETER")
         hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     ): List<RouteTrafficSpan> {
         if (geometry.size < 2) return emptyList()
@@ -905,14 +861,6 @@ object SaudiRoadGraph {
         }
         val segmentIsResidential = BooleanArray(segCount)
         val segmentIsMajorArterial = BooleanArray(segCount)
-
-        val isPeakHour = hourOfDay in 7..9 || hourOfDay in 12..14 || hourOfDay in 16..22
-        val isActiveHour = isPeakHour || hourOfDay == 6 || hourOfDay in 10..11 || hourOfDay == 15 || hourOfDay == 23 || hourOfDay in 0..1
-        val timeFactor = when {
-            isPeakHour -> 1.28
-            isActiveHour -> 1.15
-            else -> 1.00
-        }
 
         // Map steps monotonically onto the full geometry so long arterial stretches are NEVER truncated!
         val stepStartIndices = IntArray(steps.size)
@@ -989,7 +937,8 @@ object SaudiRoadGraph {
             promoteRange(s, e, cond, allowResidential)
         }
 
-        // 1. OSRM per-segment speed annotations across verified MAJOR arterials only (never false yellow on tight streets!)
+        // 1. Verified per-segment speed annotations across MAJOR arterials ONLY — NO artificial
+        //    time-of-day inflation so clear 30–120 km/h roads ALWAYS render crisp CLEAR_BLUE!
         if (segmentSpeedsMps != null && segmentSpeedsMps.isNotEmpty() && !allStepsAreResidential) {
             val rawSegCond = Array(segCount) { RouteLaneCondition.CLEAR_BLUE }
             val limit = minOf(segCount, segmentSpeedsMps.size)
@@ -998,14 +947,13 @@ object SaudiRoadGraph {
                 val mps = segmentSpeedsMps[i]
                 if (!mps.isFinite() || mps <= 0.1) continue
                 val rawKmh = mps * 3.6
-                val effKmh = rawKmh / timeFactor
                 rawSegCond[i] = when {
-                    rawKmh < 16.0 || effKmh < 15.0 -> RouteLaneCondition.HEAVY_RED
-                    effKmh <= 27.5 -> RouteLaneCondition.MILD_YELLOW
+                    rawKmh < 15.0 -> RouteLaneCondition.HEAVY_RED
+                    rawKmh < 23.0 -> RouteLaneCondition.MILD_YELLOW
                     else -> RouteLaneCondition.CLEAR_BLUE
                 }
             }
-            // Only keep genuine contiguous slowdown stretches (>= 140m) so isolated junctions don't speckle
+            // Only keep genuine contiguous congestion stretches (>= 180m) — zero false yellow speckles!
             var runStart = 0
             while (runStart < segCount) {
                 val c = rawSegCond[runStart]
@@ -1015,19 +963,20 @@ object SaudiRoadGraph {
                     runMeters += segmentLengths[runEnd]
                     runEnd++
                 }
-                if (c != RouteLaneCondition.CLEAR_BLUE && runMeters >= 140.0) {
+                if (c != RouteLaneCondition.CLEAR_BLUE && runMeters >= 180.0) {
                     promoteRange(runStart, runEnd - 1, c)
                 }
                 runStart = runEnd
             }
         }
 
-        // 2. Full-route step speed & arterial bottleneck/interchange analysis (major arterials only!)
+        // 2. Genuine severe congestion in long major-arterial steps ONLY (ZERO synthetic yellow queues
+        //    at normal turns/exits/roundabouts, and ZERO hardcoded fake yellow hotspots on clear roads!)
         if (steps.isNotEmpty() && !allStepsAreResidential) {
             for (sIdx in steps.indices) {
                 val step = steps[sIdx]
                 if (step.maneuver == ManeuverType.ARRIVE) continue
-                if (step.maneuver == ManeuverType.DEPART && step.distanceMeters < 450.0) continue
+                if (step.maneuver == ManeuverType.DEPART && step.distanceMeters < 600.0) continue
                 if (isLocalResidentialRoad(step.roadNameEn, step.roadNameAr, step.distanceMeters)) continue
 
                 val from = stepStartIndices[sIdx].coerceIn(0, segCount - 1)
@@ -1038,65 +987,15 @@ object SaudiRoadGraph {
                 }
                 val isMajor = isMajorNamedArterial(step.roadNameEn, step.roadNameAr, step.distanceMeters)
 
-                if (isMajor && step.distanceMeters >= 450.0 && step.durationSeconds > 10.0) {
+                if (isMajor && step.distanceMeters >= 600.0 && step.durationSeconds > 15.0) {
                     val speedKmh = (step.distanceMeters / step.durationSeconds) * 3.6
                     val cond = when {
-                        speedKmh < 16.0 -> RouteLaneCondition.HEAVY_RED
-                        speedKmh < 28.0 -> RouteLaneCondition.MILD_YELLOW
+                        speedKmh < 14.5 -> RouteLaneCondition.HEAVY_RED
+                        speedKmh < 21.5 -> RouteLaneCondition.MILD_YELLOW
                         else -> RouteLaneCondition.CLEAR_BLUE
                     }
                     if (cond != RouteLaneCondition.CLEAR_BLUE) {
                         promoteRange(from, to, cond)
-                    }
-                }
-
-                // Signalized major arterial turn / roundabout / highway exit / merge approach queues (Mild Yellow)
-                if (isActiveHour && sIdx > 0 && isMajor) {
-                    val isBottleneckManeuver = step.maneuver == ManeuverType.ROUNDABOUT ||
-                        step.maneuver == ManeuverType.EXIT_HIGHWAY ||
-                        step.maneuver == ManeuverType.MERGE ||
-                        step.maneuver == ManeuverType.UTURN ||
-                        step.maneuver == ManeuverType.TURN_LEFT ||
-                        step.maneuver == ManeuverType.TURN_RIGHT ||
-                        step.maneuver == ManeuverType.SHARP_LEFT ||
-                        step.maneuver == ManeuverType.SHARP_RIGHT
-                    if (isBottleneckManeuver) {
-                        val queueMeters = if (isPeakHour) 340.0 else 220.0
-                        promoteMetersAround(
-                            anchorSeg = from,
-                            upstreamMeters = queueMeters,
-                            downstreamMeters = 70.0,
-                            cond = RouteLaneCondition.MILD_YELLOW
-                        )
-                    }
-                }
-            }
-
-            // 3. Known Saudi arterial congestion corridors & interchanges (NEVER bleed onto tight side streets!)
-            if (isActiveHour) {
-                for (i in 0 until segCount) {
-                    if (segmentIsResidential[i] || !segmentIsMajorArterial[i]) continue
-                    val midLat = (geometry[i].latitude + geometry[i + 1].latitude) * 0.5
-                    val midLon = (geometry[i].longitude + geometry[i + 1].longitude) * 0.5
-                    val midPt = GeoPoint(midLat, midLon)
-                    for (spot in knownTrafficHotspots) {
-                        // Fast bounding pre-filter (~0.012 deg ~ 1.3 km) before exact Haversine
-                        if (abs(midLat - spot.center.latitude) > 0.013 ||
-                            abs(midLon - spot.center.longitude) > 0.013
-                        ) continue
-                        val d = GeoMath.distanceMeters(midPt, spot.center)
-                        if (d <= spot.radiusMeters) {
-                            val spotCond = if (isPeakHour) spot.peakCondition else spot.activeCondition
-                            // Inner core of heavy hotspot is Red, outer approach band is Mild Yellow
-                            val applied = if (spotCond == RouteLaneCondition.HEAVY_RED && d > spot.radiusMeters * 0.62) {
-                                RouteLaneCondition.MILD_YELLOW
-                            } else {
-                                spotCond
-                            }
-                            if (applied.ordinal > segmentConditions[i].ordinal) {
-                                segmentConditions[i] = applied
-                            }
-                        }
                     }
                 }
             }
@@ -1205,15 +1104,22 @@ object SaudiRoadGraph {
             return currentSpans
         }
         val isMajor = isMajorNamedArterial(currentStep.roadNameEn, currentStep.roadNameAr, currentStep.distanceMeters)
-        val clearSpeedKmh = if (isMajor) 35f else 27f
+        val clearSpeedKmh = if (isMajor) 34f else 26f
+        val existingHere = currentSpans.firstOrNull {
+            snappedSegmentIndex in it.startIndex until it.endIndex
+        }?.condition ?: RouteLaneCondition.CLEAR_BLUE
 
-        // Strict anti-false-traffic guard: stopping at a red light or tight corner NEVER paints yellow/red,
-        // while smooth driving immediately clears overestimated yellow/red back to crisp BLUE!
+        // Strict anti-false-traffic guard:
+        // - Smooth driving immediately clears any residual yellow/red back to crisp BLUE!
+        // - Downgrading HEAVY_RED -> MILD_YELLOW responds once cars begin moving steadily (10..22 km/h for >= 7 ticks).
+        // - Painting NEW yellow on a clear road requires genuine sustained highway/arterial creeping
+        //   (10..20 km/h for >= 10 ticks well away from traffic lights & turns > 110m), eliminating false yellow alerts!
         val targetCondition: RouteLaneCondition = when {
             realGpsSpeedKmh >= clearSpeedKmh -> RouteLaneCondition.CLEAR_BLUE
             !isMajor && currentStep.distanceMeters < 800.0 -> return currentSpans
-            consecutiveSlowTicks >= 12 && realGpsSpeedKmh < 10f && distanceToNextStepMeters > 95.0 -> RouteLaneCondition.HEAVY_RED
-            consecutiveSlowTicks >= 6 && realGpsSpeedKmh in 10f..24f && distanceToNextStepMeters > 80.0 -> RouteLaneCondition.MILD_YELLOW
+            consecutiveSlowTicks >= 14 && realGpsSpeedKmh < 10f && distanceToNextStepMeters > 110.0 -> RouteLaneCondition.HEAVY_RED
+            existingHere == RouteLaneCondition.HEAVY_RED && consecutiveSlowTicks >= 7 && realGpsSpeedKmh in 10f..22f && distanceToNextStepMeters > 95.0 -> RouteLaneCondition.MILD_YELLOW
+            consecutiveSlowTicks >= 10 && realGpsSpeedKmh in 10f..20f && distanceToNextStepMeters > 110.0 -> RouteLaneCondition.MILD_YELLOW
             else -> return currentSpans
         }
 

@@ -41,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,6 +118,7 @@ fun HomeScreen(
     onToggleVoiceMute: () -> Unit,
     onPreviewStep: (Int) -> Unit,
     onToggleSavePlace: (SaudiPlace) -> Unit,
+    onSaveRoute: (NavigationRoute) -> Unit = {},
     onRenameSavedPlace: (id: String, newName: String) -> Unit = { _, _ -> },
     onSelectLayer: (MapLayer) -> Unit,
     onToggle3D: () -> Unit,
@@ -146,7 +146,14 @@ fun HomeScreen(
     val showNearbyCarousel = uiState.activePoiCategoryFilter != null && !hasRoutePreview && !isInitialRouteLoading && uiState.selectedPlace == null
 
     val effectiveMapLayer = if (isNavigating) {
-        if (uiState.settings.realisticModeEnabled) MapLayer.SATELLITE else MapLayer.NAVIGATION
+        if (uiState.settings.realisticModeEnabled ||
+            uiState.activeLayer == MapLayer.SATELLITE ||
+            uiState.settings.defaultMapLayer == MapLayer.SATELLITE
+        ) {
+            MapLayer.SATELLITE
+        } else {
+            MapLayer.NAVIGATION
+        }
     } else {
         uiState.activeLayer
     }
@@ -273,7 +280,7 @@ fun HomeScreen(
                         },
                         placeholder = {
                             Text(
-                                text = if (isAr) "ابحث عن مول، فندق، شارع أو اضغط الخريطة…" else "Search malls, hotels, streets or tap map…",
+                                text = if (isAr) "ابحث عن عنوان منزلي، حي، رمز وطني أو شارع…" else "Search home address, district, short code or street…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextMuted,
                                 maxLines = 1,
@@ -1292,43 +1299,56 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Button(
-                            onClick = onStartNavigation,
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
-                            shape = RoundedCornerShape(20.dp),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 5.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("start_navigation_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Navigation, contentDescription = null, tint = SaudiGoldBright, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (isAr) "بدء الملاحة الآن" else "Start Navigation",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        val routePreviewContext = LocalContext.current
-                        uiState.selectedRoute?.let { targetRoute ->
-                            OutlinedButton(
-                                onClick = {
-                                    com.example.engine.openInGoogleMapsNavigation(
-                                        context = routePreviewContext,
-                                        destination = targetRoute.destination,
-                                        mode = uiState.routeOptions.transportMode
-                                    )
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.2.dp, RoyalEmerald.copy(alpha = 0.50f)),
-                                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("pair_google_maps_button")
+                            Button(
+                                onClick = onStartNavigation,
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalEmerald, contentColor = NavWhite),
+                                shape = RoundedCornerShape(20.dp),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 5.dp),
+                                modifier = Modifier.weight(1f).height(52.dp).testTag("start_navigation_button")
                             ) {
-                                Icon(Icons.Default.Map, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Default.Navigation, contentDescription = null, tint = SaudiGoldBright, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (isAr) "خرائط جوجل (الازدحام والحوادث والرادارات)" else "Google Maps (Live Crashes & Radars)",
-                                    color = RoyalEmeraldDeep,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
+                                    text = if (isAr) "بدء الملاحة الآن" else "Start Navigation",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
+                            }
+                            uiState.selectedRoute?.let { targetRoute ->
+                                val alreadySaved = uiState.savedRoutes.any {
+                                    it.destinationId == targetRoute.destination.id &&
+                                        it.transportModeName == targetRoute.transportMode.name
+                                }
+                                OutlinedButton(
+                                    onClick = { onSaveRoute(targetRoute) },
+                                    shape = RoundedCornerShape(20.dp),
+                                    border = BorderStroke(1.3.dp, if (alreadySaved) SaudiGold else RoyalEmerald.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(52.dp).testTag("save_route_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (alreadySaved) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                        contentDescription = if (isAr) "حفظ المسار" else "Save Route",
+                                        tint = if (alreadySaved) SaudiGold else RoyalEmerald,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isAr) {
+                                            if (alreadySaved) "محفوظ" else "حفظ المسار"
+                                        } else {
+                                            if (alreadySaved) "Saved" else "Save"
+                                        },
+                                        color = RoyalEmeraldDeep,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

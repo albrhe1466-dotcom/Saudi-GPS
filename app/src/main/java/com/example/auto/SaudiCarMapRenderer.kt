@@ -21,8 +21,10 @@ import com.example.engine.TileCacheManager
 import com.example.model.*
 import kotlin.math.*
 
-internal fun selectCarMapLayer(realisticModeEnabled: Boolean): MapLayer =
-    if (realisticModeEnabled) MapLayer.SATELLITE else MapLayer.STANDARD
+internal fun selectCarMapLayer(
+    realisticModeEnabled: Boolean,
+    defaultMapLayer: MapLayer = MapLayer.STANDARD
+): MapLayer = if (realisticModeEnabled) MapLayer.SATELLITE else defaultMapLayer
 
 internal fun computeCarSpeedDisplay(
     speedKmh: Float,
@@ -373,11 +375,13 @@ class SaudiCarMapRenderer(
         val centerWy = GeoMath.latToWorldY(center.latitude, zoomLevel)
 
         val isRealistic = snap.realisticModeEnabled
-        val highContrastLightText = isDark || isRealistic
+        val primaryLayer = selectCarMapLayer(isRealistic, snap.defaultMapLayer)
+        val isSatelliteVisual = isRealistic || primaryLayer == MapLayer.SATELLITE
+        val highContrastLightText = isDark || isSatelliteVisual
 
         // 1. Sleek 2026 map base (modern muted slate/sand tones — no 2015 flat grid!)
         bgPaint.color = when {
-            isRealistic -> Color.parseColor("#18201B")
+            isSatelliteVisual -> Color.parseColor("#18201B")
             isDark -> Color.parseColor("#121C19")
             else -> Color.parseColor("#ECE7DA")
         }
@@ -398,13 +402,12 @@ class SaudiCarMapRenderer(
         // 2. Real SaudiRoadGraph arterial/highway vector road backdrop (instant offline roads!)
         drawRealVectorRoadBackdrop(canvas, w, h, highContrastLightText, ::projectX, ::projectY)
 
-        // 3. Map tiles: Realistic Satellite (with offline Standard street fallback) OR Standard street map
-        val primaryLayer = selectCarMapLayer(isRealistic)
+        // 3. Map tiles: Satellite default (with offline Standard street fallback) OR Standard/Terrain map
         val primaryProvider = tileCacheManager.providerForLayer(
             layer = primaryLayer,
             language = snap.language
         )
-        val streetFallbackProvider = if (isRealistic) {
+        val streetFallbackProvider = if (isSatelliteVisual) {
             tileCacheManager.providerForLayer(
                 layer = MapLayer.STANDARD,
                 language = snap.language
@@ -629,10 +632,18 @@ class SaudiCarMapRenderer(
             val ax = projectX(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
             val ay = projectY(alert.snappedLocation.latitude, alert.snappedLocation.longitude)
             if (ax < -40f || ax > w + 40f || ay < -40f || ay > h + 40f) continue
-            val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
-                (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+            val camKind = if (alert.type == HazardType.SPEED_CAMERA) {
+                alert.cameraKind ?: when {
+                    alert.titleEn.contains("Seatbelt", ignoreCase = true) || alert.titleAr.contains("حزام") -> SpeedCameraKind.SEATBELT_PHONE_CAMERA
+                    alert.titleEn.contains("Reckless", ignoreCase = true) || alert.titleEn.contains("Violation", ignoreCase = true) || alert.titleAr.contains("مخالفات") -> SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+                    alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة") -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                    else -> SpeedCameraKind.SPEED_RADAR
+                }
+            } else null
             val badgeColor = when {
-                isSignalCam -> Color.parseColor("#D32F2F")
+                camKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Color.parseColor("#D32F2F")
+                camKind == SpeedCameraKind.SEATBELT_PHONE_CAMERA -> Color.parseColor("#6A1B9A")
+                camKind == SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> Color.parseColor("#C2185B")
                 alert.type == HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
                 alert.type == HazardType.CONSTRUCTION -> Color.parseColor("#F5A623")
                 alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color.parseColor("#D93025")
@@ -649,13 +660,29 @@ class SaudiCarMapRenderer(
             circleFillPaint.color = badgeColor
             canvas.drawCircle(ax, ay, 14.5f, circleFillPaint)
 
-            if (isSignalCam) {
+            if (camKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA) {
                 glyphPaint.color = Color.WHITE
                 canvas.drawRoundRect(ax - 4f, ay - 8f, ax + 4f, ay + 8f, 2f, 2f, glyphPaint)
                 circleFillPaint.color = badgeColor
                 canvas.drawCircle(ax, ay - 4.5f, 1.8f, circleFillPaint)
                 canvas.drawCircle(ax, ay, 1.6f, circleFillPaint)
                 canvas.drawCircle(ax, ay + 4.5f, 1.6f, circleFillPaint)
+            } else if (camKind == SpeedCameraKind.SEATBELT_PHONE_CAMERA) {
+                glyphStrokePaint.color = Color.WHITE
+                glyphStrokePaint.strokeWidth = 2.6f
+                canvas.drawLine(ax - 6f, ay - 6f, ax + 2f, ay + 7f, glyphStrokePaint)
+                glyphPaint.color = Color.WHITE
+                canvas.drawRoundRect(ax + 1.5f, ay - 7f, ax + 7f, ay + 2f, 1.5f, 1.5f, glyphPaint)
+            } else if (camKind == SpeedCameraKind.RECKLESS_VIOLATION_CAMERA) {
+                glyphPaint.color = Color.WHITE
+                iconPath.rewind()
+                iconPath.moveTo(ax, ay - 7.5f)
+                iconPath.lineTo(ax + 7.5f, ay + 6.5f)
+                iconPath.lineTo(ax - 7.5f, ay + 6.5f)
+                iconPath.close()
+                canvas.drawPath(iconPath, glyphPaint)
+                circleFillPaint.color = badgeColor
+                canvas.drawCircle(ax, ay + 3.5f, 1.5f, circleFillPaint)
             } else if (alert.type == HazardType.SPEED_CAMERA) {
                 // Crisp angled white Saher radar camera silhouette
                 canvas.save()
@@ -713,10 +740,18 @@ class SaudiCarMapRenderer(
             ?: visibleArea?.takeIf { it.width() > 80 && it.height() > 80 }
         val topY = (safe?.top?.toFloat() ?: 0f) + 14f
         val centerX = safe?.exactCenterX() ?: (w * 0.5f)
-        val isSignalCam = alert.type == HazardType.SPEED_CAMERA &&
-            (alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة"))
+        val camKind = if (alert.type == HazardType.SPEED_CAMERA) {
+            alert.cameraKind ?: when {
+                alert.titleEn.contains("Seatbelt", ignoreCase = true) || alert.titleAr.contains("حزام") -> SpeedCameraKind.SEATBELT_PHONE_CAMERA
+                alert.titleEn.contains("Reckless", ignoreCase = true) || alert.titleEn.contains("Violation", ignoreCase = true) || alert.titleAr.contains("مخالفات") -> SpeedCameraKind.RECKLESS_VIOLATION_CAMERA
+                alert.titleEn.startsWith("Red-Light") || alert.titleAr.contains("إشارة") -> SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA
+                else -> SpeedCameraKind.SPEED_RADAR
+            }
+        } else null
         val badgeColor = when {
-            isSignalCam -> Color.parseColor("#D32F2F")
+            camKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA -> Color.parseColor("#D32F2F")
+            camKind == SpeedCameraKind.SEATBELT_PHONE_CAMERA -> Color.parseColor("#6A1B9A")
+            camKind == SpeedCameraKind.RECKLESS_VIOLATION_CAMERA -> Color.parseColor("#C2185B")
             alert.type == HazardType.SPEED_CAMERA -> Color.parseColor("#E66800")
             alert.type == HazardType.CONSTRUCTION -> Color.parseColor("#F5A623")
             alert.type == HazardType.CRASH || alert.type == HazardType.SLOWDOWN -> Color.parseColor("#D93025")
@@ -724,8 +759,7 @@ class SaudiCarMapRenderer(
         }
         val isAr = snap.language == AppLanguage.ARABIC
         val title = when {
-            isSignalCam -> if (isAr) "كاميرا إشارة" else "Red-Light Cam"
-            alert.type == HazardType.SPEED_CAMERA -> if (isAr) "رادار سرعة" else "Speed Radar"
+            camKind != null -> if (isAr) camKind.labelAr else camKind.labelEn
             alert.type == HazardType.CRASH -> if (isAr) "حادث مروري" else "Crash Ahead"
             alert.type == HazardType.SLOWDOWN -> if (isAr) "تباطؤ مروري" else "Slowdown"
             alert.type == HazardType.CONSTRUCTION -> if (isAr) "أعمال طرق" else "Construction"
@@ -755,9 +789,21 @@ class SaudiCarMapRenderer(
         circleFillPaint.color = badgeColor
         canvas.drawCircle(iconCx, iconCy, 14f, circleFillPaint)
         glyphPaint.color = Color.WHITE
-        if (isSignalCam) {
+        if (camKind == SpeedCameraKind.TRAFFIC_SIGNAL_CAMERA) {
             glyphPaint.color = Color.WHITE
             canvas.drawRoundRect(iconCx - 3.2f, iconCy - 6.5f, iconCx + 3.2f, iconCy + 6.5f, 1.5f, 1.5f, glyphPaint)
+        } else if (camKind == SpeedCameraKind.SEATBELT_PHONE_CAMERA) {
+            glyphStrokePaint.color = Color.WHITE
+            glyphStrokePaint.strokeWidth = 2.2f
+            canvas.drawLine(iconCx - 5f, iconCy - 5f, iconCx + 2f, iconCy + 6f, glyphStrokePaint)
+            canvas.drawRoundRect(iconCx + 1f, iconCy - 6f, iconCx + 6f, iconCy + 1.5f, 1.2f, 1.2f, glyphPaint)
+        } else if (camKind == SpeedCameraKind.RECKLESS_VIOLATION_CAMERA) {
+            iconPath.rewind()
+            iconPath.moveTo(iconCx, iconCy - 6.5f)
+            iconPath.lineTo(iconCx + 6.5f, iconCy + 5.5f)
+            iconPath.lineTo(iconCx - 6.5f, iconCy + 5.5f)
+            iconPath.close()
+            canvas.drawPath(iconPath, glyphPaint)
         } else if (alert.type == HazardType.SPEED_CAMERA) {
             canvas.drawRoundRect(iconCx - 6f, iconCy - 4f, iconCx + 5f, iconCy + 3f, 1.8f, 1.8f, glyphPaint)
         } else if (alert.type == HazardType.CONSTRUCTION) {

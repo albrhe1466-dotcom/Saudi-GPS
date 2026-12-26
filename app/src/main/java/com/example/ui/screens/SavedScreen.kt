@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SavedRouteEntity
 import com.example.engine.TileCacheManager
 import com.example.model.*
 import com.example.ui.components.iconForCategory
@@ -47,6 +48,8 @@ fun SavedScreen(
     onShowOnMap: (SaudiPlace) -> Unit,
     onRenameSavedPlace: (id: String, newName: String) -> Unit = { _, _ -> },
     onDeleteSavedPlace: (String) -> Unit,
+    onStartSavedRoute: (SavedRouteEntity) -> Unit = {},
+    onDeleteSavedRoute: (String) -> Unit = {},
     onDownloadRegion: (OfflineRegionPack) -> Unit,
     onDeleteRegion: (OfflineRegionPack) -> Unit,
     modifier: Modifier = Modifier
@@ -117,7 +120,115 @@ fun SavedScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    if (uiState.savedPlaces.isNotEmpty()) {
+                    if (uiState.savedPlaces.isNotEmpty() || uiState.savedRoutes.isNotEmpty()) {
+                        item(key = "vault_protection_banner") {
+                            Surface(
+                                color = RoyalEmeraldGlow,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.30f)),
+                                modifier = Modifier.fillMaxWidth().testTag("saved_vault_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = RoyalEmerald, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (isAr) {
+                                            "محمية تلقائياً عند التحديث — جميع المواقع والمسارات محفوظة بأمان"
+                                        } else {
+                                            "Auto-backed up — saved places & routes stay intact across app updates"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = RoyalEmeraldDeep,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (uiState.savedRoutes.isNotEmpty()) {
+                            item(key = "saved_routes_header") {
+                                Text(
+                                    text = if (isAr) "المسارات المحفوظة (${uiState.savedRoutes.size})" else "Saved Routes (${uiState.savedRoutes.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RoyalEmeraldDeep,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            items(uiState.savedRoutes, key = { it.id }) { savedRoute ->
+                                val distLabel = GeoMath.formatDistance(
+                                    savedRoute.totalDistanceMeters,
+                                    uiState.settings.distanceUnit,
+                                    uiState.settings.language
+                                )
+                                val durLabel = GeoMath.formatDuration(
+                                    savedRoute.totalDurationSeconds,
+                                    uiState.settings.language
+                                )
+                                Surface(
+                                    color = CharcoalSurface,
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(1.dp, RoyalEmerald.copy(alpha = 0.38f)),
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.fillMaxWidth().testTag("saved_route_${savedRoute.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(RoyalEmeraldGlow),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.Route, contentDescription = null, tint = RoyalEmerald)
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isAr) savedRoute.destinationNameAr else savedRoute.destinationNameEn,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "$durLabel • $distLabel",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = RoyalEmerald,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onStartSavedRoute(savedRoute) },
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = RoyalEmerald,
+                                                contentColor = NavWhite
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier.height(42.dp).testTag("saved_route_go_${savedRoute.id}")
+                                        ) {
+                                            Icon(Icons.Default.Navigation, contentDescription = null, tint = SaudiGoldBright, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (isAr) "انطلق" else "Go", fontWeight = FontWeight.Bold)
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteSavedRoute(savedRoute.id) },
+                                            modifier = Modifier.testTag("saved_route_delete_${savedRoute.id}")
+                                        ) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete route", tint = AlertRed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         items(uiState.savedPlaces, key = { it.id }) { entity ->
                             val place = entity.toDomain()
                             val estMins = estimateLiveDrivingMinutes(uiState.effectiveOriginPoint, place.location)
